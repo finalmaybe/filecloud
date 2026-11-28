@@ -62,7 +62,7 @@ func TestBuiltBinaryEndToEndAcceptance(t *testing.T) {
 	}
 
 	dataDir := filepath.Join(testRoot, "data")
-	password := []byte("black-box-password-1234\n")
+	password := []byte("black-box-test\n")
 	defer clear(password)
 	runBlackBoxCLI(t, binary, nil, "init", "--data-dir", dataDir)
 	runBlackBoxCLI(t, binary, password, "user", "add", "--data-dir", dataDir, "--username", "black-box", "--password-stdin")
@@ -205,7 +205,7 @@ func TestBuiltBinaryDirectoryRestoreAcceptance(t *testing.T) {
 		t.Fatalf("build restore CLI: %v\n%s", err, output)
 	}
 	dataDir := filepath.Join(testRoot, "data")
-	password := []byte("restore-black-box-password-1234\n")
+	password := []byte("restore-box-test\n")
 	defer clear(password)
 	runBlackBoxCLI(t, binary, nil, "init", "--data-dir", dataDir)
 	runBlackBoxCLI(t, binary, password, "user", "add", "--data-dir", dataDir, "--username", "restore-black-box", "--password-stdin")
@@ -592,7 +592,7 @@ func TestBuiltBinaryHistoryInspectReadOnlyAcceptance(t *testing.T) {
 		t.Fatalf("build history inspect CLI: %v\n%s", err, output)
 	}
 	dataDir := filepath.Join(testRoot, "data")
-	password := []byte("history-inspect-password-1234\n")
+	password := []byte("history-box-test\n")
 	defer clear(password)
 	runBlackBoxCLI(t, binary, nil, "init", "--data-dir", dataDir)
 	runBlackBoxCLI(t, binary, password, "user", "add", "--data-dir", dataDir, "--username", "history-inspect", "--password-stdin")

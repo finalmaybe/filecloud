@@ -34,7 +34,8 @@
     <h2 id="create-account-title">{{t "创建账号"}}</h2>
     <form class="fields" method="post" action="/accounts/create">
       <label>{{t "新用户名"}}<input name="username" required autocomplete="off" autofocus></label>
-      <label>{{t "初始密码"}}<input type="password" name="password" required autocomplete="new-password"></label>
+      <label>{{t "初始密码"}}<input type="password" name="password" required autocomplete="new-password" aria-describedby="initial-password-hint" pattern="[\s\S]{6,18}"></label>
+      <small id="initial-password-hint">{{t "新密码须为 6–18 个字符。"}}</small>
       <div class="dialog-actions"><button type="button" commandfor="create-account" command="close">{{t "取消"}}</button><button type="submit" class="action">{{t "创建账号"}}</button></div>
     </form>
   </dialog>
@@ -45,7 +46,8 @@
       <small id="reset-effect-{{.ID}}">{{tf "重置 %s 的密码后，该账号所有设备的 Web 和 CLI 会话以及 WebDAV 应用密码都会失效。" .Username}}</small>
       <input type="hidden" name="username" value="{{.Username}}">
       <input type="hidden" name="confirm" value="yes">
-      <label>{{t "新密码"}}<input type="password" name="password" required autocomplete="new-password" autofocus></label>
+      <label>{{t "新密码"}}<input type="password" name="password" required autocomplete="new-password" aria-describedby="reset-password-hint-{{.ID}}" pattern="[\s\S]{6,18}" autofocus></label>
+      <small id="reset-password-hint-{{.ID}}">{{t "新密码须为 6–18 个字符。"}}</small>
       <p role="alert" hidden></p>
       <div class="dialog-actions"><button type="button" commandfor="reset-{{.ID}}" command="close">{{t "取消"}}</button><button type="submit" class="action">{{t "确认"}}</button></div>
     </form>

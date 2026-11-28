@@ -3,6 +3,7 @@ package webconsole_test
 import (
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net/http"
@@ -36,6 +37,11 @@ type fixture struct {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
+	return newFixtureWithPassword(t, rand.Text()[:18])
+}
+
+func newFixtureWithPassword(t *testing.T, password string) *fixture {
+	t.Helper()
 	d := filepath.Join(t.TempDir(), "data")
 	if err := storage.Init(t.Context(), d); err != nil {
 		t.Fatal(err)
@@ -45,7 +51,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	f := &fixture{t: t, db: db, now: time.Now().UTC(), pass: rand.Text()}
+	f := &fixture{t: t, db: db, now: time.Now().UTC(), pass: password}
 	params := auth.Params{Memory: 64, Iterations: 1, Parallelism: 1, SaltLength: 8, KeyLength: 16}
 	hash, err := auth.HashPassword([]byte(f.pass), params, nil)
 	if err != nil {
@@ -112,7 +118,7 @@ func TestOnlineAccountsAndOwnerIsolation(t *testing.T) {
 	f := newFixture(t)
 	f.login()
 	admin := f.cookie
-	target := url.Values{"username": {"field-device"}, "password": {rand.Text()}}
+	target := url.Values{"username": {"field-device"}, "password": {" e\u0301🙂界 "}}
 	if f.req("POST", "/accounts/create", target).Code != 403 {
 		t.Fatal("owner could create accounts")
 	}
@@ -161,7 +167,7 @@ func TestOnlineAccountsAndOwnerIsolation(t *testing.T) {
 	if info.Code != 200 || !strings.Contains(info.Body.String(), "Atlas") || strings.Contains(info.Body.String(), "Other") || !strings.Contains(info.Body.String(), `"HeadCommitId":null`) {
 		t.Fatal("expected only the owner's unpublished library metadata")
 	}
-	reset := url.Values{"username": {"field-device"}, "password": {rand.Text()}}
+	reset := url.Values{"username": {"field-device"}, "password": {strings.Repeat("🙂", 18)}}
 	if f.req("POST", "/accounts/reset", reset).Code != 400 {
 		t.Fatal("missing confirmation")
 	}
@@ -174,6 +180,66 @@ func TestOnlineAccountsAndOwnerIsolation(t *testing.T) {
 		t.Fatal("reset login semantics")
 	}
 }
+func TestSetAccountPasswordRejectsInvalidPassword(t *testing.T) {
+	f := newFixture(t)
+	f.config.AdminUsers = []string{"observer"}
+	f.mount()
+	f.login()
+	before, err := f.db.FindUserByUsername(t.Context(), "observer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, loc := range []struct{ language, hint string }{
+		{"zh-CN", "新密码须为 6–18 个字符。"},
+		{"en", "The new password must be 6–18 characters long."},
+	} {
+		f.acceptLanguage = loc.language
+		page := f.req("GET", "/accounts", nil)
+		body := page.Body.String()
+		if page.Code != http.StatusOK || strings.Count(body, loc.hint) != 2 ||
+			strings.Count(body, `pattern="[\s\S]{6,18}"`) != 2 || strings.Contains(body, "maxlength=") {
+			t.Fatal("initial and reset password forms must show the localized length constraint")
+		}
+		for _, route := range []string{"/accounts/create", "/accounts/reset"} {
+			for _, tc := range []struct{ name, password string }{
+				{"too short", strings.Repeat("界", 5)},
+				{"too long", strings.Repeat("🙂", 19)},
+				{"invalid UTF-8", "abcde\xff"},
+			} {
+				t.Run(loc.language+route+"/"+tc.name, func(t *testing.T) {
+					name := "observer"
+					if route == "/accounts/create" {
+						name = "new-account"
+					}
+					form := url.Values{"username": {name}, "password": {tc.password}, "confirm": {"yes"}}
+					var w *httptest.ResponseRecorder
+					if route == "/accounts/reset" {
+						r := httptest.NewRequest(http.MethodPost, origin+route, strings.NewReader(form.Encode()))
+						r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+						r.Header.Set("Origin", origin)
+						r.Header.Set("Accept", "text/plain")
+						r.Header.Set("Accept-Language", loc.language)
+						r.AddCookie(f.cookie)
+						w = httptest.NewRecorder()
+						f.web.ServeHTTP(w, r)
+					} else {
+						w = f.req("POST", route, form)
+					}
+					if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), loc.hint) || strings.Contains(w.Body.String(), tc.password) {
+						t.Fatalf("status = %d, want 400 with localized feedback and no password", w.Code)
+					}
+				})
+			}
+		}
+	}
+	if _, err := f.db.FindUserByUsername(t.Context(), "new-account"); !errors.Is(err, storage.ErrUserNotFound) {
+		t.Fatal("invalid password created an account")
+	}
+	if after, err := f.db.FindUserByID(t.Context(), before.ID); err != nil || after != before {
+		t.Fatal("invalid password reset changed the account")
+	}
+}
+
 func TestAdminGrantAndRevocation(t *testing.T) {
 	f := newFixture(t)
 	f.login()
@@ -198,7 +264,7 @@ func TestAdminGrantAndRevocation(t *testing.T) {
 func TestWorkspaceNavigationBySession(t *testing.T) {
 	f := newFixture(t)
 	login := f.req("GET", "/login", nil).Body.String()
-	if !strings.Contains(login, `autocomplete="current-password"`) || strings.Contains(login, `<nav`) || strings.Contains(login, "工作空间") {
+	if !strings.Contains(login, `name="password" type="password" autocomplete="current-password" required>`) || strings.Contains(login, `<nav`) || strings.Contains(login, "工作空间") {
 		t.Fatal("expected a standalone login form without workspace navigation")
 	}
 	f.login()

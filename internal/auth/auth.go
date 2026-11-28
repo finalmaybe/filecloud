@@ -48,6 +48,7 @@ var (
 	_errInvalidHash        = errors.New("invalid password hash")
 	_errInvalidParams      = errors.New("invalid argon2 parameters")
 	_errHashParamsMismatch = errors.New("password hash parameters do not match configuration")
+	ErrInvalidNewPassword  = errors.New("new password must be 6–18 characters in valid UTF-8")
 )
 
 // Params are the versioned Argon2id work parameters.
@@ -206,10 +207,21 @@ func ValidateUsername(username string) (string, error) {
 	return display, nil
 }
 
-// ValidatePassword applies the documented byte bounds.
+// ValidatePassword applies the legacy byte bounds for password verification.
 func ValidatePassword(password []byte) error {
 	if len(password) < 1 || len(password) > 1024 {
 		return errors.New("password must be 1-1024 bytes")
+	}
+	return nil
+}
+
+// ValidateNewPassword counts UTF-8 code points without changing the input.
+func ValidateNewPassword(password []byte) error {
+	if !utf8.Valid(password) {
+		return ErrInvalidNewPassword
+	}
+	if count := utf8.RuneCount(password); count < 6 || count > 18 {
+		return ErrInvalidNewPassword
 	}
 	return nil
 }

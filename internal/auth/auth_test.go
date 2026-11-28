@@ -297,10 +297,57 @@ func TestWebLoginAndOnlineAccountHashShareAPIBudget(t *testing.T) {
 	if _, err := sessions.LoginBrowser(t.Context(), "alice", "test", "127.0.0.1:1234"); !errors.Is(err, ErrKDFBusy) {
 		t.Fatal("Web login did not share the API budget")
 	}
-	if err := sessions.SetAccountPassword(t.Context(), "new", "test", "127.0.0.1:1234", true); !errors.Is(err, ErrKDFBusy) {
+	if err := sessions.SetAccountPassword(t.Context(), "new", "test-pass", "127.0.0.1:1234", true); !errors.Is(err, ErrKDFBusy) {
 		t.Fatal("account management did not share the API budget")
 	}
 }
+
+func TestChangeAccountPasswordSharesLoginKDFLimits(t *testing.T) {
+	const remote = "192.0.2.1:1234"
+	for _, tc := range []struct {
+		name, source, username string
+		limits                 [3]int
+	}{
+		{"global", "other-source", "other-user", [3]int{1, 2, 2}},
+		{"source", "192.0.2.1", "other-user", [3]int{2, 1, 2}},
+		{"canonical username", "other-source", "alice", [3]int{2, 2, 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			limiter, err := newKDFLimiter(tc.limits[0], tc.limits[1], tc.limits[2])
+			if err != nil {
+				t.Fatal(err)
+			}
+			h, store, _ := newTestHandler(t, limiter, nil)
+			defer closeTestStore(t, store)
+			sessions := h.(*Sessions)
+			release, ok := limiter.tryAcquire(tc.source, tc.username)
+			if !ok {
+				t.Fatal("could not occupy KDF limiter")
+			}
+			defer release()
+			change := func(current string) error {
+				return sessions.ChangeAccountPassword(t.Context(), "user-id", current, "replacement", "replacement", remote)
+			}
+			if err := change(""); !errors.Is(err, ErrInvalidCurrentPassword) {
+				t.Fatal("invalid current password was not rejected before acquiring KDF capacity")
+			}
+			if err := sessions.ChangeAccountPassword(t.Context(), "user-id", "correct password", "short", "short", remote); !errors.Is(err, ErrInvalidNewPassword) {
+				t.Fatal("invalid new password was not rejected before acquiring KDF capacity")
+			}
+			if err := change("correct password"); !errors.Is(err, ErrKDFBusy) {
+				t.Fatal("password change did not share the login KDF limit")
+			}
+			release()
+			if err := change("incorrect password"); !errors.Is(err, ErrCredentials) {
+				t.Fatal("password change did not verify the current password")
+			}
+			if err := change("correct password"); err != nil {
+				t.Fatal("password change failed after releasing KDF capacity")
+			}
+		})
+	}
+}
+
 func TestCreateSessionReleasesLimiterOnStorageError(t *testing.T) {
 	limiter, err := newKDFLimiter(1, 1, 1)
 	if err != nil {
@@ -316,6 +363,31 @@ func TestCreateSessionReleasesLimiterOnStorageError(t *testing.T) {
 		if response.Code != http.StatusInternalServerError {
 			t.Fatalf("storage error response = %d %q, want 500 not leaked limiter 429", response.Code, response.Body.String())
 		}
+	}
+}
+
+func TestValidateNewPassword(t *testing.T) {
+	for _, tt := range []struct {
+		name, password string
+		want           error
+	}{
+		{"empty", "", ErrInvalidNewPassword},
+		{"five ASCII", strings.Repeat("a", 5), ErrInvalidNewPassword},
+		{"six ASCII", strings.Repeat("a", 6), nil},
+		{"eighteen ASCII", strings.Repeat("a", 18), nil},
+		{"nineteen ASCII", strings.Repeat("a", 19), ErrInvalidNewPassword},
+		{"five multibyte", strings.Repeat("界", 5), ErrInvalidNewPassword},
+		{"eighteen supplementary", strings.Repeat("🙂", 18), nil},
+		{"nineteen supplementary", strings.Repeat("🙂", 19), ErrInvalidNewPassword},
+		{"count spaces and combining marks", " e\u0301🙂界 ", nil},
+		{"valid replacement character", "abcde\uFFFD", nil},
+		{"invalid UTF-8", "abcde\xff", ErrInvalidNewPassword},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := ValidateNewPassword([]byte(tt.password)); !errors.Is(err, tt.want) {
+				t.Fatalf("ValidateNewPassword error = %v, want %v", err, tt.want)
+			}
+		})
 	}
 }
 

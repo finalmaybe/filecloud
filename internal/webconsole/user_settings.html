@@ -13,5 +13,53 @@
     </label>
     <div><button type="submit" class="action">{{t "保存设置"}}</button></div>
   </form>
+  <section aria-labelledby="username-heading">
+    <h2 id="username-heading">{{t "登录用户名"}}</h2>
+    {{if .Admin}}
+    <p>{{t "当前登录用户名："}} <bdi>{{.Data.Username}}</bdi></p>
+    <p>{{t "此账号由服务器启动参数 --web-admin-user 按用户名授权，不能在网页中修改登录用户名。"}}</p>
+    {{else}}
+    <p id="username-hint">{{t "修改后请使用新用户名登录。密码、现有会话和资料库不受影响。"}}</p>
+    <form class="fields" method="post" action="/user-settings/username">
+      <label>{{t "用户名"}}
+        <input name="username" value="{{.Data.Username}}" autocomplete="username" aria-describedby="username-hint" required>
+      </label>
+      <div><button type="submit" class="action">{{t "修改登录用户名"}}</button></div>
+    </form>
+    {{end}}
+  </section>
+  <section aria-labelledby="password-heading">
+    <h2 id="password-heading">{{t "修改密码"}}</h2>
+    <p id="password-hint">{{t "修改后，所有设备上的 Web 和 CLI 会话以及 WebDAV 应用密码都会失效。请使用新密码重新登录。"}}</p>
+    <form class="fields" method="post" action="/user-settings/password" aria-describedby="password-hint">
+      <input type="text" name="username" value="{{.Data.Username}}" autocomplete="username" hidden>
+      <label>{{t "当前密码"}}
+        <input name="current_password" type="password" autocomplete="current-password" required>
+      </label>
+      <label>{{t "新密码"}}
+        <input name="new_password" type="password" autocomplete="new-password" aria-describedby="new-password-hint" pattern="[\s\S]{6,18}" required>
+      </label>
+      <small id="new-password-hint">{{t "新密码须为 6–18 个字符。"}}</small>
+      <label>{{t "再次输入新密码"}}
+        <input name="confirm_password" type="password" autocomplete="new-password" aria-describedby="new-password-hint" pattern="[\s\S]{6,18}" required>
+      </label>
+      <div><button type="submit" class="action">{{t "修改密码"}}</button></div>
+    </form>
+  </section>
+  <section class="user-settings-avatar" aria-labelledby="avatar-heading">
+    <h2 id="avatar-heading">{{t "头像"}}</h2>
+    {{template "account-avatar" .HasAvatar}}
+    <p id="avatar-hint">{{t "仅自己可见。支持 PNG 或 JPEG，文件最大 2 MiB，宽、高均不超过 1024 像素。"}}</p>
+    <form class="fields" method="post" action="/user-settings/avatar" enctype="multipart/form-data">
+      <label>{{t "头像文件"}}
+        <input name="avatar" type="file" accept="image/png,image/jpeg" aria-describedby="avatar-hint" required>
+      </label>
+      <div><button type="submit" class="action">{{t "上传头像"}}</button></div>
+    </form>
+  </section>
 </section>
+{{end}}
+
+{{define "account-avatar"}}
+<span class="avatar-badge" aria-hidden="true">{{template "icon" "avatar"}}{{if .}}<img src="/user-settings/avatar" alt="">{{end}}</span>
 {{end}}

@@ -42,11 +42,12 @@ func TestUserCommandsReadPasswordFromStdinWithoutDisclosure(t *testing.T) {
 	}
 
 	stdout.Reset()
+	const replacement = "reset test secret"
 	if err := run(t.Context(), []string{"user", "reset-password", "--data-dir", dataDir, "--username", "ÅLICE", "--password-stdin"},
-		strings.NewReader("replacement password\n"), &stdout, &stderr); err != nil {
+		strings.NewReader(replacement+"\n"), &stdout, &stderr); err != nil {
 		t.Fatalf("reset-password: %v", err)
 	}
-	if strings.Contains(stdout.String()+stderr.String(), "replacement password") || strings.Contains(stdout.String()+stderr.String(), "$argon2") {
+	if strings.Contains(stdout.String()+stderr.String(), replacement) || strings.Contains(stdout.String()+stderr.String(), "$argon2") {
 		t.Fatal("reset-password disclosed password material")
 	}
 }
@@ -66,7 +67,8 @@ func TestLoginAndLogoutCommands(t *testing.T) {
 		}
 	}()
 	params := auth.Params{Memory: 64, Iterations: 1, Parallelism: 1, SaltLength: 8, KeyLength: 16}
-	hash, err := auth.HashPassword([]byte("password"), params, bytes.NewReader(bytes.Repeat([]byte{1}, 32)))
+	const legacyPassword = "old!"
+	hash, err := auth.HashPassword([]byte(legacyPassword), params, bytes.NewReader(bytes.Repeat([]byte{1}, 32)))
 	if err != nil {
 		t.Fatalf("HashPassword: %v", err)
 	}
@@ -85,14 +87,14 @@ func TestLoginAndLogoutCommands(t *testing.T) {
 
 	var output bytes.Buffer
 	if err := run(t.Context(), []string{"login", "--server", server.URL, "--username", "alice", "--device-name", "laptop", "--password-stdin"},
-		strings.NewReader("password\n"), &output, io.Discard); err != nil {
+		strings.NewReader(legacyPassword+"\n"), &output, io.Discard); err != nil {
 		t.Fatalf("login: %v", err)
 	}
 	var response struct {
 		Session struct{ AccessToken string }
 	}
 	if err := json.Unmarshal(output.Bytes(), &response); err != nil || response.Session.AccessToken == "" {
-		t.Fatalf("login output = %q, decode error = %v", output.String(), err)
+		t.Fatalf("login output token present = %v, decode error = %v", response.Session.AccessToken != "", err)
 	}
 	if err := run(t.Context(), []string{"logout", "--server", server.URL, "--token-stdin"},
 		strings.NewReader(response.Session.AccessToken+"\n"), io.Discard, io.Discard); err != nil {

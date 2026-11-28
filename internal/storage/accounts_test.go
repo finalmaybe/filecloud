@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -107,6 +108,78 @@ func TestSessionPersistenceExpiryRevocationAndPasswordReset(t *testing.T) {
 	revoked, err = store.RevokeSession(t.Context(), activeDigest, now.Add(4*time.Minute))
 	if err != nil || revoked {
 		t.Fatalf("reset token RevokeSession = %v, %v; want false, nil", revoked, err)
+	}
+}
+
+func TestChangePasswordRejectsStaleVerifiedHash(t *testing.T) {
+	store := openAccountStore(t)
+	defer closeAccountStore(t, store)
+	ctx := t.Context()
+	now := time.Now().UTC()
+	const userID = "owner"
+	if err := store.CreateUser(ctx, User{ID: userID, Username: "alice", PasswordHash: "old-hash"}, now); err != nil {
+		t.Fatal(err)
+	}
+	verified, err := store.FindUserByID(ctx, userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RenameUser(ctx, userID, "renamed", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ChangePassword(ctx, verified, "first-change", now); err != nil {
+		t.Fatal("change could not use the verified account ID after a rename")
+	}
+	token := sha256.Sum256([]byte("session-after-change"))
+	if err := store.CreateSession(ctx, userID, token, "browser", now, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ChangePassword(ctx, verified, "second-change", now); !errors.Is(err, ErrPasswordChanged) {
+		t.Fatal("change did not reject a stale verified hash")
+	}
+	if user, err := store.FindUserByID(ctx, userID); err != nil || user.PasswordHash != "first-change" || user.Username != "renamed" {
+		t.Fatal("stale password change overwrote the updated account")
+	}
+	if id, err := store.FindActiveSession(ctx, token, now); err != nil || id != userID {
+		t.Fatal("stale password change revoked a session issued after the first change")
+	}
+}
+
+func TestChangePasswordRollsBackOnSessionRevocationError(t *testing.T) {
+	store := openAccountStore(t)
+	defer closeAccountStore(t, store)
+	ctx := t.Context()
+	now := time.Now().UTC()
+	user := User{ID: "owner", Username: "alice", PasswordHash: "old-hash"}
+	if err := store.CreateUser(ctx, user, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.CreateLibrary(ctx, Library{ID: "library", OwnerUserID: user.ID, Name: "Library"}, now); err != nil {
+		t.Fatal(err)
+	}
+	secret, err := store.CreateDAVCredential(ctx, user.ID, "library", "dav", "Network drive", now)
+	if err != nil {
+		t.Fatal("could not create WebDAV credential")
+	}
+	token := sha256.Sum256([]byte("session-before-change"))
+	if err := store.CreateSession(ctx, user.ID, token, "browser", now, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DB().ExecContext(ctx, `CREATE TRIGGER fail_session_revocation BEFORE UPDATE OF revoked_at
+		ON access_tokens BEGIN SELECT RAISE(ABORT, 'test session revocation failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ChangePassword(ctx, user, "new-hash", now.Add(time.Minute)); err == nil || !strings.Contains(err.Error(), "test session revocation failure") {
+		t.Fatal("password change did not return the session revocation error")
+	}
+	if current, err := store.FindUserByID(ctx, user.ID); err != nil || current != user {
+		t.Fatal("failed revocation did not roll back the password update")
+	}
+	if id, err := store.FindActiveSession(ctx, token, now); err != nil || id != user.ID {
+		t.Fatal("failed password change revoked the session")
+	}
+	if credential, err := store.AuthenticateDAV(ctx, "dav", secret, now); err != nil || credential.Owner != user.ID {
+		t.Fatal("failed password change did not roll back WebDAV credential revocation")
 	}
 }
 

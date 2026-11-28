@@ -23,7 +23,7 @@ func TestDeleteAccountIncludesOnlyConfirmedOwnersData(t *testing.T) {
 		t.Fatalf("non-admin deletion: %d", got)
 	}
 
-	adminPass := rand.Text()
+	adminPass := rand.Text()[:18]
 	if err := d.sessions.SetAccountPassword(t.Context(), "operator", adminPass, "127.0.0.1:10000", true); err != nil {
 		t.Fatal(err)
 	}

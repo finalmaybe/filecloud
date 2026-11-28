@@ -62,14 +62,14 @@ CGO_ENABLED=0 go build -trimpath -o filecloud-server ./cmd/filecloud-server
 
 下面的流程适用于 Bash 或 zsh，需要 `curl`、`jq` 和 `uuidgen`。它会在回环地址启动服务，创建一个空资料库，绑定本地工作目录并完成第一次同步。已有账号的 Windows 用户可按 [PowerShell 客户端快速体验](./docs/operations/deployment-and-client.md#windows-客户端快速体验)完成首次同步。生产服务端见 [Linux 部署](./docs/operations/deployment-and-client.md#4-linux-生产部署)。
 
-先构建二进制。在第一个终端初始化服务端、创建用户并启动服务：
+先构建二进制。在第一个终端初始化服务端、创建用户并启动服务。新设的账号密码须为 6–18 个字符（含两端，按 Unicode 码点计数）：
 
 ```bash
 DATA_DIR="$HOME/.local/share/filecloud-server"
 
 ./filecloud-server init --data-dir "$DATA_DIR"
 
-read -r -s PASSWORD
+IFS= read -r -s PASSWORD
 printf '\n'
 printf '%s\n' "$PASSWORD" |
   ./filecloud-server user add \
@@ -97,7 +97,7 @@ DEVICE_ID=$(uuidgen | tr '[:upper:]' '[:lower:]')
 
 mkdir -p "$CLIENT_DIR" "$WORKTREE"
 
-read -r -s PASSWORD
+IFS= read -r -s PASSWORD
 printf '\n'
 LOGIN_JSON=$(
   printf '%s\n' "$PASSWORD" |

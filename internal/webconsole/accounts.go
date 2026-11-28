@@ -71,7 +71,9 @@ func (c *console) saveAccount(w http.ResponseWriter, r *http.Request, who identi
 		code, msg := 503, "操作未完成，请稍后再试。"
 		switch {
 		case errors.Is(err, auth.ErrInvalidLogin):
-			code, msg = 400, "请检查用户名及密码长度。"
+			code, msg = 400, "登录用户名须为 1–128 个字符。"
+		case errors.Is(err, auth.ErrInvalidNewPassword):
+			code, msg = 400, "新密码须为 6–18 个字符。"
 		case errors.Is(err, auth.ErrKDFBusy):
 			code, msg = 429, "服务繁忙，请稍后重试。"
 			w.Header().Set("Retry-After", "1")

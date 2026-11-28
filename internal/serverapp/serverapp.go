@@ -277,7 +277,7 @@ func runUser(ctx context.Context, program string, args []string, stdin io.Reader
 	flags.SetOutput(stderr)
 	dataDir := flags.String("data-dir", "", "Filecloud data directory")
 	username := flags.String("username", "", "Username")
-	passwordStdin := flags.Bool("password-stdin", false, "Read password from standard input")
+	passwordStdin := flags.Bool("password-stdin", false, "Read the new password (6–18 characters) from standard input")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -288,11 +288,14 @@ func runUser(ctx context.Context, program string, args []string, stdin io.Reader
 	if err != nil {
 		return err
 	}
-	password, err := readPassword(stdin)
+	password, err := readLineSecret(stdin, 1024, "password")
 	if err != nil {
 		return err
 	}
 	defer clear(password)
+	if err := auth.ValidateNewPassword(password); err != nil {
+		return err
+	}
 	hash, err := auth.HashPassword(password, auth.DefaultParams(), nil)
 	if err != nil {
 		return err
@@ -316,17 +319,6 @@ func runUser(ctx context.Context, program string, args []string, stdin io.Reader
 	}
 	_, err = fmt.Fprintf(stdout, "user %s: %s\n", operation, display)
 	return err
-}
-
-func readPassword(reader io.Reader) ([]byte, error) {
-	password, err := readLineSecret(reader, 1024, "password")
-	if err != nil {
-		return nil, err
-	}
-	if err := auth.ValidatePassword(password); err != nil {
-		return nil, err
-	}
-	return password, nil
 }
 
 func readLineSecret(reader io.Reader, maximum int, name string) ([]byte, error) {

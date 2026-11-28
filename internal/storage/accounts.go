@@ -25,6 +25,8 @@ var (
 	ErrAccountCleanup = errors.New("account deleted but object cleanup incomplete")
 	// ErrSessionNotFound reports that a token does not identify an active session.
 	ErrSessionNotFound = errors.New("session not found")
+	// ErrPasswordChanged reports that the verified account or its hash is no longer current.
+	ErrPasswordChanged = errors.New("verified password no longer current")
 )
 
 // User is the authentication data for one canonical username.
@@ -103,7 +105,7 @@ func (s *Store) CreateUser(ctx context.Context, user User, now time.Time) error 
 		VALUES (?, ?, ?, ?, ?, ?)`,
 		user.ID, display, key, user.PasswordHash, formatTime(now), formatTime(now))
 	if err != nil {
-		if sqliteErr, ok := errors.AsType[*sqlite.Error](err); ok && sqliteErr.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE {
+		if isUsernameConflict(err) {
 			return ErrUsernameExists
 		}
 		return fmt.Errorf("create user: %w", err)
@@ -111,12 +113,55 @@ func (s *Store) CreateUser(ctx context.Context, user User, now time.Time) error 
 	return nil
 }
 
+func isUsernameConflict(err error) bool {
+	sqliteErr, ok := errors.AsType[*sqlite.Error](err)
+	return ok && sqliteErr.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE
+}
+
+// RenameUser changes the login username without changing the account's ID or sessions.
+func (s *Store) RenameUser(ctx context.Context, userID, username string, now time.Time) error {
+	display, key := CanonicalUsername(username)
+	result, err := s.db.ExecContext(ctx, `UPDATE users SET username = ?, username_key = ?, updated_at = ? WHERE id = ?`,
+		display, key, formatTime(now), userID)
+	if isUsernameConflict(err) {
+		return ErrUsernameExists
+	}
+	if err != nil {
+		return fmt.Errorf("rename user: %w", err)
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("read rename user result: %w", err)
+	}
+	if changed == 0 {
+		return ErrUserNotFound
+	}
+	return nil
+}
+
 // ResetPassword replaces a password hash and revokes every active token atomically.
-func (s *Store) ResetPassword(ctx context.Context, username, passwordHash string, now time.Time) (retErr error) {
+func (s *Store) ResetPassword(ctx context.Context, username, passwordHash string, now time.Time) error {
 	_, key := CanonicalUsername(username)
+	return s.replacePassword(ctx, now, `
+		UPDATE users SET password_hash = ?, updated_at = ? WHERE username_key = ? RETURNING id`,
+		passwordHash, formatTime(now), key)
+}
+
+// ChangePassword updates the authenticated account only while its verified hash is current.
+func (s *Store) ChangePassword(ctx context.Context, verified User, passwordHash string, now time.Time) error {
+	err := s.replacePassword(ctx, now, `
+		UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ? AND password_hash = ? RETURNING id`,
+		passwordHash, formatTime(now), verified.ID, verified.PasswordHash)
+	if errors.Is(err, ErrUserNotFound) {
+		return ErrPasswordChanged
+	}
+	return err
+}
+
+func (s *Store) replacePassword(ctx context.Context, now time.Time, update string, args ...any) (retErr error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("begin password reset: %w", err)
+		return fmt.Errorf("begin password update: %w", err)
 	}
 	defer func() {
 		if retErr != nil {
@@ -126,27 +171,22 @@ func (s *Store) ResetPassword(ctx context.Context, username, passwordHash string
 			}
 		}
 	}()
-	result, err := tx.ExecContext(ctx,
-		"UPDATE users SET password_hash = ?, updated_at = ? WHERE username_key = ?",
-		passwordHash, formatTime(now), key)
-	if err != nil {
-		return fmt.Errorf("reset password: %w", err)
-	}
-	changed, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("read password reset result: %w", err)
-	}
-	if changed == 0 {
+	var userID string
+	// The password update also revokes WebDAV credentials through the dav_reset trigger.
+	err = tx.QueryRowContext(ctx, update, args...).Scan(&userID)
+	if errors.Is(err, sql.ErrNoRows) {
 		return ErrUserNotFound
 	}
+	if err != nil {
+		return fmt.Errorf("update password: %w", err)
+	}
 	if _, err := tx.ExecContext(ctx, `
-		UPDATE access_tokens SET revoked_at = ?
-		WHERE user_id = (SELECT id FROM users WHERE username_key = ?) AND revoked_at IS NULL`,
-		formatTime(now), key); err != nil {
-		return fmt.Errorf("revoke sessions after password reset: %w", err)
+		UPDATE access_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`,
+		formatTime(now), userID); err != nil {
+		return fmt.Errorf("revoke sessions after password update: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit password reset: %w", err)
+		return fmt.Errorf("commit password update: %w", err)
 	}
 	return nil
 }
@@ -154,10 +194,19 @@ func (s *Store) ResetPassword(ctx context.Context, username, passwordHash string
 // FindUserByUsername finds a user by its NFC case-fold key.
 func (s *Store) FindUserByUsername(ctx context.Context, username string) (User, error) {
 	_, key := CanonicalUsername(username)
+	return scanUser(s.db.QueryRowContext(ctx,
+		"SELECT id, username, password_hash FROM users WHERE username_key = ?", key))
+}
+
+// FindUserByID returns the authentication data for a stable account ID.
+func (s *Store) FindUserByID(ctx context.Context, userID string) (User, error) {
+	return scanUser(s.db.QueryRowContext(ctx,
+		"SELECT id, username, password_hash FROM users WHERE id = ?", userID))
+}
+
+func scanUser(row *sql.Row) (User, error) {
 	var user User
-	err := s.db.QueryRowContext(ctx,
-		"SELECT id, username, password_hash FROM users WHERE username_key = ?", key,
-	).Scan(&user.ID, &user.Username, &user.PasswordHash)
+	err := row.Scan(&user.ID, &user.Username, &user.PasswordHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, ErrUserNotFound
 	}

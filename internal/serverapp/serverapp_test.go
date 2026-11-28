@@ -3,12 +3,17 @@ package serverapp
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mingming-cn/filecloud/internal/auth"
+	"github.com/mingming-cn/filecloud/internal/storage"
 )
 
 func TestRunServerCommandContract(t *testing.T) {
@@ -54,6 +59,54 @@ func TestRunServerCommandContract(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), test.want) {
 			t.Errorf("Run(%q) error = %v, want %q", test.args, err, test.want)
 		}
+	}
+}
+
+func TestRunUserValidatesNewPassword(t *testing.T) {
+	ctx := t.Context()
+	dataDir := filepath.Join(t.TempDir(), "data")
+	if err := storage.Init(ctx, dataDir); err != nil {
+		t.Fatal(err)
+	}
+	const username = "test-user"
+	for _, tc := range []struct{ operation, password, lineEnding string }{
+		{"add", " e\u0301🙂界 ", "\r\n"},
+		{"reset-password", strings.Repeat("🙂", 18), "\n"},
+	} {
+		t.Run(tc.operation, func(t *testing.T) {
+			args := []string{"user", tc.operation, "--data-dir", dataDir, "--username", username, "--password-stdin"}
+			for _, invalid := range []struct{ name, password string }{
+				{"too short", strings.Repeat("界", 5)},
+				{"too long", strings.Repeat("🙂", 19)},
+				{"invalid UTF-8", "abcde\xff"},
+			} {
+				t.Run(invalid.name, func(t *testing.T) {
+					err := Run(ctx, "filecloud-server", args, strings.NewReader(invalid.password+"\n"), io.Discard, io.Discard, BuildInfo{})
+					if !errors.Is(err, auth.ErrInvalidNewPassword) {
+						t.Fatalf("user command error = %v, want invalid new password", err)
+					}
+				})
+			}
+			if err := Run(ctx, "filecloud-server", args, strings.NewReader(tc.password+tc.lineEnding), io.Discard, io.Discard, BuildInfo{}); err != nil {
+				t.Fatal(err)
+			}
+			store, err := storage.OpenForServe(ctx, dataDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := store.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
+			user, err := store.FindUserByUsername(ctx, username)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ok, err := auth.VerifyPassword([]byte(tc.password), user.PasswordHash, auth.DefaultParams()); err != nil || !ok {
+				t.Fatal("the exact supplied password did not verify after the user command")
+			}
+		})
 	}
 }
 

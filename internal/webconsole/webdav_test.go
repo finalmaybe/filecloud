@@ -29,7 +29,12 @@ type drive struct {
 
 func newDrive(t *testing.T) *drive {
 	t.Helper()
-	f := newFixture(t)
+	return newDriveWithFixture(newFixture(t))
+}
+
+func newDriveWithFixture(f *fixture) *drive {
+	t := f.t
+	t.Helper()
 	if err := f.db.SetWebDAVEnabled(t.Context(), true); err != nil {
 		t.Fatal(err)
 	}

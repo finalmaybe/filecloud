@@ -10,7 +10,7 @@ import (
 )
 
 func (c *console) show(w http.ResponseWriter, r *http.Request, who identity, status int, title, view string, data any, msg string) {
-	c.render(w, r, status, page{Title: title, View: view, Data: data, SignedIn: true, Admin: who.admin, Message: msg})
+	c.render(w, r, status, page{Title: title, View: view, Data: data, SignedIn: true, Admin: who.admin, HasAvatar: who.HasAvatar, Message: msg})
 }
 func (c *console) problem(w http.ResponseWriter, r *http.Request, who identity, err error) {
 	code, msg := 503, "服务暂不可用，请稍后重试。"

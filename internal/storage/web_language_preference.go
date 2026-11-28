@@ -2,7 +2,6 @@ package storage
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 )
@@ -20,15 +19,8 @@ var ErrInvalidWebLanguagePreference = errors.New("invalid Web language preferenc
 
 // WebLanguagePreference returns the choice for the authenticated user's ID.
 func (s *Store) WebLanguagePreference(ctx context.Context, userID string) (WebLanguagePreference, error) {
-	var preference WebLanguagePreference
-	err := s.db.QueryRowContext(ctx, `SELECT web_language_preference FROM users WHERE id = ?`, userID).Scan(&preference)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", ErrUserNotFound
-	}
-	if err != nil {
-		return "", fmt.Errorf("read Web language preference: %w", err)
-	}
-	return preference, nil
+	profile, err := s.WebProfile(ctx, userID)
+	return profile.Language, err
 }
 
 // SetWebLanguagePreference saves a choice for the authenticated user's ID.

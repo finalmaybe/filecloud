@@ -11,9 +11,9 @@ import (
 )
 
 type identity struct {
-	user     string
-	admin    bool
-	language storage.WebLanguagePreference
+	user  string
+	admin bool
+	storage.WebProfile
 }
 type privatePage func(http.ResponseWriter, *http.Request, identity)
 
@@ -26,8 +26,8 @@ func (c *console) current(r *http.Request) (identity, error) {
 	if err != nil {
 		return identity{}, err
 	}
-	pref, err := c.Store.WebLanguagePreference(r.Context(), id)
-	return identity{user: id, admin: c.admins[id], language: pref}, err
+	profile, err := c.Store.WebProfile(r.Context(), id)
+	return identity{user: id, admin: c.admins[id], WebProfile: profile}, err
 }
 func (c *console) private(next privatePage) http.HandlerFunc {
 	return c.sessionPage(next, true)
@@ -50,7 +50,7 @@ func (c *console) sessionPage(next privatePage, requireLogin bool) http.HandlerF
 			c.httpError(w, r, "会话暂不可用", 503)
 			return
 		}
-		selected := c.locales[string(who.language)]
+		selected := c.locales[string(who.Language)]
 		if selected == nil {
 			selected = c.locale(r)
 		}
@@ -74,6 +74,25 @@ func (c *console) admin(next privatePage) http.HandlerFunc {
 func (c *console) cookie(value string, expires time.Time) *http.Cookie {
 	return &http.Cookie{Name: auth.BrowserCookieName, Value: value, Path: "/", HttpOnly: true, Secure: c.origin.Secure(), SameSite: http.SameSiteLaxMode, Expires: expires}
 }
+func (c *console) clearCookie(w http.ResponseWriter) {
+	expired := c.cookie("", time.Unix(1, 0))
+	expired.MaxAge = -1
+	http.SetCookie(w, expired)
+}
+
+type loginPageData struct {
+	PasswordChanged bool
+}
+
+const passwordChangedLoginResult = "password-change"
+
+func (c *console) loginPage(w http.ResponseWriter, r *http.Request, _ identity) {
+	c.render(w, r, http.StatusOK, page{
+		Title: c.locale(r).text("账号登录"), View: "login",
+		Data: loginPageData{PasswordChanged: r.URL.Query().Get("done") == passwordChangedLoginResult},
+	})
+}
+
 func (c *console) login(w http.ResponseWriter, r *http.Request) {
 	session, err := c.Sessions.LoginBrowser(r.Context(), r.PostForm.Get("username"), r.PostForm.Get("password"), r.RemoteAddr)
 	if err != nil {
@@ -99,8 +118,6 @@ func (c *console) logout(w http.ResponseWriter, r *http.Request, who identity) {
 		c.httpError(w, r, "注销未完成，请重试", 503)
 		return
 	}
-	expired := c.cookie("", time.Unix(1, 0))
-	expired.MaxAge = -1
-	http.SetCookie(w, expired)
+	c.clearCookie(w)
 	http.Redirect(w, r, "/login", 303)
 }

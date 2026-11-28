@@ -109,6 +109,12 @@ function enableTrashDeletion(entries, filter) {
   dialog.addEventListener('close', () => opener?.focus({preventScroll: true}));
 }
 
+for (const image of document.querySelectorAll('.avatar-badge img')) {
+  const showFallback = () => image.remove();
+  image.addEventListener('error', showFallback, {once: true});
+  if (image.complete && image.naturalWidth === 0) showFallback();
+}
+
 const openMenu = '.account-menu[open], .row-actions[open]';
 const dismissOutside = event => {
   const open = document.querySelector(openMenu);

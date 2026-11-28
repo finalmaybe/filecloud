@@ -188,7 +188,7 @@ func validateVersionOutput(name string, output []byte, expected string) error {
 }
 
 func randomPassword() ([]byte, error) {
-	random := make([]byte, 24)
+	random := make([]byte, 13) // 18 base64url characters without padding.
 	if _, err := rand.Read(random); err != nil {
 		return nil, fmt.Errorf("generate smoke password: %w", err)
 	}

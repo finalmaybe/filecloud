@@ -12,9 +12,11 @@ import (
 )
 
 var (
-	ErrCredentials  = errors.New("authentication failed")
-	ErrKDFBusy      = errors.New("authentication busy")
-	ErrInvalidLogin = errors.New("invalid login")
+	ErrCredentials            = errors.New("authentication failed")
+	ErrKDFBusy                = errors.New("authentication busy")
+	ErrInvalidLogin           = errors.New("invalid login")
+	ErrInvalidCurrentPassword = errors.New("current password must be 1–1024 bytes")
+	ErrPasswordMismatch       = errors.New("new password and confirmation do not match")
 )
 
 // Session is returned once to the client that obtained it.
@@ -82,8 +84,11 @@ func (s *Sessions) BrowserUser(ctx context.Context, token string) (string, error
 // SetAccountPassword shares the login KDF budget with online account administration.
 func (s *Sessions) SetAccountPassword(ctx context.Context, name, password, remote string, create bool) error {
 	display, err := ValidateUsername(name)
-	if err != nil || ValidatePassword([]byte(password)) != nil {
+	if err != nil {
 		return ErrInvalidLogin
+	}
+	if err := ValidateNewPassword([]byte(password)); err != nil {
+		return err
 	}
 	_, key := storage.CanonicalUsername(display)
 	release, ok := s.core.config.limiter.tryAcquire(sourceIP(remote), key)
@@ -105,6 +110,42 @@ func (s *Sessions) SetAccountPassword(ctx context.Context, name, password, remot
 	}
 	return s.core.store.CreateUser(ctx, storage.User{ID: id, Username: display, PasswordHash: hash}, now)
 }
+
+// ChangeAccountPassword verifies the signed-in account's current password without issuing a session.
+func (s *Sessions) ChangeAccountPassword(ctx context.Context, userID, current, next, confirmation, remote string) error {
+	if ValidatePassword([]byte(current)) != nil {
+		return ErrInvalidCurrentPassword
+	}
+	if err := ValidateNewPassword([]byte(next)); err != nil {
+		return err
+	}
+	if next != confirmation {
+		return ErrPasswordMismatch
+	}
+	user, err := s.core.store.FindUserByID(ctx, userID)
+	if err != nil {
+		return err
+	}
+	_, key := storage.CanonicalUsername(user.Username)
+	release, ok := s.core.config.limiter.tryAcquire(sourceIP(remote), key)
+	if !ok {
+		return ErrKDFBusy
+	}
+	defer release()
+	valid, err := VerifyPassword([]byte(current), user.PasswordHash, s.core.config.Params)
+	if err != nil {
+		return err
+	}
+	if !valid {
+		return ErrCredentials
+	}
+	hash, err := HashPassword([]byte(next), s.core.config.Params, s.core.config.Random)
+	if err != nil {
+		return err
+	}
+	return s.core.store.ChangePassword(ctx, user, hash, s.core.config.Now().UTC())
+}
+
 func (s *Sessions) LogoutBrowser(ctx context.Context, token string) error {
 	_, err := s.core.store.RevokeSession(ctx, sha256.Sum256([]byte(browserNamespace+token)), s.core.config.Now())
 	return err

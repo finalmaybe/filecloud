@@ -31,9 +31,9 @@ type console struct {
 	origin  *auth.BrowserOrigin
 }
 type page struct {
-	Title, View, Message string
-	SignedIn, Admin      bool
-	Data                 any
+	Title, View, Message       string
+	SignedIn, Admin, HasAvatar bool
+	Data                       any
 }
 
 // NewHandler builds the Web routes for one configured public origin.
@@ -58,13 +58,15 @@ func NewHandler(origin *auth.BrowserOrigin, config Config) (http.Handler, error)
 	mux.HandleFunc("GET /{$}", c.private(func(w http.ResponseWriter, r *http.Request, _ identity) {
 		http.Redirect(w, r, "/libraries", http.StatusSeeOther)
 	}))
-	mux.HandleFunc("GET /login", c.sessionPage(func(w http.ResponseWriter, r *http.Request, _ identity) {
-		c.render(w, r, 200, page{Title: c.locale(r).text("账号登录"), View: "login"})
-	}, false))
+	mux.HandleFunc("GET /login", c.sessionPage(c.loginPage, false))
 	mux.HandleFunc("POST /login", c.login)
 	mux.HandleFunc("POST /logout", c.private(c.logout))
 	mux.HandleFunc("GET /user-settings", c.private(c.userSettings))
-	mux.HandleFunc("POST /user-settings", c.private(c.userSettings))
+	mux.HandleFunc("POST /user-settings", c.private(c.setUserLanguage))
+	mux.HandleFunc("POST /user-settings/username", c.private(c.setUsername))
+	mux.HandleFunc("POST /user-settings/password", c.private(c.changePassword))
+	mux.HandleFunc("GET "+avatarPath, c.private(c.avatar))
+	mux.HandleFunc("POST "+avatarPath, c.private(c.uploadAvatar))
 	mux.HandleFunc("GET /libraries", c.private(func(w http.ResponseWriter, r *http.Request, who identity) {
 		defaults, err := c.Store.Defaults(r.Context())
 		if err != nil {
@@ -115,7 +117,7 @@ func NewHandler(origin *auth.BrowserOrigin, config Config) (http.Handler, error)
 			http.Error(w, http.StatusText(status), status)
 			return
 		}
-		if r.Method == http.MethodPost {
+		if r.Method == http.MethodPost && r.URL.Path != avatarPath {
 			r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 			if err := r.ParseForm(); err != nil {
 				c.httpError(w, r, "无效表单", 400)

@@ -65,12 +65,12 @@ DATA_DIR="$HOME/Documents/filecloud/data"
   tmp/
 ```
 
-然后创建用户。zsh 和 Bash 的 `read` 参数不同，请按当前 shell 选择命令。
+然后创建用户。新设的账号密码须为有效 UTF-8，长度为 6–18 个 Unicode 码点（含两端），不做归一化或去除首尾空白。该要求仅适用于 Web 修改密码、管理员开户和重置密码，以及服务端 CLI 开户和重置密码。已有密码仍可登录并用作修改密码时的当前密码；WebDAV 应用密码不受此长度规则影响。zsh 和 Bash 的 `read` 参数不同，请按当前 shell 选择命令。
 
 zsh：
 
 ```zsh
-read -rs 'PASSWORD?Password: '
+IFS= read -rs 'PASSWORD?Password: '
 printf '\n'
 printf '%s\n' "$PASSWORD" |
   ./filecloud-server user add \
@@ -83,7 +83,7 @@ unset PASSWORD
 Bash：
 
 ```bash
-read -rsp "Password: " PASSWORD
+IFS= read -rsp "Password: " PASSWORD
 printf '\n'
 printf '%s\n' "$PASSWORD" |
   ./filecloud-server user add \
@@ -132,7 +132,11 @@ Web 控制台和 WebDAV 网络盘共用一个公开地址。要在本机启用�
 
 `--site-url` 填浏览器和网络盘客户端使用的访问地址（协议、主机及可选端口，不含路径、尾斜杠、账号信息或查询参数）。启用 Web 时监听回环地址；只有回环来源可使用 HTTP。页面、样式与图像都在二进制内，不用部署静态目录。浏览器登录使用独立的 HttpOnly、SameSite 会话 cookie；HTTPS 配置还会设置 Secure。资料库和文件列表需要 JavaScript：`/v1/libraries` 用于列库，`PUT /v1/libraries/{id}` 用于建库，`GET /v1/libraries/{id}/files` 用于读取目录；反向代理需将整个公开 origin 转发到同一服务。会话最长 30 天，退出只撤销本次登录。移除 `--site-url` 和 Web 管理员参数后重启，即可同时关闭网页和网络盘。
 
-**管理员授权**：先在停服的主机上用 `user add` 创建第一个账号。用 `--site-url` 启用网页后，按需为每个管理员重复指定 `--web-admin-user ACCOUNT_NAME`。服务端按规范用户名解析已有账号，配置不存在的账号将拒绝启动；默认没有 Web 管理员。移除某个账号参数并重启后，该账号旧的浏览器会话随即失去管理权限，自己的资料库仍可访问。保留本机停服管理命令作为救援入口。
+**管理员授权**：先在停服的主机上用 `user add` 创建第一个账号。用 `--site-url` 启用网页后，按需为每个管理员重复指定 `--web-admin-user ACCOUNT_NAME`。服务端按规范用户名解析已有账号，配置不存在的账号将拒绝启动；默认没有 Web 管理员。已配置的管理员不能在网页中修改登录用户名。移除某个账号参数并重启后，该账号旧的浏览器会话随即失去管理权限，自己的资料库仍可访问。保留本机停服管理命令作为救援入口。
+
+**用户设置**：普通账号可修改登录用户名（不是昵称），已有会话和资料库不受影响。用户上传的头像只对自己可见。
+
+**修改自己的密码**：普通用户和管理员均可打开「头像 → 用户设置 → 修改密码」，输入当前密码，再输入并确认新密码（6–18 个 Unicode 码点）。成功后会返回登录页；所有设备上的 Web 和 CLI 会话以及 WebDAV 应用密码都会失效。请使用新密码重新登录，并为需要继续挂载的网络盘创建新的应用密码。
 
 网页上的日期和时间按浏览器当前时区显示；将鼠标停在时间上可查看时区名称。
 
@@ -150,7 +154,7 @@ Web 控制台和 WebDAV 网络盘共用一个公开地址。要在本机启用�
 
 **保留设置**：创建资料库时，两项留空分别跟随服务端 `serve --trash-days`（初始默认 30）和 `--history-days`（初始默认 60）。全局设置保存在服务端，重启时省略参数会沿用上次设置。管理员缩短全局历史期时，若有跟随默认的资料库，首次启动会输出预计影响；核对后按提示添加 `--confirm-history-preview` 再启动。CLI 创建可用 `--trash-days`、`--history-days` 分别覆盖。进入资料库侧栏「保留设置」可以修改或恢复跟随默认；缩短历史保留期时先核对预计过期的快照和可释放的内容块字节，再确认。回收站倒计时从服务端确认删除开始，修改设置不追溯已有条目。历史快照从服务端发布时算，当前快照不受期限限制。升级前的资料库保持永久历史，须所有者主动取消「永久保留历史」；旧提交没有服务端发布时间，从升级时起计时。升级前已隐藏的版本记录不会凭空获得新的删除日期。
 
-**管理与维护**：管理员从「头像 → 管理设置」进入「服务管理」。「账号管理」先按用户名列出账号、角色和创建日期，可按用户名筛选。点击「创建账号」在线开户，或点击目标账号的「… → 重置密码」，在弹窗中核对账号、输入新密码并确认；完成后仍停留在原列表。确认重置会撤销目标用户所有 Web/CLI 会话和 WebDAV 应用密码，不赋予管理员直接读取其他资料库的权限。删除普通账号时，从该行的「… → 删除账号」核对账号名和资料库数量后确认。账号、全部资料库（含服务端文件、历史和回收站）、登录会话及应用密码一并删除，设备上已有的本地副本保留。管理员账号不能通过网页删除。如磁盘清理中断，可按下文的离线 GC 流程清理超过宽限期的未引用对象。「服务概览 → 状态」展示运行环境、Go 堆内存和数据盘可用空间的当前快照；「重新检查」单独刷新进程存活和存储就绪状态。「数据库」可查看 SQLite 版本与连接池用量，「构建信息」可查看版本、提交和构建时间。日常 GC 在服务进程内自动执行。手动运行 `gc`、完整性检查，以及备份或恢复整个数据目录时，仍须停服。
+**管理与维护**：管理员从「头像 → 管理设置」进入「服务管理」。「账号管理」先按用户名列出账号、角色和创建日期，可按用户名筛选。点击「创建账号」在线开户，或点击目标账号的「… → 重置密码」，在弹窗中核对账号、输入 6–18 个字符的新密码并确认；完成后仍停留在原列表。确认重置会撤销目标用户所有 Web/CLI 会话和 WebDAV 应用密码，不赋予管理员直接读取其他资料库的权限。删除普通账号时，从该行的「… → 删除账号」核对账号名和资料库数量后确认。账号、全部资料库（含服务端文件、历史和回收站）、登录会话及应用密码一并删除，设备上已有的本地副本保留。管理员账号不能通过网页删除。如磁盘清理中断，可按下文的离线 GC 流程清理超过宽限期的未引用对象。「服务概览 → 状态」展示运行环境、Go 堆内存和数据盘可用空间的当前快照；「重新检查」单独刷新进程存活和存储就绪状态。「数据库」可查看 SQLite 版本与连接池用量，「构建信息」可查看版本、提交和构建时间。日常 GC 在服务进程内自动执行。手动运行 `gc`、完整性检查，以及备份或恢复整个数据目录时，仍须停服。
 
 **共享读取并发**：管理员在「头像 → 管理设置 → 文件访问」可调整服务器全局并发上限和每账号并发上限，初始值分别为 50 和 20。两项各接受 1–1000 的整数；每个账号同时受全局上限约束。CLI 历史查询、文件版本查询、目录浏览、文件预览和 WebDAV 目录列举等操作共享这些读取名额。无名额时拒绝新请求（HTTP 429），不排队。保存后立即以新上限接纳请求，不中断已开始的请求；设置在重启后保留，不改变同步对象传输或 Head 校验的并发限制。
 
@@ -166,7 +170,7 @@ Web 控制台和 WebDAV 网络盘共用一个公开地址。要在本机启用�
 
 `--site-url` 是 Web 和 WebDAV 共用的访问地址。`--listen` 仍独立控制本机监听地址，默认为 `127.0.0.1:8080`。只在本机使用时，可将示例中的公开地址换成 `http://127.0.0.1:8080`。
 
-在 Web 打开资料库，选择侧栏「应用密码」，点击标题右侧的「创建应用密码」，在弹窗中填写凭据名称并确认。复制挂载地址，在网络盘登录框填写页面给出的**挂载用户名和应用密码**，不要填账号主密码。密码只显示一次，有效期一年。每个凭据只访问一个库，可以多台设备共用；若要分别撤销，请分别签发。从列表的「… → 查看」可查看挂载信息；选择「删除」并确认会撤销该凭据、释放写锁并将它从列表移除。退出网页不会中断网络盘，重置账号密码会撤销所有应用密码。
+在 Web 打开资料库，选择侧栏「应用密码」，点击标题右侧的「创建应用密码」，在弹窗中填写凭据名称并确认。复制挂载地址，在网络盘登录框填写页面给出的**挂载用户名和应用密码**，不要填账号主密码。密码只显示一次，有效期一年。每个凭据只访问一个库，可以多台设备共用；若要分别撤销，请分别签发。从列表的「… → 查看」可查看挂载信息；选择「删除」并确认会撤销该凭据、释放写锁并将它从列表移除。退出网页不会中断网络盘，修改或重置账号密码会撤销所有应用密码。
 
 生产环境用 HTTPS 代理保留 Host、Authorization、Destination、If、Lock-Token、Depth、Range 及全部 DAV 方法，不记录含凭据的请求头。下方 nginx 示例的 `40m` 是同步对象的限制；需要上传更大的单文件时，为 `/dav/` 配置相应的 `client_max_body_size`，保留流式转发并按传输时长设置超时。
 
@@ -197,12 +201,12 @@ sudo install -d -o filecloud -g filecloud -m 0700 /var/lib/filecloud
 sudo -u filecloud /usr/local/bin/filecloud-server init --data-dir /var/lib/filecloud
 ```
 
-创建第一个用户。`user add` 和 `user reset-password` 会取得数据目录管理锁，应在服务停止时执行。
+创建第一个用户。`user add` 和 `user reset-password` 会取得数据目录管理锁，应在服务停止时执行。两者都要求新密码为 6–18 个 Unicode 码点。
 
 zsh：
 
 ```zsh
-read -rs 'PASSWORD?Password: '
+IFS= read -rs 'PASSWORD?Password: '
 printf '\n'
 printf '%s\n' "$PASSWORD" |
   sudo -u filecloud /usr/local/bin/filecloud-server user add \
@@ -215,7 +219,7 @@ unset PASSWORD
 Bash：
 
 ```bash
-read -rsp "Password: " PASSWORD
+IFS= read -rsp "Password: " PASSWORD
 printf '\n'
 printf '%s\n' "$PASSWORD" |
   sudo -u filecloud /usr/local/bin/filecloud-server user add \
@@ -270,7 +274,7 @@ sudo journalctl -u filecloud -f
 sudo systemctl stop filecloud
 ```
 
-新增用户使用前面的 `user add`。重置密码前，zsh 运行 `read -rs 'PASSWORD?Password: '`，Bash 运行 `read -rsp "Password: " PASSWORD`，然后执行：
+新增用户使用前面的 `user add`。重置密码前，zsh 运行 `IFS= read -rs 'PASSWORD?Password: '`，Bash 运行 `IFS= read -rsp "Password: " PASSWORD`，然后执行：
 
 ```bash
 printf '\n'
@@ -342,7 +346,7 @@ SERVER="https://cloud.example.com"
 zsh：
 
 ```zsh
-read -rs 'PASSWORD?Password: '
+IFS= read -rs 'PASSWORD?Password: '
 printf '\n'
 LOGIN_JSON=$(
   printf '%s\n' "$PASSWORD" |
@@ -361,7 +365,7 @@ unset LOGIN_JSON
 Bash 只需将第一行换成：
 
 ```bash
-read -rsp "Password: " PASSWORD
+IFS= read -rsp "Password: " PASSWORD
 ```
 
 登录 token 的有效期是 30 天。服务端数据库只保存 token 的 SHA-256 摘要，但客户端绑定后会把原始 token 保存在权限受限的客户端数据库中。不要把 token 写入命令行参数、Git 仓库或普通日志。
@@ -759,23 +763,27 @@ filecloud-server init --data-dir /path/to/data
 
 ### zsh: `read: -p: no coprocess`
 
-原因：`read -p` 在 zsh 中表示从 coprocess 读取；它不是 Bash 的提示参数。读取失败后密码变量为空，随后还会看到 `password must be 1-1024 bytes`。
+原因：`read -p` 在 zsh 中表示从 coprocess 读取；它不是 Bash 的提示参数。读取失败后密码变量可能为空，导致设密或登录失败。
 
 zsh 使用：
 
 ```zsh
-read -rs 'PASSWORD?Password: '
+IFS= read -rs 'PASSWORD?Password: '
 ```
 
 Bash 使用：
 
 ```bash
-read -rsp "Password: " PASSWORD
+IFS= read -rsp "Password: " PASSWORD
 ```
+
+### `new password must be 6–18 characters in valid UTF-8`
+
+服务端 CLI 开户或重置密码时，请输入一行有效 UTF-8 的新密码，长度为 6–18 个 Unicode 码点（含两端）。
 
 ### `password must be 1-1024 bytes`
 
-传入的密码为空或超过 1024 bytes。先确认 `read` 命令适用于当前 shell，并确认管道左侧确实输出了一行密码。
+客户端登录时传入的密码为空或超过 1024 字节。先确认 `read` 命令适用于当前 shell，并确认管道左侧确实输出了一行密码。
 
 ### `server must use https unless it is a loopback url`
 

@@ -126,6 +126,10 @@ func metadataMigrations() []migration {
 			`ALTER TABLE users ADD COLUMN web_language_preference TEXT NOT NULL DEFAULT 'auto'
 				CHECK(web_language_preference IN ('auto', 'zh', 'en'))`,
 		}},
+		{version: 13, statements: []string{
+			`ALTER TABLE users ADD COLUMN web_avatar_png BLOB
+				CHECK(web_avatar_png IS NULL OR (typeof(web_avatar_png) = 'blob' AND length(web_avatar_png) > 0))`,
+		}},
 	}
 }
 
