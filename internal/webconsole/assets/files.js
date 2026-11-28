@@ -1,3 +1,4 @@
+import {t} from './i18n.js';
 import {setByteSize} from './byte-size.js';
 import {fileIcon} from './file-icon.js';
 import {setLocalTime} from './local-time.js';
@@ -34,13 +35,13 @@ async function loadDirectory(url) {
   observer.disconnect();
   retry.hidden = true;
   retry.onclick = () => loadDirectory(url);
-  status.textContent = '正在读取目录项…';
+  status.textContent = t('正在读取目录项…');
   try {
     const response = await fetch(url, {redirect: 'error'});
     if (response.status === 401) { location.replace('/login'); return; }
     if (!response.ok) {
       const messages = {400: '目录或分页参数无效。', 404: '找不到该资料库、版本或目录。', 429: '目录读取繁忙，请稍后重试。'};
-      status.textContent = messages[response.status] || '暂时无法读取文件列表。';
+      status.textContent = t(messages[response.status] || '暂时无法读取文件列表。');
       retry.hidden = false;
       return;
     }
@@ -51,10 +52,10 @@ async function loadDirectory(url) {
       nextPage.search = new URLSearchParams({CommitId: Directory.CommitId, Path: Directory.Path, Offset: Directory.NextOffset});
       observeNextPage();
     } else {
-      status.textContent = Directory.Entries.length ? '已到目录末尾' : '';
+      status.textContent = Directory.Entries.length ? t('已到目录末尾') : '';
     }
   } catch {
-    status.textContent = '未能读取文件列表，请重试。';
+    status.textContent = t('未能读取文件列表，请重试。');
     retry.hidden = false;
   }
 }
@@ -63,7 +64,7 @@ function observeNextPage() {
   if (!nextPage) return;
   observer.disconnect();
   if (filter.value.trim()) {
-    status.textContent = '清除筛选后可继续加载。';
+    status.textContent = t('清除筛选后可继续加载。');
   } else {
     status.textContent = '';
     observer.observe(footer);
@@ -91,13 +92,13 @@ function renderDirectory({CommitId, Path, Parent, Entries}) {
     setByteSize(row.querySelector('.entry-size'), entry.Size);
     const query = link(path);
     row.querySelector('.entry-link').href = folder ? query : `${directoryPath}/file-preview${query}`;
-    row.querySelector('summary').setAttribute('aria-label', entry.Name + ' 的更多操作');
+    row.querySelector('summary').setAttribute('aria-label', t('%s 的更多操作', entry.Name));
     row.querySelector('.move-trash').addEventListener('click', event => {
       const form = deleteDialog.querySelector('form');
       form.elements.namedItem('path').value = path;
       form.elements.namedItem('commit').value = CommitId;
       deleteDialog.querySelector('#delete-target').textContent = path;
-      deleteDialog.querySelector('#delete-effect span').textContent = folder ? '整个目录将作为一条记录移入回收站。' : '文件将移入回收站。';
+      deleteDialog.querySelector('#delete-effect span').textContent = t(folder ? '整个目录将作为一条记录移入回收站。' : '文件将移入回收站。');
       const menu = event.currentTarget.closest('details');
       menu.open = false;
       menu.querySelector('summary').focus({preventScroll: true});
@@ -107,7 +108,7 @@ function renderDirectory({CommitId, Path, Parent, Entries}) {
       row.querySelector('.entry-link use').setAttribute('href', `#i-${fileIcon(entry.Name)}`);
       const versions = row.querySelector('.open-versions');
       versions.href = `${directoryPath}/file-history${query}`;
-      versions.setAttribute('aria-label', '查看 ' + entry.Name + ' 的历史版本');
+      versions.setAttribute('aria-label', t('查看 %s 的历史版本', entry.Name));
     }
     setLocalTime(row.querySelector('time'), entry.ModifiedAt);
     table.tBodies[0].append(row);

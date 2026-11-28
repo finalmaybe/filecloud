@@ -2,7 +2,6 @@ package webconsole
 
 import (
 	"errors"
-	"fmt"
 	"net/http"
 	"strconv"
 
@@ -26,7 +25,7 @@ func (c *console) showSettings(w http.ResponseWriter, r *http.Request, who ident
 		c.problem(w, r, who, err)
 		return
 	}
-	c.show(w, r, who, status, "管理设置", "settings", settingsPage{
+	c.show(w, r, who, status, c.locale(r).text("管理设置"), "settings", settingsPage{
 		WebDAVEnabled:         enabled,
 		HistoryConcurrency:    c.Catalog.HistoryConcurrency(),
 		MaxHistoryConcurrency: storage.MaxSavedHistoryConcurrency,
@@ -37,7 +36,7 @@ func (c *console) showSettings(w http.ResponseWriter, r *http.Request, who ident
 func (c *console) setWebDAV(w http.ResponseWriter, r *http.Request, who identity) {
 	value := r.PostForm.Get("enabled")
 	if value != "true" && value != "false" {
-		http.Error(w, "请选择开启或关闭 WebDAV", http.StatusBadRequest)
+		c.httpError(w, r, "请选择开启或关闭 WebDAV", http.StatusBadRequest)
 		return
 	}
 	if err := c.Store.SetWebDAVEnabled(r.Context(), value == "true"); err != nil {
@@ -49,7 +48,7 @@ func (c *console) setWebDAV(w http.ResponseWriter, r *http.Request, who identity
 
 func (c *console) setHistoryConcurrency(w http.ResponseWriter, r *http.Request, who identity) {
 	invalid := func() {
-		c.showSettings(w, r, who, http.StatusBadRequest, fmt.Sprintf("并发上限须为 1–%d 的整数。", storage.MaxSavedHistoryConcurrency))
+		c.showSettings(w, r, who, http.StatusBadRequest, c.locale(r).format("并发上限须为 1–%d 的整数。", storage.MaxSavedHistoryConcurrency))
 	}
 	global, globalOK := parseHistoryConcurrency(r.PostForm["global"])
 	user, userOK := parseHistoryConcurrency(r.PostForm["user"])

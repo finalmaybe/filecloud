@@ -73,13 +73,13 @@ func (c *console) showTrash(w http.ResponseWriter, r *http.Request, who identity
 		data.Entries = items[:storage.TrashPageSize]
 		data.Next = data.Entries[len(data.Entries)-1].ID
 	}
-	c.show(w, r, who, status, "回收站", "trash", data, msg)
+	c.show(w, r, who, status, c.locale(r).text("回收站"), "trash", data, msg)
 }
 
 func (c *console) restoreTrash(w http.ResponseWriter, r *http.Request, who identity) {
 	id, err := strconv.ParseInt(r.PostForm.Get("id"), 10, 64)
 	if err != nil || id < 1 {
-		http.Error(w, "无效的回收站条目", 400)
+		c.httpError(w, r, "无效的回收站条目", 400)
 		return
 	}
 	lib := r.PathValue("library")
@@ -93,14 +93,14 @@ func (c *console) restoreTrash(w http.ResponseWriter, r *http.Request, who ident
 func (c *console) deleteTrash(w http.ResponseWriter, r *http.Request, who identity) {
 	raw := r.PostForm["id"]
 	if len(raw) == 0 || len(raw) > storage.TrashPageSize {
-		http.Error(w, "无效的回收站条目", http.StatusBadRequest)
+		c.httpError(w, r, "无效的回收站条目", http.StatusBadRequest)
 		return
 	}
 	ids := make([]int64, 0, len(raw))
 	for _, v := range raw {
 		id, err := strconv.ParseInt(v, 10, 64)
 		if err != nil {
-			http.Error(w, "无效的回收站条目", http.StatusBadRequest)
+			c.httpError(w, r, "无效的回收站条目", http.StatusBadRequest)
 			return
 		}
 		ids = append(ids, id)
@@ -115,7 +115,7 @@ func (c *console) deleteTrash(w http.ResponseWriter, r *http.Request, who identi
 	err = c.Catalog.DeleteTrash(r.Context(), who.user, lib, ids)
 	switch {
 	case errors.Is(err, storage.ErrInvalidTrashIDs):
-		http.Error(w, "无效的回收站条目", http.StatusBadRequest)
+		c.httpError(w, r, "无效的回收站条目", http.StatusBadRequest)
 	case errors.Is(err, storage.ErrLibraryNotFound):
 		c.showTrash(w, r, who, before, filter, http.StatusNotFound, "所选条目中有记录已不在回收站；本次未删除任何条目。请重新选择。")
 	case err != nil:
@@ -167,7 +167,7 @@ func (c *console) retention(w http.ResponseWriter, r *http.Request, who identity
 			}
 			n, err := strconv.Atoi(s)
 			if err != nil || n < 1 || n > 36500 {
-				http.Error(w, "天数须为 1–36500，或留空跟随全局默认。", 400)
+				c.httpError(w, r, "天数须为 1–36500，或留空跟随全局默认。", 400)
 				return
 			}
 			*item.value = n
@@ -191,5 +191,5 @@ func (c *console) retention(w http.ResponseWriter, r *http.Request, who identity
 		}
 		msg = "请核对将过期的快照，再确认缩短保留期。"
 	}
-	c.show(w, r, who, 200, "保留设置", "retention", data, msg)
+	c.show(w, r, who, 200, c.locale(r).text("保留设置"), "retention", data, msg)
 }

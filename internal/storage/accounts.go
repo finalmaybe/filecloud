@@ -19,7 +19,7 @@ import (
 var (
 	// ErrUsernameExists reports a canonical username uniqueness conflict.
 	ErrUsernameExists = errors.New("username already exists")
-	// ErrUserNotFound reports that no canonical username matches.
+	// ErrUserNotFound reports that the requested account does not exist.
 	ErrUserNotFound   = errors.New("user not found")
 	ErrAccountChanged = errors.New("account or library count changed")
 	ErrAccountCleanup = errors.New("account deleted but object cleanup incomplete")

@@ -1,6 +1,7 @@
 package webconsole
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"time"
@@ -10,8 +11,9 @@ import (
 )
 
 type identity struct {
-	user  string
-	admin bool
+	user     string
+	admin    bool
+	language storage.WebLanguagePreference
 }
 type privatePage func(http.ResponseWriter, *http.Request, identity)
 
@@ -21,23 +23,38 @@ func (c *console) current(r *http.Request) (identity, error) {
 		return identity{}, storage.ErrSessionNotFound
 	}
 	id, err := c.Sessions.BrowserUser(r.Context(), cookie.Value)
-	return identity{user: id, admin: c.admins[id]}, err
+	if err != nil {
+		return identity{}, err
+	}
+	pref, err := c.Store.WebLanguagePreference(r.Context(), id)
+	return identity{user: id, admin: c.admins[id], language: pref}, err
 }
 func (c *console) private(next privatePage) http.HandlerFunc {
+	return c.sessionPage(next, true)
+}
+
+func (c *console) sessionPage(next privatePage, requireLogin bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		who, err := c.current(r)
 		if errors.Is(err, storage.ErrSessionNotFound) {
-			if r.Method == http.MethodPost {
-				http.Error(w, "请重新登录", 401)
+			if !requireLogin {
+				next(w, r, identity{})
+			} else if r.Method == http.MethodPost {
+				c.httpError(w, r, "请重新登录", 401)
 			} else {
 				http.Redirect(w, r, "/login", 303)
 			}
 			return
 		}
 		if err != nil {
-			http.Error(w, "会话暂不可用", 503)
+			c.httpError(w, r, "会话暂不可用", 503)
 			return
 		}
+		selected := c.locales[string(who.language)]
+		if selected == nil {
+			selected = c.locale(r)
+		}
+		r = r.WithContext(context.WithValue(r.Context(), localeKey{}, selected))
 		if lib := r.PathValue("library"); lib != "" {
 			done := c.Store.UseLibrary(who.user, lib)
 			defer done()
@@ -48,7 +65,7 @@ func (c *console) private(next privatePage) http.HandlerFunc {
 func (c *console) admin(next privatePage) http.HandlerFunc {
 	return c.private(func(w http.ResponseWriter, r *http.Request, who identity) {
 		if !who.admin {
-			c.show(w, r, who, 403, "需要管理员权限", "error", nil, "此操作仅对服务器本机授权的管理员开放。")
+			c.show(w, r, who, 403, c.locale(r).text("需要管理员权限"), "error", nil, "此操作仅对服务器本机授权的管理员开放。")
 			return
 		}
 		next(w, r, who)
@@ -70,7 +87,7 @@ func (c *console) login(w http.ResponseWriter, r *http.Request) {
 			status, msg = 429, "登录繁忙，请稍后再试"
 			w.Header().Set("Retry-After", "1")
 		}
-		c.render(w, r, status, page{Title: "账号登录", View: "login", Message: msg})
+		c.render(w, r, status, page{Title: c.locale(r).text("账号登录"), View: "login", Message: msg})
 		return
 	}
 	http.SetCookie(w, c.cookie(session.AccessToken, session.ExpiresAt))
@@ -79,7 +96,7 @@ func (c *console) login(w http.ResponseWriter, r *http.Request) {
 func (c *console) logout(w http.ResponseWriter, r *http.Request, who identity) {
 	cookie, _ := r.Cookie(auth.BrowserCookieName)
 	if err := c.Sessions.LogoutBrowser(r.Context(), cookie.Value); err != nil {
-		http.Error(w, "注销未完成，请重试", 503)
+		c.httpError(w, r, "注销未完成，请重试", 503)
 		return
 	}
 	expired := c.cookie("", time.Unix(1, 0))

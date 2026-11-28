@@ -1,67 +1,67 @@
 {{define "overview"}}
 <div class="overview">
-  <h1>服务概览</h1>
-  <nav class="overview-sections" aria-label="服务概览栏目">
-    <a href="/overview" {{if eq .Section "status"}}aria-current="page"{{end}}>{{template "icon" "monitor"}}状态</a>
-    <a href="/overview?section=database" {{if eq .Section "database"}}aria-current="page"{{end}}>{{template "icon" "database"}}数据库</a>
-    <a href="/overview?section=build" {{if eq .Section "build"}}aria-current="page"{{end}}>{{template "icon" "info"}}构建信息</a>
+  <h1>{{t "服务概览"}}</h1>
+  <nav class="overview-sections" aria-label="{{t "服务概览栏目"}}">
+    <a href="/overview" {{if eq .Section "status"}}aria-current="page"{{end}}>{{template "icon" "monitor"}}{{t "状态"}}</a>
+    <a href="/overview?section=database" {{if eq .Section "database"}}aria-current="page"{{end}}>{{template "icon" "database"}}{{t "数据库"}}</a>
+    <a href="/overview?section=build" {{if eq .Section "build"}}aria-current="page"{{end}}>{{template "icon" "info"}}{{t "构建信息"}}</a>
   </nav>
   {{if eq .Section "status"}}
   <div class="overview-band">
     <section>
       <h2>{{template "icon" "monitor"}}Filecloud Server</h2>
       <dl class="overview-facts">
-        <dt>操作系统 / 架构</dt><dd>{{.OS}} / {{.Arch}}</dd>
-        <dt>逻辑 CPU</dt><dd>{{.CPUs}}</dd>
-        <dt>服务版本</dt><dd><code>{{or .Build.Version "未知"}}</code></dd>
-        <dt>采样时间</dt><dd><time datetime="{{.Time}}">{{.Time}}</time></dd>
+        <dt>{{t "操作系统 / 架构"}}</dt><dd>{{.OS}} / {{.Arch}}</dd>
+        <dt>{{t "逻辑 CPU"}}</dt><dd>{{.CPUs}}</dd>
+        <dt>{{t "服务版本"}}</dt><dd><code>{{or .Build.Version (t "未知")}}</code></dd>
+        <dt>{{t "采样时间"}}</dt><dd><time datetime="{{.Time}}">{{.Time}}</time></dd>
       </dl>
     </section>
     <section>
-      <h2>{{template "icon" "pulse"}}健康检查</h2>
+      <h2>{{template "icon" "pulse"}}{{t "健康检查"}}</h2>
       <dl class="overview-facts overview-probes" aria-live="polite">
-        <dt>服务进程 <code>/healthz</code></dt><dd><span class="probe-state" id="live" data-state="ok">存活</span></dd>
-        <dt>存储就绪 <code>/readyz</code></dt><dd><span class="probe-state" id="ready" data-state="{{if .Ready}}ok{{else}}warning{{end}}">{{if .Ready}}已就绪{{else}}未就绪{{end}}</span></dd>
+        <dt>{{t "服务进程"}} <code>/healthz</code></dt><dd><span class="probe-state" id="live" data-state="ok">{{t "存活"}}</span></dd>
+        <dt>{{t "存储就绪"}} <code>/readyz</code></dt><dd><span class="probe-state" id="ready" data-state="{{if .Ready}}ok{{else}}warning{{end}}">{{if .Ready}}{{t "已就绪"}}{{else}}{{t "未就绪"}}{{end}}</span></dd>
       </dl>
-      <div class="probe-footer"><small>检查时间：<time id="checked" datetime="{{.Time}}">{{.Time}}</time></small><form action="/overview" method="get"><button type="submit" id="probe">重新检查</button></form></div>
+      <div class="probe-footer"><small>{{t "检查时间："}}<time id="checked" datetime="{{.Time}}">{{.Time}}</time></small><form action="/overview" method="get"><button type="submit" id="probe">{{t "重新检查"}}</button></form></div>
     </section>
   </div>
   <div class="overview-band">
     <section>
-      <h2>{{template "icon" "pulse"}}服务内存</h2>
+      <h2>{{template "icon" "pulse"}}{{t "服务内存"}}</h2>
       {{if .Heap.Total}}
-      <dl class="overview-tiles"><div><dt>已分配堆内存</dt><dd>{{byteSize .Heap.Value}}</dd></div><div><dt>Go 堆总量</dt><dd>{{byteSize .Heap.Total}}</dd></div></dl>
-      <label class="capacity-bar">堆内存占比 <b>{{.Heap.Percent}}</b><meter min="0" max="{{.Heap.Total}}" value="{{.Heap.Value}}">{{.Heap.Percent}}</meter></label>
-      {{else}}<p>暂时无法读取内存用量。</p>{{end}}
+      <dl class="overview-tiles"><div><dt>{{t "已分配堆内存"}}</dt><dd>{{byteSize .Heap.Value}}</dd></div><div><dt>{{t "Go 堆总量"}}</dt><dd>{{byteSize .Heap.Total}}</dd></div></dl>
+      <label class="capacity-bar">{{t "堆内存占比"}} <b>{{.Heap.Percent}}</b><meter min="0" max="{{.Heap.Total}}" value="{{.Heap.Value}}">{{.Heap.Percent}}</meter></label>
+      {{else}}<p>{{t "暂时无法读取内存用量。"}}</p>{{end}}
     </section>
     <section>
-      <h2>{{template "icon" "server"}}磁盘空间</h2>
+      <h2>{{template "icon" "server"}}{{t "磁盘空间"}}</h2>
       {{if .Disk.Total}}
-      <dl class="overview-tiles"><div><dt>可用空间</dt><dd>{{byteSize .Disk.Value}}</dd></div><div><dt>数据盘总容量</dt><dd>{{byteSize .Disk.Total}}</dd></div></dl>
-      <label class="capacity-bar">可用空间占比 <b>{{.Disk.Percent}}</b><meter min="0" max="{{.Disk.Total}}" value="{{.Disk.Value}}">{{.Disk.Percent}}</meter></label>
-      {{else}}<p>暂时无法读取数据盘容量。</p>{{end}}
+      <dl class="overview-tiles"><div><dt>{{t "可用空间"}}</dt><dd>{{byteSize .Disk.Value}}</dd></div><div><dt>{{t "数据盘总容量"}}</dt><dd>{{byteSize .Disk.Total}}</dd></div></dl>
+      <label class="capacity-bar">{{t "可用空间占比"}} <b>{{.Disk.Percent}}</b><meter min="0" max="{{.Disk.Total}}" value="{{.Disk.Value}}">{{.Disk.Percent}}</meter></label>
+      {{else}}<p>{{t "暂时无法读取数据盘容量。"}}</p>{{end}}
     </section>
   </div>
   {{else if eq .Section "database"}}
   <div class="overview-band">
     <section>
-      <h2>{{template "icon" "database"}}元数据库</h2>
-      <dl class="overview-facts"><dt>存储引擎</dt><dd>SQLite</dd><dt>引擎版本</dt><dd>{{.SQLiteVersion}}</dd><dt>采样时间</dt><dd><time datetime="{{.Time}}">{{.Time}}</time></dd></dl>
+      <h2>{{template "icon" "database"}}{{t "元数据库"}}</h2>
+      <dl class="overview-facts"><dt>{{t "存储引擎"}}</dt><dd>SQLite</dd><dt>{{t "引擎版本"}}</dt><dd>{{.SQLiteVersion}}</dd><dt>{{t "采样时间"}}</dt><dd><time datetime="{{.Time}}">{{.Time}}</time></dd></dl>
     </section>
     <section>
-      <h2>{{template "icon" "pulse"}}数据库连接</h2>
-      <dl class="overview-tiles"><div><dt>使用中</dt><dd>{{.Database.InUse}}</dd></div><div><dt>空闲</dt><dd>{{.Database.Idle}}</dd></div><div><dt>连接上限</dt><dd>{{.Database.MaxOpenConnections}}</dd></div></dl>
+      <h2>{{template "icon" "pulse"}}{{t "数据库连接"}}</h2>
+      <dl class="overview-tiles"><div><dt>{{t "使用中"}}</dt><dd>{{.Database.InUse}}</dd></div><div><dt>{{t "空闲"}}</dt><dd>{{.Database.Idle}}</dd></div><div><dt>{{t "连接上限"}}</dt><dd>{{.Database.MaxOpenConnections}}</dd></div></dl>
     </section>
   </div>
   {{else}}
   <div class="overview-band">
     <section>
-      <h2>{{template "icon" "info"}}构建信息</h2>
-      <dl class="overview-facts"><dt>版本</dt><dd><code>{{or .Build.Version "未知"}}</code></dd><dt>提交</dt><dd><code>{{or .Build.Commit "未知"}}</code></dd><dt>构建时间</dt><dd>{{if and .Build.BuildDate (ne .Build.BuildDate "unknown")}}<time datetime="{{.Build.BuildDate}}">{{.Build.BuildDate}}</time>{{else}}未知{{end}}</dd></dl>
+      <h2>{{template "icon" "info"}}{{t "构建信息"}}</h2>
+      <dl class="overview-facts"><dt>{{t "版本"}}</dt><dd><code>{{or .Build.Version (t "未知")}}</code></dd><dt>{{t "提交"}}</dt><dd><code>{{or .Build.Commit (t "未知")}}</code></dd><dt>{{t "构建时间"}}</dt><dd>{{if and .Build.BuildDate (ne .Build.BuildDate "unknown")}}<time datetime="{{.Build.BuildDate}}">{{.Build.BuildDate}}</time>{{else}}{{t "未知"}}{{end}}</dd></dl>
     </section>
     <section>
-      <h2>{{template "icon" "monitor"}}运行环境</h2>
-      <dl class="overview-facts"><dt>Go 版本</dt><dd>{{.GoVersion}}</dd><dt>操作系统</dt><dd>{{.OS}}</dd><dt>处理器架构</dt><dd>{{.Arch}}</dd></dl>
+      <h2>{{template "icon" "monitor"}}{{t "运行环境"}}</h2>
+      <dl class="overview-facts"><dt>{{t "Go 版本"}}</dt><dd>{{.GoVersion}}</dd><dt>{{t "操作系统"}}</dt><dd>{{.OS}}</dd><dt>{{t "处理器架构"}}</dt><dd>{{.Arch}}</dd></dl>
     </section>
   </div>
   {{end}}

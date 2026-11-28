@@ -1,0 +1,17 @@
+{{define "user-settings"}}
+<section class="global-settings" aria-labelledby="user-settings-heading">
+  <h1 id="user-settings-heading">{{.Title}}</h1>
+  <p id="language-hint">{{t "此设置适用于你在所有设备上的 Web 界面。"}}</p>
+  {{if .Message}}<p role="{{if .Data.Failed}}alert{{else}}status{{end}}">{{.Message}}</p>{{end}}
+  <form class="fields" method="post" action="/user-settings">
+    <label>{{t "界面语言"}}
+      <select name="language" aria-describedby="language-hint">
+        <option value="auto"{{if eq .Data.Language "auto"}} selected{{end}}>{{t "自动（跟随浏览器）"}}</option>
+        <option value="zh" lang="zh-CN"{{if eq .Data.Language "zh"}} selected{{end}}>简体中文</option>
+        <option value="en" lang="en"{{if eq .Data.Language "en"}} selected{{end}}>English</option>
+      </select>
+    </label>
+    <div><button type="submit" class="action">{{t "保存设置"}}</button></div>
+  </form>
+</section>
+{{end}}

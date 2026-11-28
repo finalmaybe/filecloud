@@ -1,3 +1,5 @@
+import {t} from './i18n.js';
+
 const canvas = document.querySelector('.viewer-body');
 enablePicture(canvas);
 checkPDFSupport(canvas);
@@ -87,7 +89,7 @@ function enableViewer(viewer, body) {
     title.textContent = link.querySelector('.entry-name').textContent;
     title.title = path;
     const slash = path.lastIndexOf('/');
-    locationLabel.textContent = slash < 0 ? '文件预览' : '文件预览 / ' + path.slice(0, slash);
+    locationLabel.textContent = t('文件预览') + (slash < 0 ? '' : ' / ' + path.slice(0, slash));
     count.textContent = `${index + 1} / ${links.length}`;
     const focus = document.activeElement;
     if (viewer.open && (body.contains(focus) || (focus === previous && index === 0) || (focus === next && index === links.length - 1))) {
@@ -119,7 +121,7 @@ function enableViewer(viewer, body) {
       const status = message('预览未能打开。');
       const fallback = document.createElement('a');
       fallback.href = link.href;
-      fallback.textContent = '在独立页面重试';
+      fallback.textContent = t('在独立页面重试');
       status.append(fallback);
       body.replaceChildren(status);
     }
@@ -225,6 +227,6 @@ function message(text) {
   const status = document.createElement('p');
   status.className = 'viewer-message';
   status.setAttribute('role', 'status');
-  status.textContent = text;
+  status.textContent = t(text);
   return status;
 }

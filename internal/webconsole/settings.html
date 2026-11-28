@@ -1,27 +1,27 @@
 {{define "settings"}}
 <section class="global-settings" aria-labelledby="settings-heading">
   <h1 id="settings-heading">{{.Title}}</h1>
-  <p>这里的设置适用于服务器上的所有资料库。</p>
-  <h2>文件访问</h2>
+  <p>{{t "这里的设置适用于服务器上的所有资料库。"}}</p>
+  <h2>{{t "文件访问"}}</h2>
   <form class="setting-row" method="post" action="/settings/webdav">
     <div>
-      <strong id="dav-label">WebDAV 网络盘</strong>
-      <p id="dav-description">允许用户通过应用密码将资料库挂载为网络盘。</p>
+      <strong id="dav-label">{{t "WebDAV 网络盘"}}</strong>
+      <p id="dav-description">{{t "允许用户通过应用密码将资料库挂载为网络盘。"}}</p>
     </div>
     <input type="hidden" name="enabled" value="{{if .Data.WebDAVEnabled}}false{{else}}true{{end}}">
     <button type="submit" class="setting-switch" role="switch" aria-checked="{{.Data.WebDAVEnabled}}" aria-labelledby="dav-label" aria-describedby="dav-description">
-      {{if .Data.WebDAVEnabled}}已开启{{else}}已关闭{{end}}<span aria-hidden="true"></span>
+      {{if .Data.WebDAVEnabled}}{{t "已开启"}}{{else}}{{t "已关闭"}}{{end}}<span aria-hidden="true"></span>
     </button>
   </form>
-  <p class="setting-hint">关闭后，网络盘将停止接受新请求。已有应用密码会保留，重新开启后仍可使用有效凭据。</p>
-  <h2 id="history-concurrency-heading">共享读取并发</h2>
-  <p id="history-concurrency-hint" class="setting-hint">历史查询、目录浏览和文件预览等操作共用这些名额。每个账号也受全局上限约束。保存后立即生效，已开始的请求不受影响。</p>
-  {{if .Data.HistorySaved}}<p role="status">并发设置已保存。</p>{{end}}
+  <p class="setting-hint">{{t "关闭后，网络盘将停止接受新请求。已有应用密码会保留，重新开启后仍可使用有效凭据。"}}</p>
+  <h2 id="history-concurrency-heading">{{t "共享读取并发"}}</h2>
+  <p id="history-concurrency-hint" class="setting-hint">{{t "历史查询、目录浏览和文件预览等操作共用这些名额。每个账号也受全局上限约束。保存后立即生效，已开始的请求不受影响。"}}</p>
+  {{if .Data.HistorySaved}}<p role="status">{{t "并发设置已保存。"}}</p>{{end}}
   {{if .Message}}<p role="alert">{{.Message}}</p>{{end}}
   <form class="fields" method="post" action="/settings/history-concurrency" aria-labelledby="history-concurrency-heading" aria-describedby="history-concurrency-hint">
-    <label>全局并发上限<input type="number" name="global" min="1" max="{{.Data.MaxHistoryConcurrency}}" step="1" required value="{{.Data.HistoryConcurrency.Global}}"></label>
-    <label>每账号并发上限<input type="number" name="user" min="1" max="{{.Data.MaxHistoryConcurrency}}" step="1" required value="{{.Data.HistoryConcurrency.User}}"></label>
-    <div><button type="submit" class="action">保存并发设置</button></div>
+    <label>{{t "全局并发上限"}}<input type="number" name="global" min="1" max="{{.Data.MaxHistoryConcurrency}}" step="1" required value="{{.Data.HistoryConcurrency.Global}}"></label>
+    <label>{{t "每账号并发上限"}}<input type="number" name="user" min="1" max="{{.Data.MaxHistoryConcurrency}}" step="1" required value="{{.Data.HistoryConcurrency.User}}"></label>
+    <div><button type="submit" class="action">{{t "保存并发设置"}}</button></div>
   </form>
 </section>
 {{end}}

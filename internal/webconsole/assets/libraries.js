@@ -1,3 +1,4 @@
+import {t} from './i18n.js';
 import {setByteSize} from './byte-size.js';
 import {setLocalTime} from './local-time.js';
 
@@ -23,7 +24,7 @@ form.addEventListener('submit', async event => {
   event.preventDefault();
   if (submit.disabled) return;
   submit.disabled = true;
-  submit.textContent = '正在创建…';
+  submit.textContent = t('正在创建…');
   error.hidden = true;
   try {
     const request = {Name: form.elements.name.value};
@@ -38,7 +39,7 @@ form.addEventListener('submit', async event => {
     error.textContent = err.message;
     error.hidden = false;
     submit.disabled = false;
-    submit.textContent = '确定创建';
+    submit.textContent = t('确定创建');
   }
 });
 
@@ -69,8 +70,8 @@ async function loadLibraries() {
         const {Size} = await libraryRequest(cell.dataset.sizeUrl);
         setByteSize(cell, Size);
       } catch {
-        cell.textContent = '未知';
-        cell.title = '未能读取该版本的大小，可刷新列表重试';
+        cell.textContent = t('未知');
+        cell.title = t('未能读取该版本的大小，可刷新列表重试');
       }
     }
   } catch (err) {
@@ -91,7 +92,7 @@ function appendLibrary(library) {
   }
   setLocalTime(row.querySelector('time'), library.CreatedAt);
   const toggle = row.querySelector('summary');
-  toggle.setAttribute('aria-label', library.Name + ' 的更多操作');
+  toggle.setAttribute('aria-label', t('%s 的更多操作', library.Name));
   row.querySelector('button').addEventListener('click', () => {
     info.querySelector('#info-name').textContent = library.Name;
     setLocalTime(info.querySelector('#info-created'), library.CreatedAt);
@@ -112,16 +113,16 @@ async function libraryRequest(path, options) {
   try {
     response = await fetch(path, {redirect: 'error', ...options});
   } catch {
-    throw new Error('未能连接服务，请重试。');
+    throw new Error(t('未能连接服务，请重试。'));
   }
   if (response.status === 401) location.replace('/login');
   if (!response.headers.get('content-type')?.includes('application/json')) {
-    throw new Error('未能读取资料库服务响应，请稍后重试。');
+    throw new Error(t('未能读取资料库服务响应，请稍后重试。'));
   }
   const data = await response.json();
   if (response.ok) return data;
-  if (data.RetCode === 3000) throw new Error('已有同名资料库，请换一个名称。');
-  if (data.RetCode === 3001) throw new Error('此创建请求已用于其他名称，请重新打开列表。');
-  if (response.status === 400) throw new Error(options ? '请输入有效的资料库名称（1–128 字）。' : '分页链接已失效，请重新打开第一页。');
-  throw new Error('服务暂不可用，请稍后重试。');
+  if (data.RetCode === 3000) throw new Error(t('已有同名资料库，请换一个名称。'));
+  if (data.RetCode === 3001) throw new Error(t('此创建请求已用于其他名称，请重新打开列表。'));
+  if (response.status === 400) throw new Error(t(options ? '请输入有效的资料库名称（1–128 字）。' : '分页链接已失效，请重新打开第一页。'));
+  throw new Error(t('服务暂不可用，请稍后重试。'));
 }

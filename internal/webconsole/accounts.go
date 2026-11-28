@@ -33,7 +33,7 @@ func (c *console) showAccounts(w http.ResponseWriter, r *http.Request, who ident
 		Admins   map[string]bool
 		Failed   bool
 	}{accounts, c.admins, status >= 400}
-	c.show(w, r, who, status, "账号管理", "accounts", data, msg)
+	c.show(w, r, who, status, c.locale(r).text("账号管理"), "accounts", data, msg)
 }
 
 func (c *console) deleteAccount(w http.ResponseWriter, r *http.Request, who identity) {
@@ -63,7 +63,7 @@ func (c *console) saveAccount(w http.ResponseWriter, r *http.Request, who identi
 	create := r.URL.Path == "/accounts/create"
 	inlineReset := !create && r.Header.Get("Accept") == "text/plain"
 	if !create && r.PostForm.Get("confirm") != "yes" {
-		http.Error(w, "请先核对账号并确认重置密码。", http.StatusBadRequest)
+		c.httpError(w, r, "请先核对账号并确认重置密码。", http.StatusBadRequest)
 		return
 	}
 	err := c.Sessions.SetAccountPassword(r.Context(), r.PostForm.Get("username"), r.PostForm.Get("password"), r.RemoteAddr, create)
@@ -81,7 +81,7 @@ func (c *console) saveAccount(w http.ResponseWriter, r *http.Request, who identi
 			code, msg = 404, "目标账号不存在。"
 		}
 		if inlineReset {
-			http.Error(w, msg, code)
+			c.httpError(w, r, msg, code)
 		} else {
 			c.showAccounts(w, r, who, code, msg)
 		}

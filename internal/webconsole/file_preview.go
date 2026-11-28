@@ -43,7 +43,7 @@ func (c *console) previewFile(w http.ResponseWriter, r *http.Request, who identi
 	}
 	if mode == "inline" {
 		if !strings.HasPrefix(media, "image/") && media != "application/pdf" {
-			http.Error(w, "此文件不支持内嵌预览。", http.StatusUnsupportedMediaType)
+			c.httpError(w, r, "此文件不支持内嵌预览。", http.StatusUnsupportedMediaType)
 			return
 		}
 		servePreviewContent(w, r, name, "inline", media, content)
@@ -86,11 +86,13 @@ func (c *console) previewFile(w http.ResponseWriter, r *http.Request, who identi
 	default:
 		data.Kind = "image"
 	}
+	l := c.locale(r)
+	data.Notice = l.text(data.Notice)
 	if mode == "stage" {
 		c.renderTemplate(w, r, http.StatusOK, "viewer-stage", data)
 		return
 	}
-	c.show(w, r, who, http.StatusOK, name+" · 文件预览", "file-preview", data, "")
+	c.show(w, r, who, http.StatusOK, l.format("%s · 文件预览", name), "file-preview", data, "")
 }
 
 func servePreviewContent(w http.ResponseWriter, r *http.Request, name, disposition, media string, content io.ReadSeeker) {

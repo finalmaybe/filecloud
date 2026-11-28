@@ -1,3 +1,5 @@
+import {t} from './i18n.js';
+
 const locale = document.documentElement.lang;
 const dateFields = {year: 'numeric', month: '2-digit', day: '2-digit'};
 const date = new Intl.DateTimeFormat(locale, dateFields);
@@ -10,7 +12,7 @@ export function setLocalTime(time, value = time.dateTime) {
   const instant = Date.parse(value);
   if (Number.isNaN(instant)) {
     time.removeAttribute('datetime');
-    time.textContent = value || '未知';
+    time.textContent = value || t('未知');
     return;
   }
   time.dateTime = value;

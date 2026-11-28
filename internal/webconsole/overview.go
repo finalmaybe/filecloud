@@ -25,7 +25,7 @@ func (c *console) overview(w http.ResponseWriter, r *http.Request, who identity)
 		data.Section = "database"
 		db := c.Store.DB()
 		if err := db.QueryRowContext(r.Context(), `SELECT sqlite_version()`).Scan(&data.SQLiteVersion); err != nil {
-			data.SQLiteVersion = "未知"
+			data.SQLiteVersion = c.locale(r).text("未知")
 		}
 		data.Database = db.Stats()
 	case "build":
@@ -41,7 +41,7 @@ func (c *console) overview(w http.ResponseWriter, r *http.Request, who identity)
 			data.Disk = capacityReading{Value: free, Total: total}
 		}
 	}
-	c.show(w, r, who, http.StatusOK, "服务概览", "overview", data, "")
+	c.show(w, r, who, http.StatusOK, c.locale(r).text("服务概览"), "overview", data, "")
 }
 
 type capacityReading struct{ Value, Total uint64 }

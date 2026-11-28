@@ -33,12 +33,12 @@ func (c *console) appPasswords(w http.ResponseWriter, r *http.Request, who ident
 	status := 200
 	if r.Method == "POST" {
 		if !data.WebDAVEnabled {
-			http.Error(w, "WebDAV 已关闭，无法创建应用密码", http.StatusConflict)
+			c.httpError(w, r, "WebDAV 已关闭，无法创建应用密码", http.StatusConflict)
 			return
 		}
 		name := strings.TrimSpace(r.PostForm.Get("name"))
 		if name == "" || !utf8.ValidString(name) || utf8.RuneCountInString(name) > 128 {
-			http.Error(w, "请输入不超过 128 个字符的凭据名称", 400)
+			c.httpError(w, r, "请输入不超过 128 个字符的凭据名称", 400)
 			return
 		}
 		data.Username, err = auth.NewUserID(nil)
@@ -56,7 +56,7 @@ func (c *console) appPasswords(w http.ResponseWriter, r *http.Request, who ident
 		c.problem(w, r, who, err)
 		return
 	}
-	c.show(w, r, who, status, "应用密码", "app-passwords", data, "")
+	c.show(w, r, who, status, c.locale(r).text("应用密码"), "app-passwords", data, "")
 }
 func (c *console) revokePassword(w http.ResponseWriter, r *http.Request, who identity) {
 	if err := c.Store.RevokeDAV(r.Context(), who.user, r.PathValue("library"), r.PathValue("credential")); err != nil {

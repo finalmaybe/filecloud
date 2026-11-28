@@ -1,27 +1,27 @@
 {{define "trash"}}
 <header class="list-toolbar"><div class="location">
-  <a href="/libraries">我的资料库</a><span aria-hidden="true">/</span>
-  <a href="/libraries/{{.Data.LibraryID}}">{{.Data.LibraryName}}</a><span aria-hidden="true">/</span><h1>回收站</h1>
-</div>{{if .Data.Entries}}<button type="button" id="trash-delete-selected" class="destructive" aria-haspopup="dialog" aria-controls="trash-delete-dialog" hidden disabled>永久删除所选（0）</button>{{end}}</header>
+  <a href="/libraries">{{t "我的资料库"}}</a><span aria-hidden="true">/</span>
+  <a href="/libraries/{{.Data.LibraryID}}">{{.Data.LibraryName}}</a><span aria-hidden="true">/</span><h1>{{t "回收站"}}</h1>
+</div>{{if .Data.Entries}}<button type="button" id="trash-delete-selected" class="destructive" aria-haspopup="dialog" aria-controls="trash-delete-dialog" hidden disabled>{{tf "永久删除所选（%d）" 0}}</button>{{end}}</header>
 {{if .Message}}<p class="list-footer" role="status">{{.Message}}</p>{{end}}
 {{if .Data.Entries}}
 <table class="entry-table trash-list">
-  <caption class="sr">回收站条目，按删除时间从新到旧排列</caption>
-  <thead><tr><th scope="col">名称 / 原位置</th><th scope="col">删除时间</th><th scope="col">到期时间</th></tr></thead>
+  <caption class="sr">{{t "回收站条目，按删除时间从新到旧排列"}}</caption>
+  <thead><tr><th scope="col">{{t "名称 / 原位置"}}</th><th scope="col">{{t "删除时间"}}</th><th scope="col">{{t "到期时间"}}</th></tr></thead>
   <tbody>{{range .Data.Entries}}
-    {{$icon := "file"}}{{$kind := "文件"}}{{$action := "恢复文件"}}
-    {{if eq .Kind "Directory"}}{{$icon = "folder"}}{{$kind = "目录"}}{{$action = "恢复整个目录"}}{{else if eq .Kind "Version"}}{{$icon = "history"}}{{$kind = "历史版本"}}{{$action = "放回版本列表"}}{{end}}
+    {{$icon := "file"}}{{$kind := t "文件"}}{{$action := t "恢复文件"}}
+    {{if eq .Kind "Directory"}}{{$icon = "folder"}}{{$kind = t "目录"}}{{$action = t "恢复整个目录"}}{{else if eq .Kind "Version"}}{{$icon = "history"}}{{$kind = t "历史版本"}}{{$action = t "放回版本列表"}}{{end}}
     <tr data-path="{{.Path}}">
       <td><div class="entry-cell">
-        <input type="checkbox" class="trash-select" value="{{.ID}}" aria-label="选择 {{.Path}}" hidden>
+        <input type="checkbox" class="trash-select" value="{{.ID}}" aria-label="{{tf "选择 %s" .Path}}" hidden>
         <button type="button" class="entry-link {{if eq .Kind "Directory"}}folder{{end}}" {{if eq .Kind "File"}}data-file-icon{{end}} commandfor="restore-{{.ID}}" command="show-modal" aria-haspopup="dialog">
           {{template "icon" $icon}}<span><span class="entry-name">{{pathBase .Path}}</span>
-          <small class="trash-origin">{{$kind}}{{if eq .Kind "Version"}} · <code>{{printf "%.12s" .Source}}</code>{{end}} · {{if eq (pathDir .Path) "."}}资料库根目录{{else}}{{pathDir .Path}}{{end}}</small></span>
+          <small class="trash-origin">{{$kind}}{{if eq .Kind "Version"}} · <code>{{printf "%.12s" .Source}}</code>{{end}} · {{if eq (pathDir .Path) "."}}{{t "资料库根目录"}}{{else}}{{pathDir .Path}}{{end}}</small></span>
         </button>
         <details class="row-actions" name="row-actions">{{template "row-actions-toggle" .Path}}
           <div class="action-list">
             <button type="button" commandfor="restore-{{.ID}}" command="show-modal" aria-haspopup="dialog">{{template "icon" "history"}}{{$action}}</button>
-            <button type="button" class="trash-delete-one destructive" aria-haspopup="dialog" aria-controls="trash-delete-dialog" hidden>{{template "icon" "trash"}}永久删除</button>
+            <button type="button" class="trash-delete-one destructive" aria-haspopup="dialog" aria-controls="trash-delete-dialog" hidden>{{template "icon" "trash"}}{{t "永久删除"}}</button>
           </div>
         </details>
       </div>
@@ -29,37 +29,37 @@
         <h2 id="restore-title-{{.ID}}">{{$action}}</h2>
         <form method="post" class="fields" action="/libraries/{{$.Data.LibraryID}}/trash/restore">
           <input type="hidden" name="id" value="{{.ID}}"><strong id="restore-path-{{.ID}}">{{.Path}}</strong>
-          {{if eq .Kind "Version"}}<p>版本 <code>{{printf "%.12s" .Source}}</code> 将放回版本列表，当前文件不变。</p>
-          {{else}}<label>恢复路径<input name="destination" placeholder="{{.Path}}" aria-describedby="restore-hint-{{.ID}}"></label>
-          <p id="restore-hint-{{.ID}}">{{if eq .Kind "Directory"}}目录及其内容将整体恢复。{{end}}留空恢复到原位置。如有同名条目，请填写新路径。</p>{{end}}
-          <div class="dialog-actions"><button type="button" commandfor="restore-{{.ID}}" command="close" autofocus>取消</button><button type="submit" class="action">确认</button></div>
+          {{if eq .Kind "Version"}}<p>{{tf "版本 %.12s 将放回版本列表，当前文件不变。" .Source}}</p>
+          {{else}}<label>{{t "恢复路径"}}<input name="destination" placeholder="{{.Path}}" aria-describedby="restore-hint-{{.ID}}"></label>
+          <p id="restore-hint-{{.ID}}">{{if eq .Kind "Directory"}}{{t "目录及其内容将整体恢复。"}} {{end}}{{t "留空恢复到原位置。如有同名条目，请填写新路径。"}}</p>{{end}}
+          <div class="dialog-actions"><button type="button" commandfor="restore-{{.ID}}" command="close" autofocus>{{t "取消"}}</button><button type="submit" class="action">{{t "确认"}}</button></div>
         </form>
       </dialog></td>
-      <td class="date"><span class="mobile-label">删除于 </span>{{template "local-timestamp" .DeletedAt}}</td>
-      <td class="date"><span class="mobile-label">到期于 </span>{{template "local-timestamp" .ExpiresAt}}</td>
+      <td class="date"><span class="mobile-label">{{t "删除于"}} </span>{{template "local-timestamp" .DeletedAt}}</td>
+      <td class="date"><span class="mobile-label">{{t "到期于"}} </span>{{template "local-timestamp" .ExpiresAt}}</td>
     </tr>
   {{end}}</tbody>
 </table>
 {{template "filter-empty"}}
 <dialog class="panel library-dialog" id="trash-delete-dialog" aria-labelledby="trash-delete-title" aria-describedby="trash-delete-effect">
-  <h2 id="trash-delete-title">永久删除回收站条目？</h2>
+  <h2 id="trash-delete-title">{{t "永久删除回收站条目？"}}</h2>
   <form class="fields" method="post" action="/libraries/{{.Data.LibraryID}}/trash/delete">
     <strong id="trash-delete-target"></strong>
-    <p id="trash-delete-effect">删除后无法从回收站恢复，当前文件和快照不受影响。</p>
+    <p id="trash-delete-effect">{{t "删除后无法从回收站恢复，当前文件和快照不受影响。"}}</p>
     <div id="trash-delete-ids" hidden></div>
     <input type="hidden" name="before" value="{{if .Data.Before}}{{.Data.Before}}{{end}}">
     <input type="hidden" name="filter">
-    <div class="dialog-actions"><button type="button" autofocus>取消</button><button type="submit" class="action destructive">确认永久删除</button></div>
+    <div class="dialog-actions"><button type="button" autofocus>{{t "取消"}}</button><button type="submit" class="action destructive">{{t "确认永久删除"}}</button></div>
   </form>
 </dialog>
-<footer class="list-footer"><span role="status">本页显示 <b id="visible-count">{{len .Data.Entries}}</b> 个条目</span>{{if .Data.Before}}<a class="inline" href="/libraries/{{.Data.LibraryID}}/trash">第一页</a>{{end}}{{if .Data.Next}}<a class="inline" href="?before={{.Data.Next}}">下一页</a>{{end}}</footer>
-{{else}}<div class="empty">{{template "icon" "trash"}}<h2>{{if .Data.Before}}本页没有回收站条目。{{else}}回收站为空。{{end}}</h2>{{if .Data.Before}}<a class="inline" href="/libraries/{{.Data.LibraryID}}/trash">返回第一页</a>{{end}}</div>{{end}}
+<footer class="list-footer"><span role="status">{{t "本页显示的条目数："}}<b id="visible-count">{{len .Data.Entries}}</b></span>{{if .Data.Before}}<a class="inline" href="/libraries/{{.Data.LibraryID}}/trash">{{t "第一页"}}</a>{{end}}{{if .Data.Next}}<a class="inline" href="?before={{.Data.Next}}">{{t "下一页"}}</a>{{end}}</footer>
+{{else}}<div class="empty">{{template "icon" "trash"}}<h2>{{if .Data.Before}}{{t "本页没有回收站条目。"}}{{else}}{{t "回收站为空。"}}{{end}}</h2>{{if .Data.Before}}<a class="inline" href="/libraries/{{.Data.LibraryID}}/trash">{{t "返回第一页"}}</a>{{end}}</div>{{end}}
 {{end}}
 
 {{define "local-timestamp"}}<time datetime="{{.Format "2006-01-02T15:04:05Z"}}">{{.Format "2006-01-02 15:04 UTC"}}</time>
 {{end}}
-{{define "retention"}}<section class="panel"><h1>保留设置</h1>{{if .Message}}<p role="status">{{.Message}}</p>{{end}}
-<form id="retention-form" class="fields" method="post"><label>回收站保留天数<input name="trash" type="number" min="1" max="36500" placeholder="跟随默认（{{.Data.Defaults.TrashDays}} 天）" {{if gt .Data.Policy.TrashDays 0}}value="{{.Data.Policy.TrashDays}}"{{end}}></label>
-<label>历史快照保留天数<input name="history" type="number" min="1" max="36500" placeholder="跟随默认（{{.Data.Defaults.HistoryDays}} 天）" {{if eq .Data.Policy.HistoryDays -1}}disabled{{else if gt .Data.Policy.HistoryDays 0}}value="{{.Data.Policy.HistoryDays}}"{{end}}></label>
-<label><span><input type="checkbox" name="permanent" {{if eq .Data.Policy.HistoryDays -1}}checked{{end}}> 永久保留历史（优先于天数）</span></label><p>天数留空跟随全局设置。当前快照始终保留，已在回收站中的条目维持原到期日。</p>
-{{with .Data.Preview}}{{if .Token}}<p>将过期 {{.Count}} 份快照{{if .Count}}，发布时间 {{.First}} 至 {{.Last}}（UTC）{{end}}。{{if .RestoredRecords}}已放回的版本记录中有 {{.RestoredRecords}} 条将结束保留。{{end}}预计可回收 {{.Bytes}} 字节的独占内容块，在后续 GC 中释放。</p><input type="hidden" name="confirm" value="{{.Token}}"><button class="action">确认修改保留期</button>{{else}}<button class="action">保存设置</button>{{end}}{{end}}</form></section>{{end}}
+{{define "retention"}}<section class="panel"><h1>{{t "保留设置"}}</h1>{{if .Message}}<p role="status">{{.Message}}</p>{{end}}
+<form id="retention-form" class="fields" method="post"><label>{{t "回收站保留天数"}}<input name="trash" type="number" min="1" max="36500" placeholder="{{tf "跟随默认（%d 天）" .Data.Defaults.TrashDays}}" {{if gt .Data.Policy.TrashDays 0}}value="{{.Data.Policy.TrashDays}}"{{end}}></label>
+<label>{{t "历史快照保留天数"}}<input name="history" type="number" min="1" max="36500" placeholder="{{tf "跟随默认（%d 天）" .Data.Defaults.HistoryDays}}" {{if eq .Data.Policy.HistoryDays -1}}disabled{{else if gt .Data.Policy.HistoryDays 0}}value="{{.Data.Policy.HistoryDays}}"{{end}}></label>
+<label><span><input type="checkbox" name="permanent" {{if eq .Data.Policy.HistoryDays -1}}checked{{end}}> {{t "永久保留历史（优先于天数）"}}</span></label><p>{{t "天数留空跟随全局设置。当前快照始终保留，已在回收站中的条目维持原到期日。"}}</p>
+{{with .Data.Preview}}{{if .Token}}<p>{{if .Count}}{{tf "将过期 %d 份快照，发布时间 %s 至 %s（UTC）。" .Count .First .Last}}{{else}}{{t "将过期 0 份快照。"}}{{end}}{{if .RestoredRecords}} {{tf "已放回的版本记录中有 %d 条将结束保留。" .RestoredRecords}}{{end}} {{tf "预计可回收 %d 字节的独占内容块，在后续 GC 中释放。" .Bytes}}</p><input type="hidden" name="confirm" value="{{.Token}}"><button class="action">{{t "确认修改保留期"}}</button>{{else}}<button class="action">{{t "保存设置"}}</button>{{end}}{{end}}</form></section>{{end}}

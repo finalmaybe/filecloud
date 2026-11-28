@@ -6,16 +6,14 @@ import (
 	"context"
 	"embed"
 	"errors"
-	"html/template"
 	"net/http"
-	"path"
 
 	"github.com/mingming-cn/filecloud/internal/auth"
 	"github.com/mingming-cn/filecloud/internal/library"
 	"github.com/mingming-cn/filecloud/internal/storage"
 )
 
-//go:embed *.html assets
+//go:embed *.html assets locales/*.json
 var files embed.FS
 
 type Build struct{ Version, Commit, BuildDate string }
@@ -29,8 +27,8 @@ type Config struct {
 type console struct {
 	admins map[string]bool
 	Config
-	shell  *template.Template
-	origin *auth.BrowserOrigin
+	locales map[string]*locale
+	origin  *auth.BrowserOrigin
 }
 type page struct {
 	Title, View, Message string
@@ -41,12 +39,12 @@ type page struct {
 // NewHandler builds the Web routes for one configured public origin.
 // The server itself speaks HTTP; remote HTTPS terminates at a local reverse proxy.
 func NewHandler(origin *auth.BrowserOrigin, config Config) (http.Handler, error) {
-	shell, err := template.New("shell.html").Funcs(template.FuncMap{"byteSize": byteSize, "versionRow": versionRow, "pathBase": path.Base, "pathDir": path.Dir, "rowNumber": func(i int) int { return i + 1 }}).ParseFS(files, "*.html")
+	locales, err := loadLocales()
 	if err != nil {
 		return nil, err
 	}
 	mux := http.NewServeMux()
-	c := &console{Config: config, shell: shell, origin: origin, admins: map[string]bool{}}
+	c := &console{Config: config, locales: locales, origin: origin, admins: map[string]bool{}}
 	for _, name := range config.AdminUsers {
 		if _, err := auth.ValidateUsername(name); err != nil {
 			return nil, errors.New("invalid configured Web administrator")
@@ -60,18 +58,20 @@ func NewHandler(origin *auth.BrowserOrigin, config Config) (http.Handler, error)
 	mux.HandleFunc("GET /{$}", c.private(func(w http.ResponseWriter, r *http.Request, _ identity) {
 		http.Redirect(w, r, "/libraries", http.StatusSeeOther)
 	}))
-	mux.HandleFunc("GET /login", func(w http.ResponseWriter, r *http.Request) {
-		c.render(w, r, 200, page{Title: "账号登录", View: "login"})
-	})
+	mux.HandleFunc("GET /login", c.sessionPage(func(w http.ResponseWriter, r *http.Request, _ identity) {
+		c.render(w, r, 200, page{Title: c.locale(r).text("账号登录"), View: "login"})
+	}, false))
 	mux.HandleFunc("POST /login", c.login)
 	mux.HandleFunc("POST /logout", c.private(c.logout))
+	mux.HandleFunc("GET /user-settings", c.private(c.userSettings))
+	mux.HandleFunc("POST /user-settings", c.private(c.userSettings))
 	mux.HandleFunc("GET /libraries", c.private(func(w http.ResponseWriter, r *http.Request, who identity) {
 		defaults, err := c.Store.Defaults(r.Context())
 		if err != nil {
 			c.problem(w, r, who, err)
 			return
 		}
-		c.show(w, r, who, 200, "我的资料库", "libraries", defaults, "")
+		c.show(w, r, who, 200, c.locale(r).text("我的资料库"), "libraries", defaults, "")
 	}))
 	mux.HandleFunc("GET /libraries/{library}", c.private(c.libraryDetail))
 	mux.HandleFunc("GET /libraries/{library}/app-passwords", c.private(c.appPasswords))
@@ -96,14 +96,14 @@ func NewHandler(origin *auth.BrowserOrigin, config Config) (http.Handler, error)
 	mux.HandleFunc("POST /accounts/create", c.admin(c.saveAccount))
 	mux.HandleFunc("POST /accounts/reset", c.admin(c.saveAccount))
 	mux.HandleFunc("POST /accounts/{account}/delete", c.admin(c.deleteAccount))
-	for _, name := range []string{"assets/console.css", "assets/atlas.svg", "assets/console.js", "assets/local-time.js", "assets/byte-size.js", "assets/file-icon.js", "assets/libraries.js", "assets/files.js", "assets/viewer.js", "assets/viewer.css", "assets/office-preview.css"} {
+	for _, name := range []string{"assets/console.css", "assets/atlas.svg", "assets/console.js", "assets/i18n.js", "assets/local-time.js", "assets/byte-size.js", "assets/file-icon.js", "assets/libraries.js", "assets/files.js", "assets/viewer.js", "assets/viewer.css", "assets/office-preview.css"} {
 		mux.HandleFunc("GET /"+name, func(w http.ResponseWriter, r *http.Request) {
 			http.ServeFileFS(w, r, files, name)
 		})
 	}
-	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
-		c.render(w, r, 404, page{Title: "页面不存在", View: "missing"})
-	})
+	mux.HandleFunc("GET /", c.sessionPage(func(w http.ResponseWriter, r *http.Request, _ identity) {
+		c.render(w, r, 404, page{Title: c.locale(r).text("页面不存在"), View: "missing"})
+	}, false))
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -118,7 +118,7 @@ func NewHandler(origin *auth.BrowserOrigin, config Config) (http.Handler, error)
 		if r.Method == http.MethodPost {
 			r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 			if err := r.ParseForm(); err != nil {
-				http.Error(w, "无效表单", 400)
+				c.httpError(w, r, "无效表单", 400)
 				return
 			}
 		}
@@ -131,18 +131,21 @@ func (c *console) render(w http.ResponseWriter, r *http.Request, status int, p p
 		// The directory viewer needs a frame for the browser's native PDF reader.
 		w.Header().Set("Content-Security-Policy", w.Header().Get("Content-Security-Policy")+"; frame-src 'self'")
 	}
+	p.Message = c.locale(r).text(p.Message)
 	c.renderTemplate(w, r, status, "shell.html", p)
 }
 
 func (c *console) renderTemplate(w http.ResponseWriter, r *http.Request, status int, name string, data any) {
+	l := c.locale(r)
+	w.Header().Set("Content-Language", l.tag)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if r.Method == http.MethodHead {
 		w.WriteHeader(status)
 		return
 	}
 	var body bytes.Buffer
-	if err := c.shell.ExecuteTemplate(&body, name, data); err != nil {
-		http.Error(w, "页面暂不可用", 500)
+	if err := l.shell.ExecuteTemplate(&body, name, data); err != nil {
+		c.httpError(w, r, "页面暂不可用", 500)
 		return
 	}
 	w.WriteHeader(status)

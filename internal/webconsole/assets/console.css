@@ -46,7 +46,7 @@ p, small { color: var(--quiet); }
 .account-menu summary { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; list-style: none; cursor: pointer; }
 .account-menu summary .icon { width: 35px; height: 35px; padding: 8px; border-radius: 50%; background: var(--blue); color: var(--paper); }
 .account-menu summary:hover, .account-menu[open] summary { background: var(--selected); }
-.account-menu .action-list { left: auto; right: 0; transform: none; width: 10rem; }
+.account-menu .action-list { left: auto; right: 0; transform: none; width: max-content; min-width: min(13rem, 90vw); max-width: 90vw; }
 .account-menu .action-list::before { left: auto; right: 17px; }
 #nav-toggle { display: none; padding: 0; width: 44px; border: 0; background: transparent; }
 #nav-toggle:hover { background: var(--selected); }

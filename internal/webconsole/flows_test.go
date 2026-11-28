@@ -30,6 +30,8 @@ type fixture struct {
 	now      time.Time
 	pass     string
 	cookie   *http.Cookie
+
+	acceptLanguage string
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -75,6 +77,7 @@ func (f *fixture) mount() {
 }
 func (f *fixture) req(method, path string, form url.Values) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, origin+path, strings.NewReader(form.Encode()))
+	r.Header.Set("Accept-Language", f.acceptLanguage)
 	if form != nil {
 		r.Header.Set("Origin", origin)
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")

@@ -122,6 +122,10 @@ func metadataMigrations() []migration {
 			`ALTER TABLE server_settings ADD COLUMN history_user_capacity INTEGER NOT NULL DEFAULT 20
 				CHECK(typeof(history_user_capacity) = 'integer' AND history_user_capacity BETWEEN 1 AND 1000)`,
 		}},
+		{version: 12, statements: []string{
+			`ALTER TABLE users ADD COLUMN web_language_preference TEXT NOT NULL DEFAULT 'auto'
+				CHECK(web_language_preference IN ('auto', 'zh', 'en'))`,
+		}},
 	}
 }
 

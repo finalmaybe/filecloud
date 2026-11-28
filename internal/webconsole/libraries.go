@@ -37,7 +37,7 @@ func (c *console) problem(w http.ResponseWriter, r *http.Request, who identity, 
 	case errors.Is(err, storage.ErrLibraryNotFound):
 		code, msg = 404, "找不到该资料库或版本。"
 	}
-	c.show(w, r, who, code, "无法打开页面", "error", nil, msg)
+	c.show(w, r, who, code, c.locale(r).text("无法打开页面"), "error", nil, msg)
 }
 
 func (c *console) fileHistory(w http.ResponseWriter, r *http.Request, who identity) {
@@ -48,7 +48,7 @@ func (c *console) fileHistory(w http.ResponseWriter, r *http.Request, who identi
 		return
 	}
 	notice := map[string]string{"restored": "已将所选版本恢复为当前版本。", "unchanged": "文件已与所选版本相同。", "deleted": "已从此文件的版本列表删除所选记录。"}
-	c.show(w, r, who, 200, "文件历史版本", "file-history", data, notice[q.Get("result")])
+	c.show(w, r, who, 200, c.locale(r).text("文件历史版本"), "file-history", data, notice[q.Get("result")])
 }
 
 func (c *console) libraryDetail(w http.ResponseWriter, r *http.Request, who identity) {

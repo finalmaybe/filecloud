@@ -162,6 +162,10 @@ func TestPublishedFilePreviews(t *testing.T) {
 	if w := get("large.log", ""); !strings.Contains(w.Body.String(), "仅显示前 256 KiB") || !strings.Contains(w.Body.String(), "aaaa</code>") || strings.Contains(w.Body.String(), "unshown") {
 		t.Error("text prefix did not end at a character boundary")
 	}
+	f.acceptLanguage = "en"
+	if stage := get("empty.txt", "stage"); stage.Header().Get("Content-Language") != "en" || !strings.Contains(stage.Body.String(), "This file is empty.") {
+		t.Error("preview fragment did not use the page language for its notice")
+	}
 	w := get("A+B & C.HTML", "download")
 	disposition, params, err := mime.ParseMediaType(w.Header().Get("Content-Disposition"))
 	if err != nil || disposition != "attachment" || params["filename"] != "A+B & C.HTML" || w.Header().Get("Content-Type") != "application/octet-stream" || w.Body.String() != source {

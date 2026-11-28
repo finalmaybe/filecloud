@@ -1,3 +1,4 @@
+import {t} from './i18n.js';
 import {fileIcon} from './file-icon.js';
 import {setLocalTime} from './local-time.js';
 
@@ -68,7 +69,7 @@ function enableTrashDeletion(entries, filter) {
     }
     const count = selected().length;
     batch.disabled = count === 0;
-    batch.textContent = `永久删除所选（${count}）`;
+    batch.textContent = t('永久删除所选（%s）', count);
   };
   const confirmDelete = (items, label, trigger) => {
     target.textContent = label;
@@ -99,7 +100,7 @@ function enableTrashDeletion(entries, filter) {
   batch.hidden = false;
   batch.addEventListener('click', () => {
     const items = selected();
-    if (items.length) confirmDelete(items, `已选择 ${items.length} 个条目`, batch);
+    if (items.length) confirmDelete(items, t('已选择 %s 个条目', items.length), batch);
   });
   entries.addEventListener('change', updateSelection);
   filter.addEventListener('input', updateSelection);
@@ -193,7 +194,7 @@ function enableVersionSidebar(sidebar) {
     const query = new URLSearchParams({CommitId: pageURL.searchParams.get('commit'), Path: pageURL.searchParams.get('path')});
     if (more) query.set('PageToken', pageURL.searchParams.get('cursor'));
     fallback.hidden = true;
-    status.textContent = '正在读取版本记录…';
+    status.textContent = t('正在读取版本记录…');
     content.setAttribute('aria-busy', 'true');
     try {
       const response = await fetch(`${sidebar.dataset.api}?${query}`, {signal, redirect: 'error'});
@@ -208,7 +209,7 @@ function enableVersionSidebar(sidebar) {
       status.textContent = '';
     } catch {
       if (signal.aborted) return;
-      status.textContent = '未能读取这批记录。可打开该文件的历史版本重试。';
+      status.textContent = t('未能读取这批记录。可打开该文件的历史版本重试。');
       fallback.href = link.href;
       fallback.hidden = false;
     } finally {
@@ -238,7 +239,7 @@ function renderVersionPage(history, pageURL) {
   const list = page.querySelector('.version-list');
   for (const version of history.Versions) {
     const row = document.querySelector('#version-entry-template').content.firstElementChild.cloneNode(true);
-    row.querySelector('strong').textContent = {added: '新增文件', content: '内容更新', 'modified-time': '修改时间变更'}[version.Change];
+    row.querySelector('strong').textContent = t({added: '新增文件', content: '内容更新', 'modified-time': '修改时间变更'}[version.Change]);
     setLocalTime(row.querySelector('time'), version.CreatedAt);
     fillRevision(row, version);
     const base = pageURL.pathname;
@@ -309,7 +310,7 @@ function enableVersionConfirmation(dialog) {
     const details = choice.parentElement;
     const source = details.querySelector('button');
     const row = menu.closest('.version-row');
-    dialog.querySelector('h2').textContent = `${choice.textContent}？`;
+    dialog.querySelector('h2').textContent = t('%s？', choice.textContent);
     dialog.querySelector('strong').textContent = menu.elements.namedItem('path').value;
     setLocalTime(dialog.querySelector('time'), row.querySelector('time').dateTime);
     dialog.querySelector('code').textContent = menu.elements.namedItem('commit').value.slice(0, 12);
@@ -332,25 +333,25 @@ function enableVersionConfirmation(dialog) {
     const query = new URLSearchParams({Path: data.get('path'), AnchorCommitId: data.get('anchor')});
     const url = `${menu.closest('[data-api]').dataset.api}/${data.get('commit')}?${query}`;
     cancel.disabled = confirm.disabled = true;
-    confirm.textContent = '正在删除…';
+    confirm.textContent = t('正在删除…');
     error.textContent = '';
     try {
       const response = await fetch(url, {method: 'DELETE', redirect: 'error'});
       if (response.status !== 204) {
         const messages = {401: '登录已过期，请重新登录。', 404: '找不到该版本，请重新打开版本列表。',
           409: '当前版本不能删除。', 412: '资料库已更新，请重新打开文件列表后再操作。', 429: '服务繁忙，请稍后重试。'};
-        error.textContent = messages[response.status] || '暂时无法删除版本，请稍后重试。';
+        error.textContent = t(messages[response.status] || '暂时无法删除版本，请稍后重试。');
         return;
       }
     } catch {
-      error.textContent = '未能确认删除结果，请重新打开版本列表核对。';
+      error.textContent = t('未能确认删除结果，请重新打开版本列表核对。');
       return;
     } finally {
       cancel.disabled = confirm.disabled = false;
-      confirm.textContent = '确认删除';
+      confirm.textContent = t('确认删除');
     }
     finishVersionDeletion(dialog, menu.closest('.version-row'));
-    notice.textContent = '版本已删除';
+    notice.textContent = t('版本已删除');
     clearTimeout(noticeTimer);
     noticeTimer = setTimeout(() => { notice.textContent = ''; }, 4000);
   }
@@ -386,27 +387,27 @@ for (const dialog of document.querySelectorAll('.reset-account')) {
   form.addEventListener('submit', async event => {
     event.preventDefault();
     submit.disabled = cancel.disabled = true;
-    submit.textContent = '正在重置…';
+    submit.textContent = t('正在重置…');
     error.hidden = true;
     try {
       const response = await fetch(form.action, {method: 'POST', headers: {Accept: 'text/plain'},
         body: new URLSearchParams(new FormData(form)), redirect: 'error'});
       if (response.status !== 204) {
-        error.textContent = response.status === 403 ? '需要管理员权限，请重新登录。' :
-          response.headers.get('Content-Type')?.startsWith('text/plain') ? await response.text() : '暂时无法重置密码，请稍后重试。';
+        error.textContent = response.status === 403 ? t('需要管理员权限，请重新登录。') :
+          response.headers.get('Content-Type')?.startsWith('text/plain') ? await response.text() : t('暂时无法重置密码，请稍后重试。');
         error.hidden = false;
         return;
       }
       const notice = document.querySelector('#account-notice');
       notice.hidden = false;
-      notice.textContent = `已重置「${form.elements.namedItem('username').value}」的密码，原有会话和应用密码已失效。`;
+      notice.textContent = t('已重置「%s」的密码，原有会话和应用密码已失效。', form.elements.namedItem('username').value);
       dialog.close();
     } catch {
-      error.textContent = '未能确认重置结果，请检查网络连接。';
+      error.textContent = t('未能确认重置结果，请检查网络连接。');
       error.hidden = false;
     } finally {
       submit.disabled = cancel.disabled = false;
-      submit.textContent = '确认';
+      submit.textContent = t('确认');
     }
   });
 }
@@ -415,7 +416,7 @@ const probe = document.querySelector('#probe');
 probe?.form.addEventListener('submit', async event => {
   event.preventDefault();
   probe.disabled = true;
-  probe.textContent = '检查中…';
+  probe.textContent = t('检查中…');
   await Promise.all([['live','/healthz','存活'], ['ready','/readyz','已就绪']].map(async ([id, url, ok]) => {
     let state = '未知';
     try {
@@ -425,16 +426,16 @@ probe?.form.addEventListener('submit', async event => {
       else if (id === 'ready' && res.status === 503 && data.RetCode === 5001) state = '未就绪';
     } catch { /* No probe response: the storage state is unknown. */ }
     const label = document.getElementById(id);
-    label.textContent = state;
+    label.textContent = t(state);
     label.dataset.state = state === ok ? 'ok' : state === '未就绪' ? 'warning' : 'unknown';
   }));
   setLocalTime(document.getElementById('checked'), new Date().toISOString());
-  probe.textContent = '重新检查';
+  probe.textContent = t('重新检查');
   probe.disabled = false;
 });
 
 document.addEventListener('submit', event => {
-  if (!event.defaultPrevented && event.submitter) {event.submitter.disabled = true; event.submitter.textContent = '正在提交…';}
+  if (!event.defaultPrevented && event.submitter) {event.submitter.disabled = true; event.submitter.textContent = t('正在提交…');}
 });
 window.addEventListener('pageshow', event => {if (event.persisted) location.reload();});
 document.addEventListener('click', async (event) => {
@@ -444,18 +445,18 @@ document.addEventListener('click', async (event) => {
   let message;
   try {
     await navigator.clipboard.writeText(text.textContent);
-    message = '已复制';
+    message = t('已复制');
   } catch {
     const range = document.createRange();
     range.selectNodeContents(text);
     const selection = window.getSelection();
     selection.removeAllRanges();
     selection.addRange(range);
-    message = '已选中，请手动复制';
+    message = t('已选中，请手动复制');
   }
   const status = button.closest('dialog')?.querySelector('[data-copy-status]');
   if (status) {
-    status.textContent = `${text.closest('dd').previousElementSibling.textContent}：${message}`;
+    status.textContent = t('%s：%s', text.closest('dd').previousElementSibling.textContent, message);
   } else {
     button.textContent = message;
     document.querySelector('#feedback').textContent = message;
