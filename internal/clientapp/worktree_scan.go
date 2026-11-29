@@ -69,6 +69,7 @@ type worktreeScanConfig struct {
 	ignoredRootNames           map[string]bool
 	ignoredPaths               map[string]bool
 	trackedPaths               map[string]bool
+	syncFileIndex              map[string]checkoutPath // Optional comparison baseline, not used by the scanner.
 	warning                    io.Writer
 	fault                      func(scanFault) error
 	ignoreUntrackedUnsupported bool

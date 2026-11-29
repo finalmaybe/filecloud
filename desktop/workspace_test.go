@@ -101,6 +101,15 @@ func TestDesktopTwoDevices(t *testing.T) {
 	}
 	pa := bind(a, "work a")
 	pb := bind(b, "work b")
+	fileActivityCount := func(s *Workspace, direction, change, path string) int {
+		count := 0
+		for _, activity := range s.Snapshot().Activity {
+			if activity.LibraryID == id && activity.Kind == "file_changed" && activity.Direction == direction && activity.Change == change && activity.Path == path {
+				count++
+			}
+		}
+		return count
+	}
 	for i := range 10 {
 		must(t, os.WriteFile(filepath.Join(pa, fmt.Sprint(i)), []byte("sync data"), 0600))
 	}
@@ -126,10 +135,16 @@ func TestDesktopTwoDevices(t *testing.T) {
 			t.Fatalf("%s did not arrive before the fallback poll", name)
 		}
 		waitFile(b, pb, "0", "sync data")
+		if fileActivityCount(a, "upload", "added", "0") != 1 || fileActivityCount(b, "download", "added", "0") != 1 {
+			t.Fatal("automatic sync did not record the created file on both devices")
+		}
 		// The startup sync has completed on both ends. Neither edit calls sync manually.
 		saved := time.Now()
 		must(t, os.WriteFile(filepath.Join(pb, "0"), []byte("edited on B"), 0600))
 		waitFile(a, pa, "0", "edited on B")
+		if fileActivityCount(b, "upload", "updated", "0") != 1 || fileActivityCount(a, "download", "updated", "0") != 1 {
+			t.Fatal("automatic sync did not record the changed file on both devices")
+		}
 		t.Logf("local edit to second device: %s", time.Since(saved).Round(time.Millisecond))
 		must(t, a.SetPaused(id, true))
 		must(t, os.WriteFile(filepath.Join(pa, "0"), []byte("sync data"), 0600))
@@ -144,6 +159,9 @@ func TestDesktopTwoDevices(t *testing.T) {
 	must(t, os.Remove(filepath.Join(pa, "0")))
 	if err := a.RequestSync(id); err == nil {
 		t.Fatal("protected deletion not stopped")
+	}
+	if fileActivityCount(a, "upload", "deleted", "0") != 0 {
+		t.Fatal("unconfirmed deletion recorded as published")
 	}
 	review, err := a.ReviewDeletion(id)
 	must(t, err)
@@ -178,8 +196,8 @@ func TestDesktopTwoDevices(t *testing.T) {
 	}
 	a, err = newWorkspace(filepath.Join(root, "a"), cli, build.Version, build.Commit)
 	must(t, err)
-	if a.Snapshot().Libraries[0].Pending != "delete-confirmation" || len(a.Snapshot().Activity) == 0 {
-		t.Fatal("lost pending state or activity on reopen")
+	if a.Snapshot().Libraries[0].Pending != "delete-confirmation" || fileActivityCount(a, "upload", "added", "0") != 1 {
+		t.Fatal("lost pending state or file activity on reopen")
 	}
 	t.Run("retention defaults after restart", func(t *testing.T) {
 		before := a.Snapshot()
@@ -219,6 +237,11 @@ func TestDesktopTwoDevices(t *testing.T) {
 	must(t, b.RequestSync(id))
 	if _, err := os.Stat(filepath.Join(pb, "0")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("confirmed deletion not received")
+	}
+	must(t, a.RequestSync(id))
+	must(t, b.RequestSync(id))
+	if fileActivityCount(a, "upload", "deleted", "0") != 1 || fileActivityCount(b, "download", "deleted", "0") != 1 {
+		t.Fatal("confirmed deletion not recorded exactly once")
 	}
 	totals, err := a.LibraryStats(id)
 	must(t, err)
@@ -511,7 +534,28 @@ func TestActivityRetention(t *testing.T) {
 	for i := range 240 {
 		s.activity("a", "completed", time.Unix(int64(i), 0))
 	}
-	if len(s.data.Activity) != 200 || s.data.Activity[0].Time != time.Unix(40, 0).UTC().Format(time.RFC3339Nano) {
-		t.Fatal("activity retention is not bounded")
+	last := Activity{LibraryID: "a", Kind: "file_changed", Direction: "download", Change: "updated", Path: "目录/记录.txt"}
+	s.appendActivity(last)
+	if len(s.data.Activity) != 200 || s.data.Activity[0].Time != time.Unix(41, 0).UTC().Format(time.RFC3339Nano) || s.data.Activity[199] != last {
+		t.Fatal("mixed activity retention is not bounded")
+	}
+}
+
+func TestFileActivityPathValidationAndLegacyProfile(t *testing.T) {
+	var old profile
+	must(t, json.Unmarshal([]byte(`{"Activity":[{"Time":"2026-01-02T03:04:05Z","LibraryID":"a","Kind":"completed"}]}`), &old))
+	if len(old.Activity) != 1 || old.Activity[0].Kind != "completed" || old.Activity[0].Path != "" {
+		t.Fatalf("old activity does not decode: %+v", old.Activity)
+	}
+	if !validFileActivity("upload", "added", "目录/计划.txt") {
+		t.Fatal("rejected canonical relative path")
+	}
+	for _, path := range []string{"", ".", "/private/file", "../outside", `C:\private\file`, ".filecloud-internal-checkout-123"} {
+		if validFileActivity("upload", "added", path) {
+			t.Errorf("accepted non-protocol activity path %q", path)
+		}
+	}
+	if validFileActivity("unknown", "added", "file.txt") || validFileActivity("download", "unknown", "file.txt") {
+		t.Fatal("accepted unknown activity type")
 	}
 }

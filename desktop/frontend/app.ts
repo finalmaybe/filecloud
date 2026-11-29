@@ -168,12 +168,28 @@ function updateSessionWarning() {
     ),
   );
 }
-function recent(limit = 200) {
+const fileActivityLabels: Record<string, string> = {
+  "upload:added": "已上传新文件",
+  "upload:updated": "已上传文件修改",
+  "upload:deleted": "已将文件删除同步到云端",
+  "download:added": "已从云端下载新文件",
+  "download:updated": "已应用云端文件修改",
+  "download:deleted": "已按云端变更删除本机文件",
+};
+function recent(limit: number, includeFiles = false) {
   const list = box("recent-list");
-  for (const a of [...(view.Activity || [])].reverse().slice(0, limit)) {
+  const entries = (view.Activity || []).filter(
+    (a) => a.Kind !== "file_changed" || (includeFiles && a.Path),
+  );
+  for (const a of entries.reverse().slice(0, limit)) {
     const l = libraries().find((l) => l.ID === a.LibraryID),
-      success = ["completed", "no_change"].includes(a.Kind),
+      file = a.Kind === "file_changed",
+      success = file || ["completed", "no_change"].includes(a.Kind),
       scan = a.Kind === "scan_completed";
+    const description = file
+      ? fileActivityLabels[`${a.Direction}:${a.Change}`] || "已同步文件"
+      : describe(a.Kind);
+    const label = (l ? nameOf(l) : a.LibraryID.slice(0, 8)) + " · " + description;
     const t = n(
       "time",
       "",
@@ -190,11 +206,9 @@ function recent(limit = 200) {
           success ? "check" : scan ? "sync" : "issue",
           success ? "green" : scan ? "blue" : "orange",
         ),
-        n(
-          "span",
-          "",
-          (l ? nameOf(l) : a.LibraryID.slice(0, 8)) + " · " + describe(a.Kind),
-        ),
+        file && a.Path
+          ? box("event-details", n("span", "", label), n("bdi", "event-path", a.Path))
+          : n("span", "", label),
         t,
       ),
     );
@@ -634,7 +648,7 @@ function activities() {
   }
   if (!issues)
     pane.append(
-      section("最近活动", recent(activityTab === "进行中" ? 4 : 200)),
+      section("最近活动", recent(activityTab === "进行中" ? 4 : 200, true)),
     );
   main.replaceChildren(pane);
 }

@@ -36,7 +36,14 @@ func (a account) key() string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(a.Server+"\n"+a.UserID)))
 }
 
-type Activity struct{ Time, LibraryID, Kind string }
+const maxDesktopActivity = 200
+
+type Activity struct {
+	Time, LibraryID, Kind string
+	Path                  string `json:",omitempty"`
+	Direction             string `json:",omitempty"`
+	Change                string `json:",omitempty"`
+}
 type choice struct {
 	Worktree       string
 	Import         bool

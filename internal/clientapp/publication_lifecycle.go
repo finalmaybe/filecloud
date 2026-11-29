@@ -358,7 +358,11 @@ func (s *_lockedBoundWorktreeSession) loadScanConfig(ctx context.Context, warnin
 }
 
 func (s *_lockedBoundWorktreeSession) scanConfigWithRules(ctx context.Context, warning io.Writer, rules syncignore.Rules) (worktreeScanConfig, error) {
-	tracked, err := loadTrackedPaths(ctx, s.db, s.binding.Worktree)
+	var files map[string]checkoutPath
+	if s.config.syncFileChanges != nil {
+		files = make(map[string]checkoutPath)
+	}
+	tracked, err := loadTrackedPathIndex(ctx, s.db, s.binding.Worktree, files)
 	if err != nil {
 		return worktreeScanConfig{}, err
 	}
@@ -376,8 +380,11 @@ func (s *_lockedBoundWorktreeSession) scanConfigWithRules(ctx context.Context, w
 		if err != nil {
 			return worktreeScanConfig{}, err
 		}
+		if len(tracked) != 0 {
+			files = nil // A legacy binding may not have an indexed baseline to compare.
+		}
 	}
-	return worktreeScanConfig{ignore: rules, ignoreIndex: omitted, trackedPaths: tracked, warning: warning, fault: s.config.scanFault, ignoreUntrackedUnsupported: true}, nil
+	return worktreeScanConfig{ignore: rules, ignoreIndex: omitted, trackedPaths: tracked, syncFileIndex: files, warning: warning, fault: s.config.scanFault, ignoreUntrackedUnsupported: true}, nil
 }
 
 func clonePublicationScanConfig(config worktreeScanConfig) worktreeScanConfig {

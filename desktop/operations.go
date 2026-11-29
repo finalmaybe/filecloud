@@ -8,6 +8,8 @@ import (
 	"os"
 	"slices"
 	"time"
+
+	"github.com/mingming-cn/filecloud/internal/object"
 )
 
 func (s *Workspace) PickDirectory(id string) (string, error) {
@@ -226,7 +228,7 @@ func (s *Workspace) syncOne(id, prefix string) error {
 	s.scanDone = false
 	s.publish()
 	defer func() { s.running = ""; s.publish() }()
-	args := []string{"library", "sync", "--output=jsonl", "--conflict-paths", "--client-dir", s.clientDir(), "--worktree", b.Worktree}
+	args := []string{"library", "sync", "--output=jsonl", "--conflict-paths", "--file-changes", "--client-dir", s.clientDir(), "--worktree", b.Worktree}
 	if prefix != "" {
 		args = append(args, "--confirm-delete", prefix)
 	}
@@ -238,10 +240,11 @@ func (s *Workspace) syncOne(id, prefix string) error {
 	runErr := cmd.Start()
 	var result, code string
 	var scanned, conflictAdded bool
+	var files []Activity
 	if runErr == nil {
 		dec := json.NewDecoder(stdout)
 		for {
-			var msg struct{ Type, Outcome, Code, Source, Target string }
+			var msg struct{ Type, Outcome, Code, Source, Target, Direction, Change, Path string }
 			err := dec.Decode(&msg)
 			if err == io.EOF {
 				break
@@ -257,6 +260,10 @@ func (s *Workspace) syncOne(id, prefix string) error {
 					s.data.Conflicts[id] = append(s.data.Conflicts[id], item)
 					conflictAdded = true
 					s.activity(id, "conflict_saved", time.Now())
+				}
+			case "file_changed":
+				if len(files) < maxDesktopActivity && validFileActivity(msg.Direction, msg.Change, msg.Path) {
+					files = append(files, Activity{LibraryID: id, Kind: msg.Type, Path: msg.Path, Direction: msg.Direction, Change: msg.Change})
 				}
 			case "scan_completed":
 				scanned = true
@@ -278,6 +285,7 @@ func (s *Workspace) syncOne(id, prefix string) error {
 		code = "interrupted"
 	}
 	now := time.Now()
+	stamp := now.UTC().Format(time.RFC3339Nano)
 	delay := fallbackSyncInterval
 	if code == "offline" || code == "retry_later" {
 		delay = max(delay, min(5*time.Minute, 2*s.delays[id]))
@@ -285,7 +293,7 @@ func (s *Workspace) syncOne(id, prefix string) error {
 	s.delays[id] = delay
 	s.due[id] = now.Add(delay)
 	if code == "" {
-		s.data.LastSuccess[id] = now.UTC().Format(time.RFC3339Nano)
+		s.data.LastSuccess[id] = stamp
 	}
 	old := s.problems[id]
 	s.problems[id] = code
@@ -301,6 +309,12 @@ func (s *Workspace) syncOne(id, prefix string) error {
 	if !lastUnchanged && (code == "" || old != code) {
 		if scanned && result != "no_change" {
 			s.activity(id, "scan_completed", now)
+		}
+		if code == "" && result == "ok" {
+			for _, file := range files {
+				file.Time = stamp
+				s.appendActivity(file)
+			}
 		}
 		kind := code
 		if kind == "" {
@@ -326,10 +340,19 @@ func (s *Workspace) syncOne(id, prefix string) error {
 	}
 	return statusErr
 }
+func validFileActivity(direction, change, path string) bool {
+	return (direction == "upload" || direction == "download") &&
+		(change == "added" || change == "updated" || change == "deleted") &&
+		path != "." && object.ValidPath(path)
+}
+
 func (s *Workspace) activity(id, kind string, t time.Time) {
-	s.data.Activity = append(s.data.Activity, Activity{t.UTC().Format(time.RFC3339Nano), id, kind})
-	if len(s.data.Activity) > 200 {
-		s.data.Activity = s.data.Activity[len(s.data.Activity)-200:]
+	s.appendActivity(Activity{Time: t.UTC().Format(time.RFC3339Nano), LibraryID: id, Kind: kind})
+}
+func (s *Workspace) appendActivity(a Activity) {
+	s.data.Activity = append(s.data.Activity, a)
+	if len(s.data.Activity) > maxDesktopActivity {
+		s.data.Activity = s.data.Activity[len(s.data.Activity)-maxDesktopActivity:]
 	}
 }
 func (s *Workspace) tick(ctx context.Context, now time.Time) {

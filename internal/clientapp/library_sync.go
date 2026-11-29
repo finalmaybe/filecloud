@@ -338,6 +338,7 @@ func continueSyncCheckout(ctx context.Context, db *sql.DB, options bindOptions, 
 		return err
 	}
 	var stable worktreeSnapshot
+	beforeFiles := options.scanConfig.syncFileIndex
 	if pending.ApplyState == "pending" && options.scanConfig.ignore.Active() {
 		stable, err = scanSyncSnapshot(ctx, options, binding.SyncBaseRoot)
 		if err != nil {
@@ -367,6 +368,9 @@ func continueSyncCheckout(ctx context.Context, db *sql.DB, options bindOptions, 
 				return errors.Join(errors.New("local worktree changed before remote apply"), err, clearErr)
 			}
 			return errors.Join(errors.New("local and remote libraries both changed; merge is not supported yet"), err)
+		}
+		if config.syncFileChanges != nil {
+			beforeFiles = syncFilesByPath(stable.paths)
 		}
 		for path := range ignoredAncestors(stable.ignored) {
 			if _, retained := options.retainedDirs[path]; !retained {
@@ -586,6 +590,13 @@ func continueSyncCheckout(ctx context.Context, db *sql.DB, options bindOptions, 
 		return err
 	}
 	pending.ApplyState = "finalized"
+	if config.syncFileChanges != nil {
+		promoted := make(map[string]bool, len(promotions))
+		for _, p := range promotions {
+			promoted[p.target] = true
+		}
+		config.syncFileChanges(compareSyncFiles("download", beforeFiles, paths, options.scanConfig.ignore, promoted))
+	}
 	if config.conflictSaved != nil {
 		for _, p := range promotions {
 			if err := config.conflictSaved(p.source, p.target); err != nil {

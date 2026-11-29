@@ -9,6 +9,9 @@ export interface Activity {
     "Time": string;
     "LibraryID": string;
     "Kind": string;
+    "Path"?: string;
+    "Direction"?: string;
+    "Change"?: string;
 }
 
 export interface BindingCheck {

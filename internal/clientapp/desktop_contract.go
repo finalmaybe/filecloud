@@ -195,8 +195,9 @@ var (
 )
 
 type syncStream struct {
-	writer    io.Writer
-	unchanged bool
+	writer      io.Writer
+	unchanged   bool
+	fileChanges []syncFileChange
 }
 type syncMessage struct {
 	Type    string `json:"type"`
@@ -211,6 +212,13 @@ func (s *syncStream) observe(event string) error {
 	}
 	return json.NewEncoder(s.writer).Encode(syncMessage{Type: event})
 }
+func (s *syncStream) recordFileChanges(changes []syncFileChange) {
+	s.fileChanges = append(s.fileChanges, changes...)
+	if len(s.fileChanges) > maxSyncFileChanges {
+		s.fileChanges = s.fileChanges[len(s.fileChanges)-maxSyncFileChanges:]
+	}
+}
+
 func (s *syncStream) finish(err error) error {
 	msg := syncMessage{Type: "result", Outcome: "ok"}
 	if s.unchanged {
@@ -224,7 +232,18 @@ func (s *syncStream) finish(err error) error {
 		}
 		err = errors.New(msg.Code)
 	}
-	return errors.Join(err, json.NewEncoder(s.writer).Encode(msg))
+	enc := json.NewEncoder(s.writer)
+	if msg.Outcome == "ok" {
+		for _, change := range s.fileChanges {
+			if err := enc.Encode(struct {
+				Type string `json:"type"`
+				syncFileChange
+			}{"file_changed", change}); err != nil {
+				return err
+			}
+		}
+	}
+	return errors.Join(err, enc.Encode(msg))
 }
 
 type staleSyncCandidate string

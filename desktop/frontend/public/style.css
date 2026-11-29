@@ -599,8 +599,18 @@ main {
   padding-top: 42px;
 }
 .event time {
+  flex-shrink: 0;
   margin-left: auto;
   font-variant-numeric: tabular-nums;
+}
+.event-details {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.event-path {
+  display: block;
+  white-space: pre-wrap;
+  color: var(--muted);
 }
 .recent-list > .sub {
   padding: 8px 0;

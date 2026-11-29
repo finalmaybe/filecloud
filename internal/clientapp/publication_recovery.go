@@ -18,6 +18,7 @@ func (r _syncPublicationRound) settlePublished(ctx context.Context, snapshot wor
 		if err := r.finalize(ctx, snapshot, head.ETag, pending); err != nil {
 			return _publicationOutcome{}, err
 		}
+		r.recordSyncUpload(pending, snapshot)
 		r.recordBaseline(pending.CandidateCommit, pending.CandidateRoot, head.ETag)
 		return _publicationOutcome{kind: _publicationOutcomeFinalized}, nil
 	}
@@ -112,6 +113,7 @@ func (r _syncPublicationRound) recoverCapturedBaseline(ctx context.Context, etag
 
 func (r _syncPublicationRound) handoffToCheckout(ctx context.Context, snapshot worktreeSnapshot, pending _syncPublicationState, checkout *pendingCheckout) error {
 	options, binding := r.options, r.binding
+	publicationSnapshot := snapshot
 	var promotions []_conflictPromotion
 	if pending.CandidateCommit != pending.CapturedCommit {
 		rebuilt, err := _rebuildPendingMerge(ctx, options, binding, snapshot, pending, r.budget)
@@ -119,6 +121,7 @@ func (r _syncPublicationRound) handoffToCheckout(ctx context.Context, snapshot w
 			return fmt.Errorf("rebuild conflict provenance before checkout transition: %w", err)
 		}
 		promotions = rebuilt.promotions
+		publicationSnapshot = rebuilt.snapshot
 		if err := _validatePromotionTargets(promotions, rebuilt.paths); err != nil {
 			return err
 		}
@@ -156,5 +159,6 @@ func (r _syncPublicationRound) handoffToCheckout(ctx context.Context, snapshot w
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("transition superseded publication: %w", err)
 	}
+	r.recordSyncUpload(pending, publicationSnapshot)
 	return nil
 }

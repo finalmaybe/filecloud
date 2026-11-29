@@ -65,6 +65,7 @@ func isTransientHTTPStatus(status int) bool {
 type libraryClientConfig struct {
 	ignoreRules                     syncignore.Rules
 	syncEvent                       func(string) error
+	syncFileChanges                 func([]syncFileChange)
 	conflictSaved                   func(source, target string) error
 	checkFilesystem                 func(*os.File) error
 	now                             func() time.Time
@@ -917,6 +918,7 @@ func runLibrarySync(ctx context.Context, args []string, stdout, stderr io.Writer
 	worktree := flags.String("worktree", "", "Worktree directory")
 	output := flags.String("output", "text", "text or jsonl")
 	reportCopies := flags.Bool("conflict-paths", false, "Include relative conflict-copy paths in local JSONL output")
+	reportFileChanges := flags.Bool("file-changes", false, "Include relative file changes in local JSONL output")
 	confirmDelete := flags.String("confirm-delete", "", "Confirm a protected deletion candidate")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -925,6 +927,9 @@ func runLibrarySync(ctx context.Context, args []string, stdout, stderr io.Writer
 	case "jsonl":
 		stream := syncStream{writer: stdout}
 		config.syncEvent = stream.observe
+		if *reportFileChanges {
+			config.syncFileChanges = stream.recordFileChanges
+		}
 		if *reportCopies {
 			config.conflictSaved = func(source, target string) error {
 				return json.NewEncoder(stream.writer).Encode(struct{ Type, Source, Target string }{"conflict_saved", source, target})
@@ -971,18 +976,39 @@ func runLibrarySync(ctx context.Context, args []string, stdout, stderr io.Writer
 }
 
 func loadTrackedPaths(ctx context.Context, db *sql.DB, worktree string) (map[string]bool, error) {
-	rows, err := db.QueryContext(ctx, "SELECT path FROM path_index WHERE worktree = ?", worktree)
+	return loadTrackedPathIndex(ctx, db, worktree, nil)
+}
+
+func loadTrackedPathIndex(ctx context.Context, db *sql.DB, worktree string, files map[string]checkoutPath) (map[string]bool, error) {
+	query := "SELECT path FROM path_index WHERE worktree = ?"
+	if files != nil {
+		query = "SELECT path, type, object_id, canonical_mtime, actual_mtime FROM path_index WHERE worktree = ?"
+	}
+	rows, err := db.QueryContext(ctx, query, worktree)
 	if err != nil {
 		return nil, fmt.Errorf("read tracked worktree paths: %w", err)
 	}
 	defer rows.Close()
 	tracked := make(map[string]bool)
 	for rows.Next() {
-		var path string
-		if err := rows.Scan(&path); err != nil {
+		if files == nil {
+			var path string
+			if err := rows.Scan(&path); err != nil {
+				return nil, fmt.Errorf("read tracked worktree path: %w", err)
+			}
+			tracked[path] = true
+			continue
+		}
+		var value checkoutPath
+		var actual string
+		if err := rows.Scan(&value.path, &value.kind, &value.id, &value.mtime, &actual); err != nil {
 			return nil, fmt.Errorf("read tracked worktree path: %w", err)
 		}
-		tracked[path] = true
+		tracked[value.path] = true
+		if value.kind == "File" {
+			value.unmaterialized = actual == ""
+			files[value.path] = value
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("read tracked worktree paths: %w", err)
