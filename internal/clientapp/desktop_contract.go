@@ -257,6 +257,10 @@ func syncErrorCode(err error) string {
 		return "busy"
 	case errors.As(err, &stale), errors.Is(err, _errNoProtectedDeletion), errors.Is(err, _errWrongDeletePrefix):
 		return "stale_candidate"
+	case errors.Is(err, errLoginTOTPCode):
+		return "totp_required"
+	case errors.Is(err, errLoginTOTPLimited):
+		return "totp_limited"
 	case errors.As(err, &response) && response.status == http.StatusUnauthorized:
 		return "auth_required"
 	case errors.As(err, &network):

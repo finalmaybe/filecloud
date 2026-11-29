@@ -13,7 +13,7 @@ import (
 	"github.com/mingming-cn/filecloud/internal/auth"
 )
 
-const changePasswordRoute = "/user-settings/password"
+const changePasswordRoute = "/user-settings/security/password"
 
 func TestUserSettingsChangePassword(t *testing.T) {
 	for _, tc := range []struct {
@@ -35,7 +35,7 @@ func TestUserSettingsChangePassword(t *testing.T) {
 			firstCookie := f.cookie
 			f.login()
 			secondCookie := f.cookie
-			settings := f.req("GET", "/user-settings", nil)
+			settings := f.req("GET", "/user-settings/security", nil)
 			for _, marker := range []string{
 				`action="` + changePasswordRoute + `"`, tc.heading,
 				`name="username" value="observer" autocomplete="username" hidden`,
@@ -82,7 +82,7 @@ func TestUserSettingsChangePassword(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			otherSession, err := f.sessions.LoginBrowser(t.Context(), otherName, otherPassword, "test")
+			otherSession, err := f.sessions.LoginBrowser(t.Context(), otherName, otherPassword, "", "test")
 			if err != nil {
 				t.Fatal("other account sign-in failed")
 			}

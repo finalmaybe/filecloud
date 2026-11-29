@@ -97,8 +97,8 @@ export function LocalPreview(id: string, name: string): $CancellablePromise<$mod
     return $Call.ByName("main.Workspace.LocalPreview", id, name);
 }
 
-export function Login(server: string, username: string, password: string, device: string): $CancellablePromise<void> {
-    return $Call.ByName("main.Workspace.Login", server, username, password, device);
+export function Login(server: string, username: string, password: string, device: string, totpCode: string): $CancellablePromise<void> {
+    return $Call.ByName("main.Workspace.Login", server, username, password, device, totpCode);
 }
 
 export function Logout(): $CancellablePromise<void> {

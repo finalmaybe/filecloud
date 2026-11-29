@@ -194,3 +194,80 @@ func TestRequestTrackerStopsNewWorkAndDrainsActiveRequest(t *testing.T) {
 	<-requestDone
 	<-waitDone
 }
+
+func TestResetTOTPRequiresStoppedServerAndIsSeparateFromPasswordReset(t *testing.T) {
+	const username = "alice"
+	dataDir := filepath.Join(t.TempDir(), "data")
+	if err := storage.Init(t.Context(), dataDir); err != nil {
+		t.Fatal(err)
+	}
+	command := func(stdin, operation string, flags ...string) error {
+		args := append([]string{"user", operation, "--data-dir", dataDir, "--username", username}, flags...)
+		return Run(t.Context(), "filecloud-server", args, strings.NewReader(stdin), io.Discard, io.Discard, BuildInfo{})
+	}
+	withStore := func(check func(*storage.Store)) {
+		t.Helper()
+		store, err := storage.OpenForServe(t.Context(), dataDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer store.Close()
+		check(store)
+	}
+	if err := command("initial-pass\n", "add", "--password-stdin"); err != nil {
+		t.Fatal("could not create test account")
+	}
+	now := time.Now().UTC()
+	const device = "existing device"
+	oldDigest := [32]byte{1}
+	withStore(func(store *storage.Store) {
+		user, err := store.FindUserByUsername(t.Context(), username)
+		if err != nil {
+			t.Fatal(err)
+		}
+		secret := []byte("12345678901234567890")
+		if err := store.PrepareTOTP(t.Context(), user, secret, now.Add(time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.EnableTOTP(t.Context(), user, secret, now.Unix()/30, now); err != nil {
+			t.Fatal(err)
+		}
+		if err := command("", "reset-totp"); err == nil || !strings.Contains(err.Error(), "locked") {
+			t.Fatal("reset-totp did not refuse a data directory held by the running server")
+		}
+	})
+	if err := command("replace-pass\n", "reset-password", "--password-stdin"); err != nil {
+		t.Fatal("could not reset account password")
+	}
+	withStore(func(store *storage.Store) {
+		sessions, err := auth.NewHandler(store, nil, auth.HandlerConfig{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := sessions.LoginBrowser(t.Context(), username, "replace-pass", "", "test"); !errors.Is(err, auth.ErrTOTPCode) {
+			t.Fatal("ordinary password reset bypassed MFA")
+		}
+		user, err := store.FindUserByUsername(t.Context(), username)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.CreateSession(t.Context(), user.ID, oldDigest, device, now, now.Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if err := command("", "reset-totp"); err != nil {
+		t.Fatal("stopped-server reset-totp failed")
+	}
+	withStore(func(store *storage.Store) {
+		if _, err := store.FindActiveSession(t.Context(), oldDigest, time.Now()); !errors.Is(err, storage.ErrSessionNotFound) {
+			t.Fatal("reset-totp left an existing session active")
+		}
+		sessions, err := auth.NewHandler(store, nil, auth.HandlerConfig{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if session, err := sessions.LoginBrowser(t.Context(), username, "replace-pass", "", "test"); err != nil || session.AccessToken == "" {
+			t.Fatal("password-only sign-in did not work after explicit reset-totp")
+		}
+	})
+}

@@ -1,0 +1,68 @@
+{{define "account-security"}}
+<section class="global-settings" aria-labelledby="account-security-heading">
+  <h1 id="account-security-heading">{{.Title}}</h1>
+  {{if .Message}}<p role="alert">{{.Message}}</p>{{end}}
+  <section aria-labelledby="password-heading">
+    <h2 id="password-heading">{{t "修改密码"}}</h2>
+    <p id="password-hint">{{t "修改后，所有设备上的 Web、CLI 和桌面会话以及 WebDAV 应用密码都会失效。请使用新密码重新登录。"}}</p>
+    <form class="fields" method="post" action="/user-settings/security/password" aria-describedby="password-hint">
+      <input type="text" name="username" value="{{.Data.Username}}" autocomplete="username" hidden>
+      <label>{{t "当前密码"}}
+        <input name="current_password" type="password" autocomplete="current-password" required>
+      </label>
+      <label>{{t "新密码"}}
+        <input name="new_password" type="password" autocomplete="new-password" aria-describedby="new-password-hint" pattern="[\s\S]{6,18}" required>
+      </label>
+      <small id="new-password-hint">{{t "新密码须为 6–18 个字符。"}}</small>
+      <label>{{t "再次输入新密码"}}
+        <input name="confirm_password" type="password" autocomplete="new-password" aria-describedby="new-password-hint" pattern="[\s\S]{6,18}" required>
+      </label>
+      <div><button type="submit" class="action">{{t "修改密码"}}</button></div>
+    </form>
+  </section>
+  <section aria-labelledby="totp-heading">
+    <h2 id="totp-heading">{{t "两步验证"}}</h2>
+    <p>{{if .Data.Enabled}}{{t "两步验证已开启"}}{{else}}{{t "两步验证未开启"}}{{end}}</p>
+    <p>{{t "开启后，Web、命令行和桌面客户端的新登录都需要密码和认证器验证码。"}}</p>
+    <p>{{t "开启或关闭两步验证会注销所有设备上的会话，但不会更改 WebDAV 应用密码。"}}</p>
+    {{if .Data.Enabled}}
+    <form class="fields" method="post" action="/user-settings/security/totp/disable">
+      {{template "totp-password" .Data.Username}}
+      {{template "totp-code" true}}
+      <div><button class="action" type="submit">{{t "关闭两步验证"}}</button></div>
+    </form>
+    {{else}}
+    {{if .Data.SetupKey}}
+    <p>{{t "在认证器中选择手动添加账号，并将下方密钥设为基于时间的密钥（SHA-1、6 位、30 秒）。请勿与他人分享。"}}</p>
+    <p>{{t "设置密钥："}} <code id="totp-setup-key">{{.Data.SetupKey}}</code></p>
+    {{end}}
+    {{if .Data.Pending}}
+    <p>{{t "请在 10 分钟内输入认证器生成的验证码完成设置。如未保存密钥，可重新生成。"}}</p>
+    <form class="fields" method="post" action="/user-settings/security/totp/enable">
+      {{template "totp-password" .Data.Username}}
+      {{template "totp-code" true}}
+      <div><button class="action" type="submit">{{t "确认并开启两步验证"}}</button></div>
+    </form>
+    {{end}}
+    {{if not .Data.SetupKey}}
+    <form class="fields" method="post" action="/user-settings/security/totp/setup">
+      {{template "totp-password" .Data.Username}}
+      <div><button class="action" type="submit">{{if .Data.Pending}}{{t "重新生成设置密钥"}}{{else}}{{t "开始设置两步验证"}}{{end}}</button></div>
+    </form>
+    {{end}}
+    {{end}}
+    <p>{{t "如果丢失认证器，请联系服务器管理员在停服后从服务器本机重置两步验证。"}}</p>
+  </section>
+</section>
+{{end}}
+
+{{define "totp-password"}}
+<input type="text" name="username" value="{{.}}" autocomplete="username" hidden>
+<label>{{t "当前密码"}}<input name="current_password" type="password" autocomplete="current-password" required></label>
+{{end}}
+
+{{define "totp-code"}}
+<label>{{t "认证器验证码"}}{{if not .}} {{t "（仅在已开启两步验证时填写）"}}{{end}}
+  <input name="totp_code" type="text" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6"{{if .}} required{{end}}>
+</label>
+{{end}}

@@ -19,7 +19,7 @@
   {{$listView := eq .View "libraries" "library" "trash" "app-passwords" "accounts"}}
   {{if .SignedIn}}
   {{$adminView := eq .View "settings" "overview" "accounts"}}
-  {{$userSettingsView := eq .View "user-settings"}}
+  {{$userSettingsView := eq .View "user-settings" "account-security"}}
   <a class="skip" href="#content">{{t "跳到主要内容"}}</a>
   <header class="topbar">
     <div class="app-name">
@@ -34,7 +34,7 @@
     <details class="account-menu">
       <summary aria-label="{{t "账号菜单"}}" title="{{t "账号菜单"}}">{{template "account-avatar" .HasAvatar}}</summary>
       <div class="action-list">
-        <a href="/user-settings"{{if $userSettingsView}} aria-current="page"{{end}}>{{template "icon" "settings"}}{{t "用户设置"}}</a>
+        <a href="/user-settings"{{if eq .View "user-settings"}} aria-current="page"{{end}}>{{template "icon" "settings"}}{{t "用户设置"}}</a>
         {{if .Admin}}<a href="/settings">{{template "icon" "settings"}}{{t "管理设置"}}</a>{{end}}
         <form action="/logout" method="post"><button type="submit">{{template "icon" "logout"}}{{t "退出"}}</button></form>
       </div>
@@ -50,7 +50,8 @@
       <a href="/accounts" {{if eq .View "accounts"}}aria-current="page"{{end}}>{{template "icon" "users"}}{{t "账号管理"}}</a>
       {{else if $userSettingsView}}
       <p class="rail-label">{{t "用户设置"}}</p>
-      <a href="/user-settings" aria-current="page">{{template "icon" "settings"}}{{t "账号与偏好"}}</a>
+      <a href="/user-settings"{{if eq .View "user-settings"}} aria-current="page"{{end}}>{{template "icon" "settings"}}{{t "账号与偏好"}}</a>
+      <a href="/user-settings/security"{{if eq .View "account-security"}} aria-current="page"{{end}}>{{template "icon" "key"}}{{t "账号安全"}}</a>
       {{else}}
       <p class="rail-label">{{t "文件空间"}}</p>
       <a href="/libraries" {{if eq .View "libraries"}}aria-current="page"{{end}}>{{template "icon" "folder"}}{{t "资料库"}}</a>
@@ -69,7 +70,15 @@
   {{end}}
   <main id="content" tabindex="-1" {{if $listView}}class="explorer"{{end}}>
     {{if eq .View "login"}}
-    <section class="panel login"><p class="brand">{{template "icon" "folder"}}Filecloud</p><h1>{{t "账号登录"}}</h1>{{if .Message}}<p role="alert">{{.Message}}</p>{{end}}{{if and .Data .Data.PasswordChanged}}<p role="status">{{t "密码已修改。请使用新密码重新登录。"}}</p>{{end}}<form method="post" action="/login" class="fields"><label>{{t "用户名"}}<input name="username" autocomplete="username" required autofocus></label><label>{{t "密码"}}<input name="password" type="password" autocomplete="current-password" required></label><button class="action">{{t "登录"}}</button></form></section>
+    <section class="panel login"><p class="brand">{{template "icon" "folder"}}Filecloud</p><h1>{{t "账号登录"}}</h1>
+      {{if .Message}}<p role="alert">{{.Message}}</p>{{end}}{{if .Data}}<p role="status">{{.Data}}</p>{{end}}
+      <form method="post" action="/login" class="fields">
+        <label>{{t "用户名"}}<input name="username" autocomplete="username" required autofocus></label>
+        <label>{{t "密码"}}<input name="password" type="password" autocomplete="current-password" required></label>
+        {{template "totp-code" false}}
+        <button class="action">{{t "登录"}}</button>
+      </form>
+    </section>
     {{else if eq .View "libraries"}}{{template "libraries" .}}
     {{else if eq .View "library"}}{{template "library" .Data}}
     {{else if eq .View "file-history"}}{{if .Message}}<p role="status">{{.Message}}</p>{{end}}{{template "file-history" .Data}}
@@ -79,6 +88,7 @@
     {{else if eq .View "error"}}<section class="panel"><h1>{{.Title}}</h1><p role="alert">{{.Message}}</p><a class="action" href="/libraries">{{t "重新打开资料库列表"}}</a></section>
     {{else if eq .View "accounts"}}{{template "accounts" .}}
     {{else if eq .View "user-settings"}}{{template "user-settings" .}}
+    {{else if eq .View "account-security"}}{{template "account-security" .}}
     {{else if eq .View "settings"}}{{template "settings" .}}
     {{else if eq .View "overview"}}{{template "overview" .Data}}
     {{else}}

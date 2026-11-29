@@ -1,4 +1,4 @@
-// Package auth implements local passwords and revocable HTTP sessions.
+// Package auth implements local passwords, authenticator codes and revocable HTTP sessions.
 package auth
 
 import (
@@ -429,6 +429,7 @@ type createSessionRequest struct {
 	Username   string
 	Password   string
 	DeviceName string
+	TOTPCode   string
 }
 
 func (h *handler) createSession(w http.ResponseWriter, r *http.Request) {
@@ -455,6 +456,12 @@ func (h *handler) createSession(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, ErrCredentials):
 		h.writeUnauthenticated(w)
+	case errors.Is(err, ErrTOTPCode):
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		h.writeError(w, http.StatusUnauthorized, SessionTOTPCode, "authenticator code required or invalid")
+	case errors.Is(err, storage.ErrTOTPLimit):
+		w.Header().Set("Retry-After", strconv.Itoa(int(storage.TOTPAttemptWindow.Seconds())))
+		h.writeError(w, http.StatusTooManyRequests, SessionTOTPLimitedCode, "too many authenticator code attempts")
 	case errors.Is(err, ErrKDFBusy):
 		w.Header().Set("Retry-After", "1")
 		h.writeError(w, 429, 4000, "authentication busy")
@@ -519,7 +526,7 @@ func decodeCreateSession(data []byte) (createSessionRequest, error) {
 		return createSessionRequest{}, errors.New("request must be an object")
 	}
 	var request createSessionRequest
-	seen := make(map[string]bool, 3)
+	seen := make(map[string]bool, 4)
 	for decoder.More() {
 		nameToken, err := decoder.Token()
 		if err != nil {
@@ -541,6 +548,8 @@ func decodeCreateSession(data []byte) (createSessionRequest, error) {
 			request.Password = value
 		case "DeviceName":
 			request.DeviceName = value
+		case "TOTPCode":
+			request.TOTPCode = value
 		default:
 			return request, errors.New("unknown field")
 		}

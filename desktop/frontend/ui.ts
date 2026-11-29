@@ -167,6 +167,8 @@ const labels: Record<string, string> = {
   permission_denied: "没有读写权限，请选择可读写的本机文件夹。",
   sync_first: "本机、同步基线与远端尚未一致。请先同步，再预览恢复。",
   auth_required: "登录已过期，本地文件已保留。请重新登录并刷新绑定凭据。",
+  totp_required: "请输入认证器中新的 6 位验证码。",
+  totp_limited: "验证码尝试次数过多，请在 5 分钟后重试。",
   busy: "已有任务正在进行",
   offline: "离线待重试",
   retry_later: "服务暂不可用，等待重试",

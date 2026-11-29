@@ -87,6 +87,11 @@ func serverBuildInfo(build BuildInfo) serverapp.BuildInfo {
 	return serverapp.BuildInfo{Version: build.Version, Commit: build.Commit, BuildDate: build.BuildDate}
 }
 
+var (
+	errLoginTOTPCode    = errors.New("login requires a fresh authenticator code on the second input line with --totp-stdin")
+	errLoginTOTPLimited = errors.New("too many authenticator code attempts; try again in 5 minutes")
+)
+
 func runLogin(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	flags := flag.NewFlagSet("login", flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -94,26 +99,29 @@ func runLogin(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 	username := flags.String("username", "", "Username")
 	deviceName := flags.String("device-name", "", "Device name")
 	passwordStdin := flags.Bool("password-stdin", false, "Read password from standard input")
+	totpStdin := flags.Bool("totp-stdin", false, "Read the 6-digit authenticator code on the second standard input line")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if *server == "" || *username == "" || *deviceName == "" || !*passwordStdin || flags.NArg() != 0 {
-		return errors.New("usage: filecloud-client login --server url --username name --device-name name --password-stdin")
+		return errors.New("usage: filecloud-client login --server url --username name --device-name name --password-stdin [--totp-stdin]")
 	}
 	base, err := validateServerURL(*server)
 	if err != nil {
 		return err
 	}
-	password, err := readPassword(stdin)
+	password, code, err := readLoginCredentials(stdin, *totpStdin)
 	if err != nil {
 		return err
 	}
 	defer clear(password)
+	defer clear(code)
 	body, err := json.Marshal(struct {
 		Username   string
 		Password   string
 		DeviceName string
-	}{Username: *username, Password: string(password), DeviceName: *deviceName})
+		TOTPCode   string `json:"TOTPCode,omitempty"`
+	}{Username: *username, Password: string(password), DeviceName: *deviceName, TOTPCode: string(code)})
 	if err != nil {
 		return fmt.Errorf("encode login request: %w", err)
 	}
@@ -135,7 +143,16 @@ func runLogin(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 		return closeResponseError("login", closeErr)
 	}
 	if response.StatusCode != http.StatusOK {
-		return remoteResponseError(fmt.Sprintf("login failed: server returned %s", response.Status), response.StatusCode)
+		var reply struct{ RetCode int }
+		if json.Unmarshal(responseBody, &reply) == nil {
+			switch {
+			case response.StatusCode == http.StatusUnauthorized && reply.RetCode == auth.SessionTOTPCode:
+				return errLoginTOTPCode
+			case response.StatusCode == http.StatusTooManyRequests && reply.RetCode == auth.SessionTOTPLimitedCode:
+				return errLoginTOTPLimited
+			}
+		}
+		return remoteResponseError(fmt.Sprintf("login failed: server returned %d", response.StatusCode), response.StatusCode)
 	}
 	if _, err := stdout.Write(responseBody); err != nil {
 		return fmt.Errorf("write login response: %w", err)
@@ -191,6 +208,35 @@ func closeResponseError(operation string, err error) error {
 		return nil
 	}
 	return fmt.Errorf("close %s response: %w", operation, err)
+}
+
+func readLoginCredentials(reader io.Reader, withTOTP bool) (password, code []byte, err error) {
+	if !withTOTP {
+		password, err = readPassword(reader)
+		return password, nil, err
+	}
+	const maxInput = 1024 + 6 + 4 // Password and code, each followed by at most CRLF.
+	input, err := io.ReadAll(io.LimitReader(reader, maxInput+1))
+	defer clear(input)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read login input: %w", err)
+	}
+	first, second, ok := bytes.Cut(input, []byte("\n"))
+	if !ok || len(input) > maxInput {
+		return nil, nil, errors.New("login input must contain the password and authenticator code on separate lines")
+	}
+	first = bytes.TrimSuffix(first, []byte("\r"))
+	if bytes.ContainsRune(first, '\r') {
+		return nil, nil, errors.New("password must be one line")
+	}
+	if err := auth.ValidatePassword(first); err != nil {
+		return nil, nil, err
+	}
+	second = bytes.TrimSuffix(bytes.TrimSuffix(second, []byte("\n")), []byte("\r"))
+	if len(second) != 6 || bytes.ContainsFunc(second, func(r rune) bool { return r < '0' || r > '9' }) {
+		return nil, nil, errors.New("authenticator code must be six digits")
+	}
+	return bytes.Clone(first), bytes.Clone(second), nil
 }
 
 func readPassword(reader io.Reader) ([]byte, error) {

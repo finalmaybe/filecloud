@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/mingming-cn/filecloud/internal/auth"
@@ -80,21 +81,27 @@ func (c *console) clearCookie(w http.ResponseWriter) {
 	http.SetCookie(w, expired)
 }
 
-type loginPageData struct {
-	PasswordChanged bool
-}
-
-const passwordChangedLoginResult = "password-change"
+const (
+	passwordChangedLoginResult = "password-change"
+	totpEnabledLoginResult     = "totp-enabled"
+	totpDisabledLoginResult    = "totp-disabled"
+)
 
 func (c *console) loginPage(w http.ResponseWriter, r *http.Request, _ identity) {
-	c.render(w, r, http.StatusOK, page{
-		Title: c.locale(r).text("账号登录"), View: "login",
-		Data: loginPageData{PasswordChanged: r.URL.Query().Get("done") == passwordChangedLoginResult},
-	})
+	notice := ""
+	switch r.URL.Query().Get("done") {
+	case passwordChangedLoginResult:
+		notice = "密码已修改。请使用新密码重新登录。"
+	case totpEnabledLoginResult:
+		notice = "两步验证已开启。请等待认证器生成新的验证码，再重新登录。"
+	case totpDisabledLoginResult:
+		notice = "两步验证已关闭。请重新登录。"
+	}
+	c.render(w, r, http.StatusOK, page{Title: c.locale(r).text("账号登录"), View: "login", Data: c.locale(r).text(notice)})
 }
 
 func (c *console) login(w http.ResponseWriter, r *http.Request) {
-	session, err := c.Sessions.LoginBrowser(r.Context(), r.PostForm.Get("username"), r.PostForm.Get("password"), r.RemoteAddr)
+	session, err := c.Sessions.LoginBrowser(r.Context(), r.PostForm.Get("username"), r.PostForm.Get("password"), r.PostForm.Get("totp_code"), r.RemoteAddr)
 	if err != nil {
 		status, msg := 503, "登录服务暂不可用"
 		switch {
@@ -102,6 +109,11 @@ func (c *console) login(w http.ResponseWriter, r *http.Request) {
 			status, msg = 400, "请检查用户名和密码格式"
 		case errors.Is(err, auth.ErrCredentials):
 			status, msg = 401, "用户名或密码错误"
+		case errors.Is(err, auth.ErrTOTPCode):
+			status, msg = 401, "请输入认证器中新的 6 位验证码。"
+		case errors.Is(err, storage.ErrTOTPLimit):
+			status, msg = 429, "验证码尝试次数过多，请在 5 分钟后重试。"
+			w.Header().Set("Retry-After", strconv.Itoa(int(storage.TOTPAttemptWindow.Seconds())))
 		case errors.Is(err, auth.ErrKDFBusy):
 			status, msg = 429, "登录繁忙，请稍后再试"
 			w.Header().Set("Retry-After", "1")

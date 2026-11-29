@@ -65,30 +65,3 @@ func (c *console) setUsername(w http.ResponseWriter, r *http.Request, who identi
 		http.Redirect(w, r, "/user-settings?saved=username", http.StatusSeeOther)
 	}
 }
-
-func (c *console) changePassword(w http.ResponseWriter, r *http.Request, who identity) {
-	err := c.Sessions.ChangeAccountPassword(r.Context(), who.user, r.PostForm.Get("current_password"),
-		r.PostForm.Get("new_password"), r.PostForm.Get("confirm_password"), r.RemoteAddr)
-	if err == nil {
-		c.clearCookie(w)
-		http.Redirect(w, r, "/login?done="+passwordChangedLoginResult, http.StatusSeeOther)
-		return
-	}
-	status, message := http.StatusServiceUnavailable, "操作未完成，请稍后再试。"
-	switch {
-	case errors.Is(err, auth.ErrInvalidNewPassword):
-		status, message = http.StatusBadRequest, "新密码须为 6–18 个字符。"
-	case errors.Is(err, auth.ErrInvalidCurrentPassword):
-		status, message = http.StatusBadRequest, "当前密码须为 1–1024 字节。"
-	case errors.Is(err, auth.ErrPasswordMismatch):
-		status, message = http.StatusBadRequest, "两次输入的新密码不一致。"
-	case errors.Is(err, auth.ErrCredentials):
-		status, message = http.StatusBadRequest, "当前密码不正确。"
-	case errors.Is(err, auth.ErrKDFBusy):
-		status, message = http.StatusTooManyRequests, "服务繁忙，请稍后重试。"
-		w.Header().Set("Retry-After", "1")
-	case errors.Is(err, storage.ErrPasswordChanged), errors.Is(err, storage.ErrUserNotFound):
-		status, message = http.StatusConflict, "账号状态已变化，请重新登录。"
-	}
-	c.showUserSettings(w, r, who, status, message)
-}

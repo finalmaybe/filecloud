@@ -73,5 +73,11 @@
   "此文件没有可预览的可见工作表。": "There are no visible sheets to preview.",
   "此文件没有可预览的单元格内容。": "There are no cells to preview.",
   "预览内容已截断，最多显示 256 KiB。可下载原文件查看全文。": "Preview truncated to 256 KiB. Download the file to read it in full.",
-  "此文档没有可预览的正文文字。": "This document has no body text to preview."
+  "此文档没有可预览的正文文字。": "This document has no body text to preview.",
+  "密码已修改。请使用新密码重新登录。": "Password changed. Sign in again with your new password.",
+  "两步验证已开启。请等待认证器生成新的验证码，再重新登录。": "Two-step verification is on. Wait for a fresh authenticator code before signing in again.",
+  "两步验证已关闭。请重新登录。": "Two-step verification is off. Sign in again.",
+  "请输入认证器中新的 6 位验证码。": "Enter a fresh 6-digit code from your authenticator.",
+  "验证码尝试次数过多，请在 5 分钟后重试。": "Too many code attempts. Try again in 5 minutes.",
+  "两步验证设置已变化或过期，请检查后重试。": "Your two-step verification setup changed or expired. Check its status and try again."
 }

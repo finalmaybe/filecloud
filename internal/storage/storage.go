@@ -130,6 +130,7 @@ func metadataMigrations() []migration {
 			`ALTER TABLE users ADD COLUMN web_avatar_png BLOB
 				CHECK(web_avatar_png IS NULL OR (typeof(web_avatar_png) = 'blob' AND length(web_avatar_png) > 0))`,
 		}},
+		{version: 14, statements: totpMigration},
 	}
 }
 

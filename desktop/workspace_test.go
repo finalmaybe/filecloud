@@ -31,7 +31,7 @@ func TestDesktopTwoDevices(t *testing.T) {
 	root, err = filepath.Abs(root)
 	must(t, err)
 	data := filepath.Join(root, "data")
-	pass := newUUID()
+	pass := newUUID()[:18]
 	run := func(stdin string, args ...string) {
 		c := exec.Command(server, args...)
 		c.Stdin = strings.NewReader(stdin)
@@ -63,7 +63,7 @@ func TestDesktopTwoDevices(t *testing.T) {
 		s, err := newWorkspace(filepath.Join(root, n), cli, build.Version, build.Commit)
 		must(t, err)
 		must(t, s.CheckServer("http://"+addr))
-		must(t, s.Login("http://"+addr, "desktop-test", pass, n))
+		must(t, s.Login("http://"+addr, "desktop-test", pass, n, ""))
 		return s
 	}
 	a := makeDevice("a")

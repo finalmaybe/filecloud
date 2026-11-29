@@ -142,15 +142,17 @@ func (s *Store) RenameUser(ctx context.Context, userID, username string, now tim
 // ResetPassword replaces a password hash and revokes every active token atomically.
 func (s *Store) ResetPassword(ctx context.Context, username, passwordHash string, now time.Time) error {
 	_, key := CanonicalUsername(username)
-	return s.replacePassword(ctx, now, `
-		UPDATE users SET password_hash = ?, updated_at = ? WHERE username_key = ? RETURNING id`,
+	return s.updateAccountAndRevokeSessions(ctx, now, `
+		UPDATE users SET password_hash = ?, updated_at = ?, totp_pending = NULL, totp_pending_until = 0
+		WHERE username_key = ? RETURNING id`,
 		passwordHash, formatTime(now), key)
 }
 
 // ChangePassword updates the authenticated account only while its verified hash is current.
 func (s *Store) ChangePassword(ctx context.Context, verified User, passwordHash string, now time.Time) error {
-	err := s.replacePassword(ctx, now, `
-		UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ? AND password_hash = ? RETURNING id`,
+	err := s.updateAccountAndRevokeSessions(ctx, now, `
+		UPDATE users SET password_hash = ?, updated_at = ?, totp_pending = NULL, totp_pending_until = 0
+		WHERE id = ? AND password_hash = ? RETURNING id`,
 		passwordHash, formatTime(now), verified.ID, verified.PasswordHash)
 	if errors.Is(err, ErrUserNotFound) {
 		return ErrPasswordChanged
@@ -158,10 +160,10 @@ func (s *Store) ChangePassword(ctx context.Context, verified User, passwordHash 
 	return err
 }
 
-func (s *Store) replacePassword(ctx context.Context, now time.Time, update string, args ...any) (retErr error) {
+func (s *Store) updateAccountAndRevokeSessions(ctx context.Context, now time.Time, update string, args ...any) (retErr error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("begin password update: %w", err)
+		return fmt.Errorf("begin account security update: %w", err)
 	}
 	defer func() {
 		if retErr != nil {
@@ -172,21 +174,20 @@ func (s *Store) replacePassword(ctx context.Context, now time.Time, update strin
 		}
 	}()
 	var userID string
-	// The password update also revokes WebDAV credentials through the dav_reset trigger.
 	err = tx.QueryRowContext(ctx, update, args...).Scan(&userID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrUserNotFound
 	}
 	if err != nil {
-		return fmt.Errorf("update password: %w", err)
+		return fmt.Errorf("update account security: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE access_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`,
 		formatTime(now), userID); err != nil {
-		return fmt.Errorf("revoke sessions after password update: %w", err)
+		return fmt.Errorf("revoke sessions after account security update: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit password update: %w", err)
+		return fmt.Errorf("commit account security update: %w", err)
 	}
 	return nil
 }
@@ -227,17 +228,12 @@ func (s *Store) CreateSession(ctx context.Context, userID string, tokenHash [sha
 	return nil
 }
 
-// CreateVerifiedSession stores the token only while the password that authorized it is current.
+// CreateVerifiedSession stores the token only while the password is current and TOTP is disabled.
 func (s *Store) CreateVerifiedSession(ctx context.Context, user User, tokenHash [sha256.Size]byte, device string, now, expires time.Time) error {
-	res, err := s.db.ExecContext(ctx, `INSERT INTO access_tokens(user_id,token_hash,device_name,created_at,expires_at) SELECT id,?,?,?,? FROM users WHERE id=? AND password_hash=?`, tokenHash[:], device, formatTime(now), formatTime(expires), user.ID, user.PasswordHash)
-	if err != nil {
-		return err
-	}
-	n, err := res.RowsAffected()
-	if err == nil && n == 0 {
-		return ErrSessionNotFound
-	}
-	return err
+	res, err := s.db.ExecContext(ctx, `INSERT INTO access_tokens(user_id,token_hash,device_name,created_at,expires_at)
+		SELECT id,?,?,?,? FROM users WHERE id=? AND password_hash=? AND totp_secret IS NULL`,
+		tokenHash[:], device, formatTime(now), formatTime(expires), user.ID, user.PasswordHash)
+	return requireAffectedRow(res, err, ErrSessionNotFound)
 }
 
 // FindActiveSession returns the user owning an active, unexpired token hash.

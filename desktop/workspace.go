@@ -365,7 +365,7 @@ func (s *Workspace) readStatus(b library) (status, error) {
 	s.states[b.LibraryId] = st
 	return st, nil
 }
-func (s *Workspace) Login(server, username, password, device string) error {
+func (s *Workspace) Login(server, username, password, device, totpCode string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.publish()
@@ -379,7 +379,13 @@ func (s *Workspace) Login(server, username, password, device string) error {
 	var r struct {
 		Session struct{ UserId, AccessToken string }
 	}
-	if err := s.query(&r, password, "login", "--server", server, "--username", username, "--device-name", device, "--password-stdin"); err != nil {
+	args := []string{"login", "--server", server, "--username", username, "--device-name", device, "--password-stdin"}
+	input := password
+	if totpCode != "" {
+		args = append(args, "--totp-stdin")
+		input += "\n" + totpCode
+	}
+	if err := s.query(&r, input, args...); err != nil {
 		return err
 	}
 	if r.Session.UserId == "" || r.Session.AccessToken == "" {

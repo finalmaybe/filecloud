@@ -36,6 +36,7 @@ Authorization: Bearer <opaque-token>
 | 400 | 1000 | InvalidArgument | 字段、路径、对象格式或分页参数非法 |
 | 401 | 1001 | Unauthenticated | token 缺失、无效、过期或撤销 |
 | 403 | 1002 | PermissionDenied | 已认证但无权限 |
+| 401 | 1003 | AuthenticatorCodeRequired | 登录密码正确，但账号要求有效、未使用的认证器验证码 |
 | 404 | 2000 | NotFound | 资源不存在 |
 | 409 | 3000 | AlreadyExists | 唯一资源已存在 |
 | 409 | 3001 | ObjectConflict | 同一 ObjectId 已存在不同内容 |
@@ -47,6 +48,7 @@ Authorization: Bearer <opaque-token>
 | 409 | 3007 | CurrentFileVersion | 不能删除该文件的当前版本 |
 | 409 | 3008 | RestoreOccupied | 回收站恢复位置已有内容，需改名或取消 |
 | 429 | 4000 | RateLimited | 超限；响应携带 `Retry-After` |
+| 429 | 4002 | AuthenticatorRateLimited | 账号的认证器验证码尝试超限；响应携带 `Retry-After` |
 | 500 | 5000 | Internal | 未公开的服务端错误 |
 | 503 | 5001 | Unavailable | 存储暂不可用，可重试 |
 
@@ -110,7 +112,7 @@ Authorization: Bearer <opaque-token>
 }
 ```
 
-约束：Username 1-128 字符；Password 1-1024 字节；DeviceName 1-128 字符。`CreateSession` 不可自动重试，响应必须带 `Cache-Control: no-store`。
+约束：Username 1-128 字符；Password 1-1024 字节；DeviceName 1-128 字符。账号开启两步验证时，在 JSON 正文中另传 `TOTPCode`，值为 6 位 ASCII 数字的字符串（保留开头的零）；不能通过 URL 或请求头传递。未开启的账号使用原有三字段协议，客户端不使用验证码时应省略 `TOTPCode`，以兼容旧服务端。`CreateSession` 不可自动重试，响应必须带 `Cache-Control: no-store`。
 
 响应 `200`：
 
@@ -126,7 +128,7 @@ Authorization: Bearer <opaque-token>
 }
 ```
 
-错误：`InvalidArgument`、`Unauthenticated`、`RateLimited`。用户名不存在和密码错误必须执行等价 KDF 工作并返回相同消息与状态。所有 `401` 响应携带 `WWW-Authenticate: Bearer`。
+错误：`InvalidArgument`、`Unauthenticated`、`RateLimited`、`AuthenticatorCodeRequired`、`AuthenticatorRateLimited`。用户名不存在和密码错误必须执行等价 KDF 工作并返回相同消息与状态；只有密码正确才检查是否需要验证码。已开启两步验证时，未提供、错误、已过期或已使用的验证码均不签发会话，返回 `401/1003`。系统接受当前时间步及相邻时间步，仅可用比最近成功使用的时间步更新的验证码。Web 和 API 共用每账号的认证器验证码尝试限制：5 分钟内最多提交 5 次非空验证码，超限返回 `429/4002`，`Retry-After: 300`。所有 `401` 响应携带 `WWW-Authenticate: Bearer`。参见[账号安全和救援说明](../operations/account-security.md)。
 
 登录 KDF 的默认并发上限为全局 2、每个直连来源 IP 1、每个规范用户名 1。任一上限用尽即返回 `429`。来源 IP 取自 TCP 连接的对端地址；经同一反向代理 IP 的登录共享该来源的并发槽。参见[部署性能基线](../operations/performance-baseline.md#冻结默认值)。
 

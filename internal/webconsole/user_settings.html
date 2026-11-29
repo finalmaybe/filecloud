@@ -28,24 +28,6 @@
     </form>
     {{end}}
   </section>
-  <section aria-labelledby="password-heading">
-    <h2 id="password-heading">{{t "修改密码"}}</h2>
-    <p id="password-hint">{{t "修改后，所有设备上的 Web 和 CLI 会话以及 WebDAV 应用密码都会失效。请使用新密码重新登录。"}}</p>
-    <form class="fields" method="post" action="/user-settings/password" aria-describedby="password-hint">
-      <input type="text" name="username" value="{{.Data.Username}}" autocomplete="username" hidden>
-      <label>{{t "当前密码"}}
-        <input name="current_password" type="password" autocomplete="current-password" required>
-      </label>
-      <label>{{t "新密码"}}
-        <input name="new_password" type="password" autocomplete="new-password" aria-describedby="new-password-hint" pattern="[\s\S]{6,18}" required>
-      </label>
-      <small id="new-password-hint">{{t "新密码须为 6–18 个字符。"}}</small>
-      <label>{{t "再次输入新密码"}}
-        <input name="confirm_password" type="password" autocomplete="new-password" aria-describedby="new-password-hint" pattern="[\s\S]{6,18}" required>
-      </label>
-      <div><button type="submit" class="action">{{t "修改密码"}}</button></div>
-    </form>
-  </section>
   <section class="user-settings-avatar" aria-labelledby="avatar-heading">
     <h2 id="avatar-heading">{{t "头像"}}</h2>
     {{template "account-avatar" .HasAvatar}}

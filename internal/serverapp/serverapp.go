@@ -269,36 +269,44 @@ func runIntegrity(ctx context.Context, program string, args []string, stdout, st
 }
 
 func runUser(ctx context.Context, program string, args []string, stdin io.Reader, stdout, stderr io.Writer) (retErr error) {
-	if len(args) == 0 || (args[0] != "add" && args[0] != "reset-password") {
-		return fmt.Errorf("usage: %s user <add|reset-password> --data-dir path --username name --password-stdin", program)
+	if len(args) == 0 || (args[0] != "add" && args[0] != "reset-password" && args[0] != "reset-totp") {
+		return fmt.Errorf("usage: %s user <add|reset-password|reset-totp> --data-dir path --username name [--password-stdin]", program)
 	}
 	operation := args[0]
 	flags := flag.NewFlagSet("user "+operation, flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	dataDir := flags.String("data-dir", "", "Filecloud data directory")
 	username := flags.String("username", "", "Username")
-	passwordStdin := flags.Bool("password-stdin", false, "Read the new password (6–18 characters) from standard input")
+	var passwordStdin bool
+	usage := fmt.Sprintf("usage: %s user %s --data-dir path --username name", program, operation)
+	if operation != "reset-totp" {
+		flags.BoolVar(&passwordStdin, "password-stdin", false, "Read the new password (6–18 characters) from standard input")
+		usage += " --password-stdin"
+	}
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
-	if *dataDir == "" || *username == "" || !*passwordStdin || flags.NArg() != 0 {
-		return fmt.Errorf("usage: %s user %s --data-dir path --username name --password-stdin", program, operation)
+	if *dataDir == "" || *username == "" || (operation != "reset-totp" && !passwordStdin) || flags.NArg() != 0 {
+		return errors.New(usage)
 	}
 	display, err := auth.ValidateUsername(*username)
 	if err != nil {
 		return err
 	}
-	password, err := readLineSecret(stdin, 1024, "password")
-	if err != nil {
-		return err
-	}
-	defer clear(password)
-	if err := auth.ValidateNewPassword(password); err != nil {
-		return err
-	}
-	hash, err := auth.HashPassword(password, auth.DefaultParams(), nil)
-	if err != nil {
-		return err
+	var hash string
+	if operation != "reset-totp" {
+		password, err := readLineSecret(stdin, 1024, "password")
+		if err != nil {
+			return err
+		}
+		defer clear(password)
+		if err := auth.ValidateNewPassword(password); err != nil {
+			return err
+		}
+		hash, err = auth.HashPassword(password, auth.DefaultParams(), nil)
+		if err != nil {
+			return err
+		}
 	}
 	store, err := storage.OpenForAdmin(ctx, *dataDir)
 	if err != nil {
@@ -306,7 +314,8 @@ func runUser(ctx context.Context, program string, args []string, stdin io.Reader
 	}
 	defer func() { retErr = errors.Join(retErr, store.Close()) }()
 	now := time.Now().UTC()
-	if operation == "add" {
+	switch operation {
+	case "add":
 		id, err := auth.NewUserID(nil)
 		if err != nil {
 			return err
@@ -314,8 +323,14 @@ func runUser(ctx context.Context, program string, args []string, stdin io.Reader
 		if err := store.CreateUser(ctx, storage.User{ID: id, Username: display, PasswordHash: hash}, now); err != nil {
 			return err
 		}
-	} else if err := store.ResetPassword(ctx, display, hash, now); err != nil {
-		return err
+	case "reset-password":
+		if err := store.ResetPassword(ctx, display, hash, now); err != nil {
+			return err
+		}
+	case "reset-totp":
+		if err := store.ResetTOTP(ctx, display, now); err != nil {
+			return err
+		}
 	}
 	_, err = fmt.Fprintf(stdout, "user %s: %s\n", operation, display)
 	return err

@@ -71,10 +71,15 @@ export function login(
   const host = field("服务器地址", "url", view.Server),
     user = field("用户名", "text", view.Username),
     pass = field("密码", "password"),
+    totp = field("认证器验证码（仅在已开启两步验证时填写）"),
     device = field("设备名称", "text", view.DeviceName || "桌面客户端");
   host.input.placeholder = "https://cloud.example.com";
   user.input.autocomplete = "username";
   pass.input.autocomplete = "current-password";
+  totp.input.autocomplete = "one-time-code";
+  totp.input.inputMode = "numeric";
+  totp.input.pattern = "[0-9]{6}";
+  totp.input.maxLength = 6;
   for (const f of [host, user, pass, device]) f.input.required = true;
   const eye = btn(
     "显示或隐藏密码",
@@ -96,6 +101,7 @@ export function login(
     verified = "";
     connection.replaceChildren();
     pass.input.value = "";
+    totp.input.value = "";
     submit.textContent = "继续";
     form.replaceChildren(
       wizard(
@@ -120,7 +126,7 @@ export function login(
         "登录你的 Filecloud 服务器，以连接资料库并在本机同步文件。",
         ["服务器", "账号"],
         1,
-        [host.label, connection, user.label, pass.label, device.label, msg],
+        [host.label, connection, user.label, pass.label, totp.label, device.label, msg],
         [
           btn("返回", () => {
             host.input.readOnly = false;
@@ -155,12 +161,14 @@ export function login(
       return;
     }
     const secret = pass.input.value;
+    const code = totp.input.value;
     pass.input.value = "";
+    totp.input.value = "";
     msg.className = "sub";
     msg.textContent = "正在连接服务器…";
     msg.hidden = false;
     try {
-      await api.Login(verified, user.input.value, secret, device.input.value);
+      await api.Login(verified, user.input.value, secret, device.input.value, code);
       await done();
     } catch (e) {
       msg.className = "feedback";

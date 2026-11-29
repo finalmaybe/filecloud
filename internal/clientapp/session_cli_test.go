@@ -128,3 +128,67 @@ func TestServerURLRequiresHTTPSExceptLoopback(t *testing.T) {
 		}
 	}
 }
+
+func TestLoginTOTPViaStdinAndMachineMode(t *testing.T) {
+	dataDir := filepath.Join(t.TempDir(), "data")
+	if err := storage.Init(t.Context(), dataDir); err != nil {
+		t.Fatal(err)
+	}
+	store, err := storage.OpenForServe(t.Context(), dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	params := auth.Params{Memory: 64, Iterations: 1, Parallelism: 1, SaltLength: 8, KeyLength: 16}
+	const password = " test pass "
+	hash, err := auth.HashPassword([]byte(password), params, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := storage.User{ID: "user-id", Username: "alice", PasswordHash: hash}
+	// RFC 6238 Appendix B (T=37037037), truncated to six digits with a leading zero.
+	now := time.Unix(1111111111, 0)
+	const code = "050471"
+	secret := []byte("12345678901234567890")
+	if err := store.CreateUser(t.Context(), user, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PrepareTOTP(t.Context(), user, secret, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.EnableTOTP(t.Context(), user, secret, now.Unix()/30-1, now); err != nil {
+		t.Fatal(err)
+	}
+	handler, err := auth.NewHandler(store, nil, auth.HandlerConfig{Params: params, Now: func() time.Time { return now }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(handler)
+	defer server.Close()
+	args := []string{"login", "--server", server.URL, "--username", "alice", "--device-name", "CLI", "--password-stdin"}
+	var out, logs bytes.Buffer
+	if err := run(t.Context(), args, strings.NewReader(password+"\n"), &out, &logs); !errors.Is(err, errLoginTOTPCode) || out.Len() != 0 {
+		t.Fatal("normal CLI did not report missing TOTP code without a token")
+	}
+	machine := append([]string{"--machine"}, args...)
+	if err := run(t.Context(), machine, strings.NewReader(password), &out, &logs); err == nil || !strings.Contains(out.String(), `"code":"totp_required"`) {
+		t.Fatal("machine CLI did not report the TOTP requirement")
+	}
+	out.Reset()
+	machine = append(machine, "--totp-stdin")
+	input := password + "\r\n" + code + "\r\n"
+	if err := run(t.Context(), machine, strings.NewReader(input), &out, &logs); err != nil {
+		t.Fatal("machine CLI could not sign in with a fresh code")
+	}
+	var reply struct{ Session auth.Session }
+	if err := json.Unmarshal(out.Bytes(), &reply); err != nil || reply.Session.AccessToken == "" {
+		t.Fatal("machine CLI did not return an API session")
+	}
+	out.Reset()
+	if err := run(t.Context(), append(args, "--totp-stdin"), strings.NewReader(input), &out, &logs); !errors.Is(err, errLoginTOTPCode) || out.Len() != 0 {
+		t.Fatal("replaying the TOTP code issued another CLI session")
+	}
+	if strings.Contains(logs.String(), password) || strings.Contains(logs.String(), code) {
+		t.Fatal("CLI logs exposed credentials")
+	}
+}
