@@ -21,6 +21,10 @@ export function Bind(id: string, path: string, confirmLocal: boolean): $Cancella
     return $Call.ByName("main.Workspace.Bind", id, path, confirmLocal);
 }
 
+export function CancelLogin(): $CancellablePromise<void> {
+    return $Call.ByName("main.Workspace.CancelLogin");
+}
+
 export function CancelReview(): $CancellablePromise<void> {
     return $Call.ByName("main.Workspace.CancelReview");
 }
@@ -35,6 +39,10 @@ export function CheckRestoreLocation(id: string, destination: string): $Cancella
 
 export function CheckServer(server: string): $CancellablePromise<void> {
     return $Call.ByName("main.Workspace.CheckServer", server);
+}
+
+export function CompleteLogin(code: string): $CancellablePromise<void> {
+    return $Call.ByName("main.Workspace.CompleteLogin", code);
 }
 
 export function ConfirmDeletion(v: $models.Review): $CancellablePromise<void> {
@@ -95,10 +103,6 @@ export function LibraryStats(id: string): $CancellablePromise<$models.LibrarySta
 
 export function LocalPreview(id: string, name: string): $CancellablePromise<$models.Preview> {
     return $Call.ByName("main.Workspace.LocalPreview", id, name);
-}
-
-export function Login(server: string, username: string, password: string, device: string, totpCode: string): $CancellablePromise<void> {
-    return $Call.ByName("main.Workspace.Login", server, username, password, device, totpCode);
 }
 
 export function Logout(): $CancellablePromise<void> {
@@ -183,6 +187,13 @@ export function SetPaused(id: string, paused: boolean): $CancellablePromise<void
 
 export function Snapshot(): $CancellablePromise<$models.View | null> {
     return $Call.ByName("main.Workspace.Snapshot");
+}
+
+/**
+ * StartLogin returns true only if the server requires a separate authenticator code.
+ */
+export function StartLogin(server: string, username: string, password: string, device: string): $CancellablePromise<boolean> {
+    return $Call.ByName("main.Workspace.StartLogin", server, username, password, device);
 }
 
 export function Trash(id: string, before: number): $CancellablePromise<$models.TrashPage> {

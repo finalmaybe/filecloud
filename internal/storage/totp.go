@@ -20,8 +20,9 @@ var totpMigration = []string{
 const TOTPAttemptWindow = 5 * time.Minute
 
 var (
-	ErrTOTPState = errors.New("TOTP setup or account credentials changed")
-	ErrTOTPLimit = errors.New("too many TOTP attempts")
+	ErrTOTPState      = errors.New("TOTP setup or account credentials changed")
+	ErrTOTPLimit      = errors.New("too many TOTP attempts")
+	ErrTOTPNotEnabled = errors.New("target account does not have TOTP enabled")
 )
 
 // TOTPStatus returns setup state without returning either secret.
@@ -90,6 +91,50 @@ func (s *Store) DisableTOTP(ctx context.Context, verified User, secret []byte, s
 		return ErrTOTPState
 	}
 	return err
+}
+
+// ClearAccountTOTP consumes the administrator's verified step (if any), clears the
+// target's TOTP state, and revokes only the target's sessions in one transaction.
+func (s *Store) ClearAccountTOTP(ctx context.Context, actor User, actorTokenHash [sha256.Size]byte, secret []byte, step int64, targetID string, now time.Time) error {
+	if actor.ID == targetID {
+		return ErrTOTPState
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var actorFactor any
+	if len(secret) != 0 {
+		actorFactor = secret
+	}
+	// Recheck the password, factor and browser session in case they changed after verification.
+	res, err := tx.ExecContext(ctx, `UPDATE users SET totp_last_step = ?
+		WHERE id = ? AND password_hash = ? AND totp_secret IS ? AND (totp_secret IS NULL OR totp_last_step < ?)
+		AND EXISTS (SELECT 1 FROM access_tokens WHERE user_id = users.id AND token_hash = ?
+			AND revoked_at IS NULL AND expires_at > ?)`,
+		step, actor.ID, actor.PasswordHash, actorFactor, step, actorTokenHash[:], formatTime(now))
+	if err := requireAffectedRow(res, err, ErrTOTPState); err != nil {
+		return err
+	}
+
+	err = updateAccountAndRevokeSessionsTx(ctx, tx, now, clearTOTP+`id = ? AND totp_secret IS NOT NULL RETURNING id`, targetID)
+	if errors.Is(err, ErrUserNotFound) {
+		// Check in the same transaction to distinguish an already-cleared account
+		// from a missing one without ever revoking sessions for a no-op.
+		var exists bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE id = ?)`, targetID).Scan(&exists); err != nil {
+			return err
+		}
+		if exists {
+			return ErrTOTPNotEnabled
+		}
+	}
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // ResetTOTP is used by the stopped-server recovery command holding the data-directory lock.

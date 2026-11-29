@@ -1,6 +1,6 @@
 # Filecloud Desktop（开发预览）
 
-三端共用 Wails v3.1.0、TypeScript 和同版本的 `filecloud-client` 子程序；无需开启服务端 Web 控制台。已开启两步验证的账号，登录时还需输入认证器中的 6 位验证码；设置和救援请参见[账号安全说明](../docs/operations/account-security.md)。界面和交互以 [16 页桌面设计稿](../docs/design/desktop-mockups/filecloud-desktop-design.pdf) 为准；[首版 PRD](../docs/design/desktop-client-prd.md) 与[技术方案](../docs/design/desktop-client-architecture.md)记录原始基础。本目录独立于根 Go module，不影响服务器构建。当前是测试资料库用的开发预览：见[三端实测结果和 Linux 1B 发布阻塞](../docs/acceptance/desktop-preview.md)。
+三端共用 Wails v3.1.0、TypeScript 和同版本的 `filecloud-client` 子程序；无需开启服务端 Web 控制台。账号密码验证通过后，仅已开启两步验证的账号会进入独立的 6 位验证码页面。桌面分步验证需要支持此流程的服务端；设置和救援请参见[账号安全说明](../docs/operations/account-security.md)。界面和交互以 [16 页桌面设计稿](../docs/design/desktop-mockups/filecloud-desktop-design.pdf) 为准；[首版 PRD](../docs/design/desktop-client-prd.md) 与[技术方案](../docs/design/desktop-client-architecture.md)记录原始基础。本目录独立于根 Go module，不影响服务器构建。当前是测试资料库用的开发预览：见[三端实测结果和 Linux 1B 发布阻塞](../docs/acceptance/desktop-preview.md)。
 
 [按设计稿逐页核对的差异、实测截图与验收范围](../docs/acceptance/desktop-design-parity.md)。
 

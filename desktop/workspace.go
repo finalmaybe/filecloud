@@ -95,6 +95,7 @@ type Workspace struct {
 	published                                 workspaceSnapshot
 	root, cli, token, notice, cursor, running string
 	active                                    account
+	pendingLogin                              desktopPendingLogin
 	data                                      profile
 	bound                                     map[string]library
 	states                                    map[string]status
@@ -365,62 +366,11 @@ func (s *Workspace) readStatus(b library) (status, error) {
 	s.states[b.LibraryId] = st
 	return st, nil
 }
-func (s *Workspace) Login(server, username, password, device, totpCode string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	defer s.publish()
-	if s.closed.Load() || s.active.LogoutPending {
-		return errors.New("请先完成退出账号。")
-	}
-	server = strings.ToLower(strings.TrimRight(strings.TrimSpace(server), "/"))
-	if s.active.UserID != "" && server != s.active.Server {
-		return errors.New("更换服务前请先退出当前账号。")
-	}
-	var r struct {
-		Session struct{ UserId, AccessToken string }
-	}
-	args := []string{"login", "--server", server, "--username", username, "--device-name", device, "--password-stdin"}
-	input := password
-	if totpCode != "" {
-		args = append(args, "--totp-stdin")
-		input += "\n" + totpCode
-	}
-	if err := s.query(&r, input, args...); err != nil {
-		return err
-	}
-	if r.Session.UserId == "" || r.Session.AccessToken == "" {
-		return errSession
-	}
-	if s.active.UserID != "" && s.active.UserID != r.Session.UserId {
-		_ = s.query(nil, r.Session.AccessToken, "logout", "--server", server, "--token-stdin")
-		return errors.New("更换账号前请先退出当前账号。")
-	}
-	s.active = account{Server: server, UserID: r.Session.UserId}
-	if err := s.loadProfile(); err != nil {
-		return err
-	}
-	if err := saveJSON(filepath.Join(s.root, "account.json"), s.active); err != nil {
-		return err
-	}
-	s.data.Username, s.data.DeviceName = username, device
-	s.token = r.Session.AccessToken
-	s.notice = ""
-	if err := keyring.Set(secretService, s.active.key(), s.token); err != nil {
-		s.notice = "系统凭据库不可用，本次会话仅保存在内存中。"
-	}
-	if err := s.save(); err != nil {
-		return err
-	}
-	if err := s.loadBindings(); err != nil {
-		return err
-	}
-	s.publish()
-	return s.catalog(false)
-}
 func (s *Workspace) Logout() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer s.publish()
+	s.pendingLogin = desktopPendingLogin{}
 	if s.active.UserID == "" {
 		return nil
 	}

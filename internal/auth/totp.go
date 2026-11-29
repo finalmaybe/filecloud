@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha1"
+	"crypto/sha256"
 	"encoding/base32"
 	"encoding/binary"
 	"errors"
@@ -96,6 +97,41 @@ func (s *Sessions) ChangeTOTP(ctx context.Context, userID, password, code, remot
 	}
 	err = h.store.DisableTOTP(ctx, user, secret, step, now)
 	if errors.Is(err, storage.ErrTOTPState) {
+		return ErrTOTPCode
+	}
+	return err
+}
+
+// ClearAccountTOTP reauthenticates a browser session without issuing a new session.
+// The caller must authorize the actor as an administrator.
+func (s *Sessions) ClearAccountTOTP(ctx context.Context, actorID, token, targetID, password, code, remote string) error {
+	if !validAccessToken(token) {
+		return storage.ErrSessionNotFound
+	}
+	h := s.core
+	actor, release, err := h.verifyCurrentPassword(ctx, actorID, password, remote)
+	if errors.Is(err, storage.ErrUserNotFound) {
+		return storage.ErrSessionNotFound
+	}
+	if err != nil {
+		return err
+	}
+	defer release()
+	now := h.config.Now().UTC()
+	secret, err := h.store.TOTPSecret(ctx, actor, false, now)
+	if err != nil {
+		return err
+	}
+	defer clear(secret)
+	step := int64(-1)
+	if len(secret) != 0 {
+		step, err = h.verifyTOTP(ctx, actor, secret, code, now)
+		if err != nil {
+			return err
+		}
+	}
+	err = h.store.ClearAccountTOTP(ctx, actor, sha256.Sum256([]byte(browserNamespace+token)), secret, step, targetID, now)
+	if len(secret) != 0 && errors.Is(err, storage.ErrTOTPState) {
 		return ErrTOTPCode
 	}
 	return err

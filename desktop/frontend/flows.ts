@@ -71,7 +71,7 @@ export function login(
   const host = field("服务器地址", "url", view.Server),
     user = field("用户名", "text", view.Username),
     pass = field("密码", "password"),
-    totp = field("认证器验证码（仅在已开启两步验证时填写）"),
+    totp = field("认证器验证码"),
     device = field("设备名称", "text", view.DeviceName || "桌面客户端");
   host.input.placeholder = "https://cloud.example.com";
   user.input.autocomplete = "username";
@@ -80,7 +80,7 @@ export function login(
   totp.input.inputMode = "numeric";
   totp.input.pattern = "[0-9]{6}";
   totp.input.maxLength = 6;
-  for (const f of [host, user, pass, device]) f.input.required = true;
+  for (const f of [host, user, pass, device, totp]) f.input.required = true;
   const eye = btn(
     "显示或隐藏密码",
     () => {
@@ -92,16 +92,40 @@ export function login(
   );
   pass.label.append(eye);
   const msg = n("p", "sub");
+  msg.setAttribute("role", "status");
   const submit = n("button", "primary", "登录");
   submit.type = "submit";
   const form = n("form", "wizard-host");
   const connection = box("connection-status");
   let verified = "";
+  let awaitingCode = false;
+  const serverBack = back ? btn("返回", back) : undefined;
+  const accountBack = btn("返回", () => serverStep());
+  const totpBack = btn("返回账号登录", async () => {
+    setBusy(true);
+    try {
+      await api.CancelLogin();
+      accountStep();
+    } catch (e) {
+      feedback(errorText(e), true);
+    } finally {
+      setBusy(false);
+    }
+  });
+  const setBusy = (busy: boolean) => {
+    for (const button of [submit, accountBack, totpBack, serverBack])
+      if (button) button.disabled = busy;
+  };
+  const feedback = (message: string, failed = false) => {
+    msg.className = failed ? "feedback" : "sub";
+    msg.textContent = message;
+    msg.hidden = !message;
+  };
   const serverStep = () => {
     verified = "";
     connection.replaceChildren();
+    host.input.readOnly = false;
     pass.input.value = "";
-    totp.input.value = "";
     submit.textContent = "继续";
     form.replaceChildren(
       wizard(
@@ -110,13 +134,16 @@ export function login(
         ["服务器", "账号"],
         0,
         [host.label, connection],
-        [...(back ? [btn("返回", back)] : []), submit],
+        [...(serverBack ? [serverBack] : []), submit],
       ),
     );
     host.input.focus();
   };
   const accountStep = () => {
-    msg.hidden = true;
+    awaitingCode = false;
+    totp.input.value = "";
+    pass.input.type = "password";
+    feedback("");
     connection.replaceChildren(icon("check", "green"), "服务连接正常");
     submit.textContent = "登录";
     host.input.readOnly = true;
@@ -126,55 +153,69 @@ export function login(
         "登录你的 Filecloud 服务器，以连接资料库并在本机同步文件。",
         ["服务器", "账号"],
         1,
-        [host.label, connection, user.label, pass.label, totp.label, device.label, msg],
-        [
-          btn("返回", () => {
-            host.input.readOnly = false;
-            serverStep();
-          }),
-          submit,
-        ],
+        [host.label, connection, user.label, pass.label, device.label, msg],
+        [accountBack, submit],
       ),
     );
     user.input.focus();
+  };
+  const totpStep = () => {
+    awaitingCode = true;
+    feedback("");
+    submit.textContent = "验证并登录";
+    form.replaceChildren(
+      wizard(
+        "两步验证",
+        "输入认证器当前显示的 6 位验证码。",
+        ["服务器", "账号", "两步验证"],
+        2,
+        [totp.label, msg],
+        [totpBack, submit],
+      ),
+    );
+    totp.input.focus();
   };
   serverStep();
   form.onsubmit = async (e) => {
     e.preventDefault();
     if (submit.disabled) return;
-    submit.disabled = true;
-    if (!verified) {
-      const server = host.input.value.trim();
-      host.input.readOnly = true;
-      connection.textContent = "正在检查服务连接…";
-      try {
-        await api.CheckServer(server);
-        verified = server;
-        accountStep();
-      } catch (e) {
-        host.input.readOnly = false;
-        connection.textContent = "无法连接 Filecloud，请检查服务器地址后重试。";
-        host.input.focus();
-      } finally {
-        submit.disabled = false;
-      }
-      return;
-    }
-    const secret = pass.input.value;
-    const code = totp.input.value;
-    pass.input.value = "";
-    totp.input.value = "";
-    msg.className = "sub";
-    msg.textContent = "正在连接服务器…";
-    msg.hidden = false;
+    setBusy(true);
     try {
-      await api.Login(verified, user.input.value, secret, device.input.value, code);
+      if (!verified) {
+        const server = host.input.value.trim();
+        host.input.readOnly = true;
+        connection.textContent = "正在检查服务连接…";
+        try {
+          await api.CheckServer(server);
+          verified = server;
+          accountStep();
+        } catch {
+          host.input.readOnly = false;
+          connection.textContent = "无法连接 Filecloud，请检查服务器地址后重试。";
+          host.input.focus();
+        }
+        return;
+      }
+      feedback(awaitingCode ? "正在验证…" : "正在连接服务器…");
+      if (awaitingCode) {
+        const result = api.CompleteLogin(totp.input.value);
+        totp.input.value = "";
+        await result;
+      } else {
+        const result = api.StartLogin(verified, user.input.value, pass.input.value, device.input.value);
+        pass.input.value = "";
+        if (await result) {
+          totpStep();
+          return;
+        }
+      }
       await done();
     } catch (e) {
-      msg.className = "feedback";
-      msg.textContent = errorText(e);
+      if (errorCode(e) === "login_expired") accountStep();
+      feedback(errorText(e), true);
+      (awaitingCode ? totp.input : pass.input).focus();
     } finally {
-      submit.disabled = false;
+      setBusy(false);
     }
   };
   return form;

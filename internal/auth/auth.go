@@ -284,6 +284,7 @@ func NewHandler(store *storage.Store, logger *log.Logger, config HandlerConfig) 
 	h := &handler{store: store, logger: logger, config: config, dummyHash: dummy}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/sessions", h.createSession)
+	mux.HandleFunc("POST /v1/sessions/totp", h.completeSession)
 	mux.HandleFunc("DELETE /v1/sessions/current", h.deleteCurrentSession)
 	return &Sessions{core: h, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -344,10 +345,11 @@ func decrement(counts map[string]int, key string) {
 }
 
 type handler struct {
-	store     *storage.Store
-	logger    *log.Logger
-	config    HandlerConfig
-	dummyHash string
+	store         *storage.Store
+	logger        *log.Logger
+	config        HandlerConfig
+	dummyHash     string
+	pendingLogins pendingLogins
 }
 
 type userIDContextKey struct{}
@@ -432,30 +434,68 @@ type createSessionRequest struct {
 	TOTPCode   string
 }
 
-func (h *handler) createSession(w http.ResponseWriter, r *http.Request) {
+func (h *handler) sessionRequestBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 	contentType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || contentType != "application/json" {
 		h.writeError(w, http.StatusBadRequest, 1000, "invalid request")
-		return
+		return nil, false
 	}
 	data, err := io.ReadAll(io.LimitReader(r.Body, _maxRequestBody+1))
 	if err != nil {
 		h.internal(w, "read session request", err)
-		return
+		return nil, false
 	}
 	if len(data) > _maxRequestBody {
 		h.writeError(w, http.StatusRequestEntityTooLarge, 3005, "request body too large")
+		return nil, false
+	}
+	return data, true
+}
+
+func (h *handler) createSession(w http.ResponseWriter, r *http.Request) {
+	data, ok := h.sessionRequestBody(w, r)
+	if !ok {
 		return
 	}
+	staged := r.Header.Get(LoginFlowHeader) == LoginFlowTwoStep
 	request, err := decodeCreateSession(data)
-	if err != nil {
+	if err != nil || (staged && request.TOTPCode != "") {
 		h.writeError(w, http.StatusBadRequest, 1000, "invalid request")
 		return
 	}
-	session, err := h.issue(r.Context(), request, r.RemoteAddr, "")
+	session, ticket, err := h.issue(r.Context(), request, r.RemoteAddr, "", staged)
+	if ticket != "" {
+		h.writeJSON(w, http.StatusAccepted, struct {
+			RetCode      int
+			Message      string
+			PendingLogin string
+		}{0, "authenticator code required", ticket})
+		return
+	}
+	h.writeSessionResult(w, session, err)
+}
+
+func (h *handler) completeSession(w http.ResponseWriter, r *http.Request) {
+	data, ok := h.sessionRequestBody(w, r)
+	if !ok {
+		return
+	}
+	var ticket, code string
+	if err := decodeSessionFields(data, map[string]*string{"PendingLogin": &ticket, "TOTPCode": &code}); err != nil {
+		h.writeError(w, http.StatusBadRequest, 1000, "invalid request")
+		return
+	}
+	session, err := h.completeLogin(r.Context(), ticket, code, "")
+	h.writeSessionResult(w, session, err)
+}
+
+func (h *handler) writeSessionResult(w http.ResponseWriter, session Session, err error) {
 	switch {
 	case errors.Is(err, ErrCredentials):
 		h.writeUnauthenticated(w)
+	case errors.Is(err, ErrPendingLogin):
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		h.writeError(w, http.StatusUnauthorized, SessionPendingCode, "restart sign-in")
 	case errors.Is(err, ErrTOTPCode):
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		h.writeError(w, http.StatusUnauthorized, SessionTOTPCode, "authenticator code required or invalid")
@@ -517,50 +557,48 @@ func validAccessToken(token string) bool {
 }
 
 func decodeCreateSession(data []byte) (createSessionRequest, error) {
+	var request createSessionRequest
+	err := decodeSessionFields(data, map[string]*string{
+		"Username": &request.Username, "Password": &request.Password, "DeviceName": &request.DeviceName, "TOTPCode": &request.TOTPCode,
+	})
+	return request, err
+}
+
+func decodeSessionFields(data []byte, fields map[string]*string) error {
 	if !utf8.Valid(data) {
-		return createSessionRequest{}, errors.New("request is not valid utf-8")
+		return errors.New("request is not valid utf-8")
 	}
 	decoder := json.NewDecoder(strings.NewReader(string(data)))
 	token, err := decoder.Token()
 	if err != nil || token != json.Delim('{') {
-		return createSessionRequest{}, errors.New("request must be an object")
+		return errors.New("request must be an object")
 	}
-	var request createSessionRequest
-	seen := make(map[string]bool, 4)
+	seen := make(map[string]bool, len(fields))
 	for decoder.More() {
 		nameToken, err := decoder.Token()
 		if err != nil {
-			return request, err
+			return err
 		}
 		name, ok := nameToken.(string)
 		if !ok || seen[name] {
-			return request, errors.New("invalid or duplicate field")
+			return errors.New("invalid or duplicate field")
 		}
 		seen[name] = true
-		var value string
-		if err := decoder.Decode(&value); err != nil {
-			return request, err
+		value, ok := fields[name]
+		if !ok {
+			return errors.New("unknown field")
 		}
-		switch name {
-		case "Username":
-			request.Username = value
-		case "Password":
-			request.Password = value
-		case "DeviceName":
-			request.DeviceName = value
-		case "TOTPCode":
-			request.TOTPCode = value
-		default:
-			return request, errors.New("unknown field")
+		if err := decoder.Decode(value); err != nil {
+			return err
 		}
 	}
 	if token, err := decoder.Token(); err != nil || token != json.Delim('}') {
-		return request, errors.New("invalid object")
+		return errors.New("invalid object")
 	}
 	if token, err := decoder.Token(); !errors.Is(err, io.EOF) || token != nil {
-		return request, errors.New("trailing data")
+		return errors.New("trailing data")
 	}
-	return request, nil
+	return nil
 }
 
 func validateCreateSession(request createSessionRequest) error {

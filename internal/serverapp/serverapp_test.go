@@ -244,7 +244,7 @@ func TestResetTOTPRequiresStoppedServerAndIsSeparateFromPasswordReset(t *testing
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := sessions.LoginBrowser(t.Context(), username, "replace-pass", "", "test"); !errors.Is(err, auth.ErrTOTPCode) {
+		if session, pending, err := sessions.StartBrowserLogin(t.Context(), username, "replace-pass", "test"); err != nil || pending == "" || session.AccessToken != "" {
 			t.Fatal("ordinary password reset bypassed MFA")
 		}
 		user, err := store.FindUserByUsername(t.Context(), username)
@@ -266,7 +266,7 @@ func TestResetTOTPRequiresStoppedServerAndIsSeparateFromPasswordReset(t *testing
 		if err != nil {
 			t.Fatal(err)
 		}
-		if session, err := sessions.LoginBrowser(t.Context(), username, "replace-pass", "", "test"); err != nil || session.AccessToken == "" {
+		if session, pending, err := sessions.StartBrowserLogin(t.Context(), username, "replace-pass", "test"); err != nil || pending != "" || session.AccessToken == "" {
 			t.Fatal("password-only sign-in did not work after explicit reset-totp")
 		}
 	})

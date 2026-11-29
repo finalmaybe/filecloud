@@ -75,8 +75,20 @@
       <form method="post" action="/login" class="fields">
         <label>{{t "用户名"}}<input name="username" autocomplete="username" required autofocus></label>
         <label>{{t "密码"}}<input name="password" type="password" autocomplete="current-password" required></label>
-        {{template "totp-code" false}}
         <button class="action">{{t "登录"}}</button>
+      </form>
+    </section>
+    {{else if eq .View "login-totp"}}
+    <section class="panel login"><p class="brand">{{template "icon" "folder"}}Filecloud</p><h1>{{t "两步验证"}}</h1>
+      {{if .Message}}<p role="alert">{{.Message}}</p>{{end}}
+      <p>{{t "输入认证器当前显示的 6 位验证码。"}}</p>
+      <form method="post" action="/login/totp" class="fields">
+        <label>{{t "认证器验证码"}}<input name="totp_code" type="text" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autofocus></label>
+        <button class="action">{{t "验证并登录"}}</button>
+      </form>
+      <form method="post" action="/login/totp" class="fields">
+        <input type="hidden" name="cancel" value="yes">
+        <button type="submit">{{t "返回账号登录"}}</button>
       </form>
     </section>
     {{else if eq .View "libraries"}}{{template "libraries" .}}

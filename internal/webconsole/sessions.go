@@ -85,6 +85,9 @@ const (
 	passwordChangedLoginResult = "password-change"
 	totpEnabledLoginResult     = "totp-enabled"
 	totpDisabledLoginResult    = "totp-disabled"
+	pendingLoginCookieName     = "filecloud_pending_login"
+	loginTOTPPath              = "/login/totp"
+	loginExpiredResult         = "login-expired"
 )
 
 func (c *console) loginPage(w http.ResponseWriter, r *http.Request, _ identity) {
@@ -96,33 +99,106 @@ func (c *console) loginPage(w http.ResponseWriter, r *http.Request, _ identity) 
 		notice = "两步验证已开启。请等待认证器生成新的验证码，再重新登录。"
 	case totpDisabledLoginResult:
 		notice = "两步验证已关闭。请重新登录。"
+	case loginExpiredResult:
+		notice = "登录验证已失效，请重新输入账号密码。"
 	}
 	c.render(w, r, http.StatusOK, page{Title: c.locale(r).text("账号登录"), View: "login", Data: c.locale(r).text(notice)})
 }
 
-func (c *console) login(w http.ResponseWriter, r *http.Request) {
-	session, err := c.Sessions.LoginBrowser(r.Context(), r.PostForm.Get("username"), r.PostForm.Get("password"), r.PostForm.Get("totp_code"), r.RemoteAddr)
+func (c *console) pendingLoginCookie(w http.ResponseWriter, ticket string) {
+	age := int(auth.PendingLoginLifetime.Seconds())
+	if ticket == "" {
+		age = -1
+	}
+	http.SetCookie(w, &http.Cookie{Name: pendingLoginCookieName, Value: ticket, Path: "/login", MaxAge: age, HttpOnly: true, Secure: c.origin.Secure(), SameSite: http.SameSiteStrictMode})
+}
+
+func pendingLoginTicket(r *http.Request) string {
+	cookie, err := r.Cookie(pendingLoginCookieName)
 	if err != nil {
-		status, msg := 503, "登录服务暂不可用"
-		switch {
-		case errors.Is(err, auth.ErrInvalidLogin):
-			status, msg = 400, "请检查用户名和密码格式"
-		case errors.Is(err, auth.ErrCredentials):
-			status, msg = 401, "用户名或密码错误"
-		case errors.Is(err, auth.ErrTOTPCode):
-			status, msg = 401, "请输入认证器中新的 6 位验证码。"
-		case errors.Is(err, storage.ErrTOTPLimit):
-			status, msg = 429, "验证码尝试次数过多，请在 5 分钟后重试。"
-			w.Header().Set("Retry-After", strconv.Itoa(int(storage.TOTPAttemptWindow.Seconds())))
-		case errors.Is(err, auth.ErrKDFBusy):
-			status, msg = 429, "登录繁忙，请稍后再试"
-			w.Header().Set("Retry-After", "1")
-		}
-		c.render(w, r, status, page{Title: c.locale(r).text("账号登录"), View: "login", Message: msg})
+		return ""
+	}
+	return cookie.Value
+}
+
+func (c *console) login(w http.ResponseWriter, r *http.Request) {
+	old := pendingLoginTicket(r)
+	if old != "" {
+		c.Sessions.CancelBrowserLogin(old)
+	}
+	session, ticket, err := c.Sessions.StartBrowserLogin(r.Context(), r.PostForm.Get("username"), r.PostForm.Get("password"), r.RemoteAddr)
+	if ticket != "" {
+		c.pendingLoginCookie(w, ticket)
+		http.Redirect(w, r, loginTOTPPath, http.StatusSeeOther)
 		return
 	}
+	if old != "" {
+		c.pendingLoginCookie(w, "")
+	}
+	if err != nil {
+		c.loginError(w, r, "login", "账号登录", err)
+		return
+	}
+	c.finishLogin(w, r, session)
+}
+
+func (c *console) loginTOTPPage(w http.ResponseWriter, r *http.Request) {
+	if !c.Sessions.PendingBrowserLogin(pendingLoginTicket(r)) {
+		c.restartLogin(w, r, "/login?done="+loginExpiredResult)
+		return
+	}
+	c.render(w, r, http.StatusOK, page{Title: c.locale(r).text("两步验证"), View: "login-totp"})
+}
+
+func (c *console) loginTOTP(w http.ResponseWriter, r *http.Request) {
+	ticket := pendingLoginTicket(r)
+	if r.PostForm.Get("cancel") == "yes" {
+		c.Sessions.CancelBrowserLogin(ticket)
+		c.restartLogin(w, r, "/login")
+		return
+	}
+	session, err := c.Sessions.CompleteBrowserLogin(r.Context(), ticket, r.PostForm.Get("totp_code"))
+	if errors.Is(err, auth.ErrPendingLogin) {
+		c.restartLogin(w, r, "/login?done="+loginExpiredResult)
+		return
+	}
+	if err != nil {
+		c.loginError(w, r, "login-totp", "两步验证", err)
+		return
+	}
+	c.pendingLoginCookie(w, "")
+	c.finishLogin(w, r, session)
+}
+
+func (c *console) restartLogin(w http.ResponseWriter, r *http.Request, destination string) {
+	if pendingLoginTicket(r) != "" {
+		c.pendingLoginCookie(w, "")
+	}
+	http.Redirect(w, r, destination, http.StatusSeeOther)
+}
+
+func (c *console) loginError(w http.ResponseWriter, r *http.Request, view, title string, err error) {
+	status, msg := http.StatusServiceUnavailable, "登录服务暂不可用"
+	switch {
+	case errors.Is(err, auth.ErrInvalidLogin):
+		status, msg = http.StatusBadRequest, "请检查用户名和密码格式"
+	case errors.Is(err, auth.ErrCredentials):
+		status, msg = http.StatusUnauthorized, "用户名或密码错误"
+	case errors.Is(err, auth.ErrTOTPCode):
+		status, msg = http.StatusUnauthorized, "请输入认证器中新的 6 位验证码。"
+	case errors.Is(err, storage.ErrTOTPLimit):
+		status, msg = http.StatusTooManyRequests, "验证码尝试次数过多，请在 5 分钟后重试。"
+		w.Header().Set("Retry-After", strconv.Itoa(int(storage.TOTPAttemptWindow.Seconds())))
+	case errors.Is(err, auth.ErrKDFBusy):
+		status, msg = http.StatusTooManyRequests, "登录繁忙，请稍后再试"
+		w.Header().Set("Retry-After", "1")
+	}
+	c.render(w, r, status, page{Title: c.locale(r).text(title), View: view, Message: msg})
+}
+
+func (c *console) finishLogin(w http.ResponseWriter, r *http.Request, session auth.Session) {
 	http.SetCookie(w, c.cookie(session.AccessToken, session.ExpiresAt))
-	http.Redirect(w, r, "/libraries", 303)
+	http.Redirect(w, r, "/libraries", http.StatusSeeOther)
 }
 func (c *console) logout(w http.ResponseWriter, r *http.Request, who identity) {
 	cookie, _ := r.Cookie(auth.BrowserCookieName)

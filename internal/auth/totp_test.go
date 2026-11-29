@@ -73,8 +73,12 @@ func TestTOTPSetupExpiryAndAttemptLimit(t *testing.T) {
 	if err := sessions.ChangeTOTP(t.Context(), id, password, totpCode(secret, now.Unix()/30), remote, true); err != nil {
 		t.Fatal("valid setup confirmation should work after throttling expires")
 	}
+	session, pending, err := sessions.StartBrowserLogin(t.Context(), "alice", password, remote)
+	if err != nil || pending == "" || session.AccessToken != "" {
+		t.Fatal("browser sign-in did not request verification")
+	}
 	for range 5 {
-		if _, err := sessions.LoginBrowser(t.Context(), "alice", password, "invalid", remote); !errors.Is(err, ErrTOTPCode) {
+		if _, err := sessions.CompleteBrowserLogin(t.Context(), pending, "invalid"); !errors.Is(err, ErrTOTPCode) {
 			t.Fatal("wrong login code was not rejected")
 		}
 	}

@@ -240,6 +240,9 @@
   "请在设备上绑定文件夹并完成首次同步。": "Link a folder on your device and complete its first sync.",
   "请检查地址，或返回首页。": "Check the address or go back to the home page.",
   "账号列表，按用户名排序": "Accounts, sorted by username",
+  "输入认证器当前显示的 6 位验证码。": "Enter the 6-digit code currently shown in your authenticator.",
+  "验证并登录": "Verify and sign in",
+  "返回账号登录": "Back to sign-in",
   "账号登录": "Sign in",
   "账号管理": "Account management",
   "账号菜单": "Account menu",
@@ -287,7 +290,12 @@
   "确认并开启两步验证": "Confirm and turn on two-step verification",
   "重新生成设置密钥": "Generate a new setup key",
   "开始设置两步验证": "Set up two-step verification",
-  "如果丢失认证器，请联系服务器管理员在停服后从服务器本机重置两步验证。": "If you lose your authenticator, contact your server administrator to reset two-step verification locally while the server is stopped.",
+  "如果丢失认证器，请联系服务器管理员，线下核实身份后恢复账号访问。管理员可以在线清除其他账号的 TOTP，也可以停服后在服务器本机重置。": "If you lose your authenticator, contact your server administrator to verify your identity out of band and restore access. An administrator can clear TOTP for another account online or reset it locally while the server is stopped.",
+  "清除 TOTP": "Clear TOTP",
+  "请先线下核实用户身份。清除后，账号「%s」的两步验证将关闭，所有设备上的 Web、CLI 和桌面会话将失效。密码和 WebDAV 应用密码不变。": "Verify the user’s identity out of band first. Clearing TOTP turns off two-step verification for ‘%s’ and signs out all their web, CLI, and desktop sessions. Their password and WebDAV app passwords will not change.",
+  "你的管理员密码": "Your administrator password",
+  "你自己的新认证器验证码": "Fresh code from your own authenticator",
+  "确认清除 TOTP": "Confirm TOTP removal",
   "认证器验证码": "Authenticator code",
   "（仅在已开启两步验证时填写）": "(only if two-step verification is enabled)"
 }

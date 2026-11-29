@@ -71,7 +71,12 @@ func (c *console) completeSecurityChange(w http.ResponseWriter, r *http.Request,
 }
 
 func (c *console) accountSecurityError(w http.ResponseWriter, r *http.Request, who identity, err error) {
-	status, message := http.StatusServiceUnavailable, "操作未完成，请稍后再试。"
+	status, message := securityChangeError(w, err)
+	c.showAccountSecurity(w, r, who, status, message, "")
+}
+
+func securityChangeError(w http.ResponseWriter, err error) (status int, message string) {
+	status, message = http.StatusServiceUnavailable, "操作未完成，请稍后再试。"
 	switch {
 	case errors.Is(err, auth.ErrInvalidNewPassword):
 		status, message = http.StatusBadRequest, "新密码须为 6–18 个字符。"
@@ -94,5 +99,5 @@ func (c *console) accountSecurityError(w http.ResponseWriter, r *http.Request, w
 	case errors.Is(err, storage.ErrPasswordChanged), errors.Is(err, storage.ErrUserNotFound):
 		status, message = http.StatusConflict, "账号状态已变化，请重新登录。"
 	}
-	c.showAccountSecurity(w, r, who, status, message, "")
+	return status, message
 }

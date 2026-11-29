@@ -63,7 +63,11 @@ func TestDesktopTwoDevices(t *testing.T) {
 		s, err := newWorkspace(filepath.Join(root, n), cli, build.Version, build.Commit)
 		must(t, err)
 		must(t, s.CheckServer("http://"+addr))
-		must(t, s.Login("http://"+addr, "desktop-test", pass, n, ""))
+		needsCode, err := s.StartLogin("http://"+addr, "desktop-test", pass, n)
+		must(t, err)
+		if needsCode {
+			t.Fatal("a password-only account requested a second step")
+		}
 		return s
 	}
 	a := makeDevice("a")

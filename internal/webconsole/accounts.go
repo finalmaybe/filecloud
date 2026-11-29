@@ -16,6 +16,8 @@ func (c *console) accounts(w http.ResponseWriter, r *http.Request, who identity)
 		msg = "账号已创建。"
 	case "reset":
 		msg = "密码已重置，目标账号的已有会话均已撤销。"
+	case "clear-totp":
+		msg = "TOTP 已清除，目标账号的已有会话均已撤销。"
 	case "delete":
 		msg = "账号及其资料库已删除。"
 	}
@@ -29,11 +31,48 @@ func (c *console) showAccounts(w http.ResponseWriter, r *http.Request, who ident
 		return
 	}
 	data := struct {
-		Accounts []storage.AccountSummary
-		Admins   map[string]bool
-		Failed   bool
-	}{accounts, c.admins, status >= 400}
+		Accounts         []storage.AccountSummary
+		Admins           map[string]bool
+		ActorID          string
+		ActorUsername    string
+		ActorTOTPEnabled bool
+		Failed           bool
+	}{Accounts: accounts, Admins: c.admins, ActorID: who.user, ActorUsername: who.Username, Failed: status >= 400}
+	for _, account := range accounts {
+		if account.ID == who.user {
+			data.ActorTOTPEnabled = account.TOTPEnabled
+			break
+		}
+	}
 	c.show(w, r, who, status, c.locale(r).text("账号管理"), "accounts", data, msg)
+}
+
+func (c *console) clearAccountTOTP(w http.ResponseWriter, r *http.Request, who identity) {
+	id := r.PathValue("account")
+	if id == who.user {
+		c.showAccounts(w, r, who, http.StatusForbidden, "不能在账号管理中清除自己的 TOTP。")
+		return
+	}
+	if r.PostForm.Get("confirm") != "yes" {
+		c.showAccounts(w, r, who, http.StatusBadRequest, "请先线下核实用户身份，再确认清除 TOTP。")
+		return
+	}
+	cookie, _ := r.Cookie(auth.BrowserCookieName) // The admin wrapper authenticated this cookie.
+	err := c.Sessions.ClearAccountTOTP(r.Context(), who.user, cookie.Value, id,
+		r.PostForm.Get("current_password"), r.PostForm.Get("totp_code"), r.RemoteAddr)
+	switch {
+	case err == nil:
+		http.Redirect(w, r, "/accounts?done=clear-totp", http.StatusSeeOther)
+	case errors.Is(err, storage.ErrUserNotFound):
+		c.showAccounts(w, r, who, http.StatusNotFound, "目标账号不存在。")
+	case errors.Is(err, storage.ErrTOTPNotEnabled):
+		c.showAccounts(w, r, who, http.StatusConflict, "目标账号未开启两步验证，未撤销任何会话。")
+	case errors.Is(err, storage.ErrSessionNotFound):
+		c.httpError(w, r, "请重新登录", http.StatusUnauthorized)
+	default:
+		status, message := securityChangeError(w, err)
+		c.showAccounts(w, r, who, status, message)
+	}
 }
 
 func (c *console) deleteAccount(w http.ResponseWriter, r *http.Request, who identity) {

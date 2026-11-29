@@ -469,6 +469,7 @@ func serve(ctx context.Context, schedule gcSchedule, confirmHistory string, defa
 	mux.Handle("/dav/", healthHandler)
 	mux.Handle("/v1/sessions", sessions)
 	mux.Handle("/v1/sessions/current", sessions)
+	mux.Handle("/v1/sessions/totp", sessions)
 	mux.Handle("/v1/libraries", libraries)
 	mux.Handle("/v1/libraries/", libraries)
 	var root http.Handler = mux

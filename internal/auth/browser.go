@@ -29,19 +29,48 @@ type Session struct {
 // A cookie and a CLI token have separate lookup namespaces in the same revocation table.
 const browserNamespace = "web:"
 
-func (h *handler) issue(ctx context.Context, req createSessionRequest, remote, namespace string) (Session, error) {
+func (h *handler) issue(ctx context.Context, req createSessionRequest, remote, namespace string, staged bool) (Session, string, error) {
+	user, err := h.verifyLoginPassword(ctx, req, remote)
+	if err != nil {
+		return Session{}, "", err
+	}
+	now := h.config.Now().UTC()
+	secret, err := h.store.TOTPSecret(ctx, user, false, now)
+	if errors.Is(err, storage.ErrTOTPState) {
+		return Session{}, "", ErrCredentials
+	}
+	if err != nil {
+		return Session{}, "", err
+	}
+	defer clear(secret)
+	if staged && len(secret) != 0 {
+		ticket, err := h.beginPendingLogin(user, secret, req.DeviceName, namespace, now)
+		return Session{}, ticket, err
+	}
+	var step int64
+	if len(secret) != 0 {
+		step, err = h.verifyTOTP(ctx, user, secret, req.TOTPCode, now)
+		if err != nil {
+			return Session{}, "", err
+		}
+	}
+	session, err := h.persistSession(ctx, user, secret, step, req.DeviceName, namespace, now)
+	return session, "", err
+}
+
+func (h *handler) verifyLoginPassword(ctx context.Context, req createSessionRequest, remote string) (storage.User, error) {
 	if validateCreateSession(req) != nil {
-		return Session{}, ErrInvalidLogin
+		return storage.User{}, ErrInvalidLogin
 	}
 	_, key := storage.CanonicalUsername(req.Username)
 	release, ok := h.config.limiter.tryAcquire(sourceIP(remote), key)
 	if !ok {
-		return Session{}, ErrKDFBusy
+		return storage.User{}, ErrKDFBusy
 	}
 	defer release()
 	user, err := h.store.FindUserByUsername(ctx, req.Username)
 	if err != nil && !errors.Is(err, storage.ErrUserNotFound) {
-		return Session{}, err
+		return storage.User{}, err
 	}
 	hash := h.dummyHash
 	if err == nil {
@@ -53,27 +82,15 @@ func (h *handler) issue(ctx context.Context, req createSessionRequest, remote, n
 			_, dummyErr := VerifyPassword([]byte(req.Password), h.dummyHash, h.config.Params)
 			verifyErr = errors.Join(verifyErr, dummyErr)
 		}
-		return Session{}, verifyErr
+		return storage.User{}, verifyErr
 	}
 	if err != nil || !valid {
-		return Session{}, ErrCredentials
+		return storage.User{}, ErrCredentials
 	}
-	now := h.config.Now().UTC()
-	secret, err := h.store.TOTPSecret(ctx, user, false, now)
-	if errors.Is(err, storage.ErrTOTPState) {
-		return Session{}, ErrCredentials
-	}
-	if err != nil {
-		return Session{}, err
-	}
-	var step int64
-	if len(secret) != 0 {
-		defer clear(secret)
-		step, err = h.verifyTOTP(ctx, user, secret, req.TOTPCode, now)
-		if err != nil {
-			return Session{}, err
-		}
-	}
+	return user, nil
+}
+
+func (h *handler) persistSession(ctx context.Context, user storage.User, secret []byte, step int64, device, namespace string, now time.Time) (Session, error) {
 	var raw [_accessTokenBytes]byte
 	if _, err := io.ReadFull(h.config.Random, raw[:]); err != nil {
 		return Session{}, err
@@ -81,13 +98,14 @@ func (h *handler) issue(ctx context.Context, req createSessionRequest, remote, n
 	token := base64.RawURLEncoding.EncodeToString(raw[:])
 	expires := now.Add(_sessionLifetime)
 	digest := sha256.Sum256([]byte(namespace + token))
+	var err error
 	if len(secret) != 0 {
-		err = h.store.CreateVerifiedTOTPSession(ctx, user, secret, step, digest, req.DeviceName, now, expires)
+		err = h.store.CreateVerifiedTOTPSession(ctx, user, secret, step, digest, device, now, expires)
 		if errors.Is(err, storage.ErrTOTPState) {
 			return Session{}, ErrTOTPCode
 		}
 	} else {
-		err = h.store.CreateVerifiedSession(ctx, user, digest, req.DeviceName, now, expires)
+		err = h.store.CreateVerifiedSession(ctx, user, digest, device, now, expires)
 		if errors.Is(err, storage.ErrSessionNotFound) {
 			return Session{}, ErrCredentials
 		}
@@ -98,9 +116,6 @@ func (h *handler) issue(ctx context.Context, req createSessionRequest, remote, n
 	return Session{token, expires.Truncate(time.Second), user.ID}, nil
 }
 
-func (s *Sessions) LoginBrowser(ctx context.Context, name, password, code, remote string) (Session, error) {
-	return s.core.issue(ctx, createSessionRequest{Username: name, Password: password, DeviceName: "Web", TOTPCode: code}, remote, browserNamespace)
-}
 func (s *Sessions) BrowserUser(ctx context.Context, token string) (string, error) {
 	return activeSession(ctx, s.core.store, s.core.config.Now(), browserNamespace, token)
 }

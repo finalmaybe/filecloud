@@ -67,7 +67,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	case "check-server":
 		return checkServer(ctx, args[1:], stdout, stderr)
 	case "login":
-		return runLogin(ctx, args[1:], stdin, stdout, stderr)
+		return runLogin(ctx, args[1:], stdin, stdout, stderr, false)
 	case "logout":
 		return runLogout(ctx, args[1:], stdin, stderr)
 	case "library":
@@ -90,9 +90,10 @@ func serverBuildInfo(build BuildInfo) serverapp.BuildInfo {
 var (
 	errLoginTOTPCode    = errors.New("login requires a fresh authenticator code on the second input line with --totp-stdin")
 	errLoginTOTPLimited = errors.New("too many authenticator code attempts; try again in 5 minutes")
+	errLoginExpired     = errors.New("pending login expired or invalid")
 )
 
-func runLogin(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+func runLogin(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, staged bool) error {
 	flags := flag.NewFlagSet("login", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	server := flags.String("server", "", "Filecloud server URL")
@@ -103,7 +104,7 @@ func runLogin(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if *server == "" || *username == "" || *deviceName == "" || !*passwordStdin || flags.NArg() != 0 {
+	if *server == "" || *username == "" || *deviceName == "" || !*passwordStdin || (staged && *totpStdin) || flags.NArg() != 0 {
 		return errors.New("usage: filecloud-client login --server url --username name --device-name name --password-stdin [--totp-stdin]")
 	}
 	base, err := validateServerURL(*server)
@@ -125,11 +126,38 @@ func runLogin(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 	if err != nil {
 		return fmt.Errorf("encode login request: %w", err)
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, base.JoinPath("v1/sessions").String(), bytes.NewReader(body))
+	defer clear(body)
+	return sendLoginRequest(ctx, base.JoinPath("v1/sessions"), body, stdout, staged)
+}
+
+// completeDesktopLogin takes a single JSON line containing only the ticket and code.
+func completeDesktopLogin(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) error {
+	flags := newFlagSet("login-totp", io.Discard)
+	server := flags.String("server", "", "Filecloud server URL")
+	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
+		return errors.New("invalid login-totp arguments")
+	}
+	base, err := validateServerURL(*server)
+	if err != nil {
+		return err
+	}
+	body, err := readLineSecret(stdin, 4096, "pending login request")
+	if err != nil {
+		return err
+	}
+	defer clear(body)
+	return sendLoginRequest(ctx, base.JoinPath("v1/sessions/totp"), body, stdout, false)
+}
+
+func sendLoginRequest(ctx context.Context, target *url.URL, body []byte, stdout io.Writer, staged bool) error {
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, target.String(), bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("create login request: %w", err)
 	}
 	request.Header.Set("Content-Type", "application/json")
+	if staged {
+		request.Header.Set(auth.LoginFlowHeader, auth.LoginFlowTwoStep)
+	}
 	response, err := noRedirectClient().Do(request)
 	if err != nil {
 		return fmt.Errorf("login request: %w", err)
@@ -142,10 +170,12 @@ func runLogin(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 	if closeErr != nil {
 		return closeResponseError("login", closeErr)
 	}
-	if response.StatusCode != http.StatusOK {
+	if response.StatusCode != http.StatusOK && !(staged && response.StatusCode == http.StatusAccepted) {
 		var reply struct{ RetCode int }
 		if json.Unmarshal(responseBody, &reply) == nil {
 			switch {
+			case response.StatusCode == http.StatusUnauthorized && reply.RetCode == auth.SessionPendingCode:
+				return errLoginExpired
 			case response.StatusCode == http.StatusUnauthorized && reply.RetCode == auth.SessionTOTPCode:
 				return errLoginTOTPCode
 			case response.StatusCode == http.StatusTooManyRequests && reply.RetCode == auth.SessionTOTPLimitedCode:

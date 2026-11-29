@@ -37,6 +37,7 @@ Authorization: Bearer <opaque-token>
 | 401 | 1001 | Unauthenticated | token 缺失、无效、过期或撤销 |
 | 403 | 1002 | PermissionDenied | 已认证但无权限 |
 | 401 | 1003 | AuthenticatorCodeRequired | 登录密码正确，但账号要求有效、未使用的认证器验证码 |
+| 401 | 1004 | PendingLoginInvalid | 待验证登录凭据缺失、无效、过期、已用，或账号凭据已变更 |
 | 404 | 2000 | NotFound | 资源不存在 |
 | 409 | 3000 | AlreadyExists | 唯一资源已存在 |
 | 409 | 3001 | ObjectConflict | 同一 ObjectId 已存在不同内容 |
@@ -131,6 +132,12 @@ Authorization: Bearer <opaque-token>
 错误：`InvalidArgument`、`Unauthenticated`、`RateLimited`、`AuthenticatorCodeRequired`、`AuthenticatorRateLimited`。用户名不存在和密码错误必须执行等价 KDF 工作并返回相同消息与状态；只有密码正确才检查是否需要验证码。已开启两步验证时，未提供、错误、已过期或已使用的验证码均不签发会话，返回 `401/1003`。系统接受当前时间步及相邻时间步，仅可用比最近成功使用的时间步更新的验证码。Web 和 API 共用每账号的认证器验证码尝试限制：5 分钟内最多提交 5 次非空验证码，超限返回 `429/4002`，`Retry-After: 300`。所有 `401` 响应携带 `WWW-Authenticate: Bearer`。参见[账号安全和救援说明](../operations/account-security.md)。
 
 登录 KDF 的默认并发上限为全局 2、每个直连来源 IP 1、每个规范用户名 1。任一上限用尽即返回 `429`。来源 IP 取自 TCP 连接的对端地址；经同一反向代理 IP 的登录共享该来源的并发槽。参见[部署性能基线](../operations/performance-baseline.md#冻结默认值)。
+
+### 桌面分步登录
+
+原有一次性提交协议不变。桌面客户端在 `POST /v1/sessions` 请求增加 `Filecloud-Login-Flow: two-step` 请求头，仅提交用户名、密码和设备名。未开启两步验证的账号仍收到原有 `200` 会话；只有密码验证通过且已开启两步验证的账号收到 `202` 和 `{"RetCode":0,"Message":"authenticator code required","PendingLogin":"<opaque>"}`，不包含 `Session`。旧服务端会忽略该请求头，仍支持未开启两步验证的账号；若它返回 `401/1003`，桌面客户端应提示升级服务端。
+
+随后 `POST /v1/sessions/totp` 仅提交 JSON `{"PendingLogin":"<opaque>","TOTPCode":"<6 digits>"}`，不要再次提交密码。待验证凭据有效期 5 分钟，不能作为 Bearer token 使用；服务器重启后也会失效。验证码不正确可重试（`401/1003`），共用原有的尝试限制和单次时间步检查。成功消耗凭据并返回原有 `200` 会话；若返回 `401/1004`，必须重新提交用户名和密码。两步均不应自动重试，认证请求和响应的正文、凭据均不应记录，也不要把凭据放进 URL。
 
 ## DeleteCurrentSession
 

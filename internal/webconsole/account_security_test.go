@@ -28,7 +28,7 @@ func TestAccountSecurityTOTPAcrossWebAPIAndWebDAV(t *testing.T) {
 		return d.req(http.MethodPost, security+"/totp/"+action, url.Values{"current_password": {pw}, "totp_code": {code}})
 	}
 	login := func(pw, code string) *httptest.ResponseRecorder {
-		return d.req(http.MethodPost, "/login", url.Values{"username": {"observer"}, "password": {pw}, "totp_code": {code}})
+		return webLoginAttempt(t, d.fixture, "observer", pw, code)
 	}
 	apiLogin := func(pw, code string) *httptest.ResponseRecorder {
 		data := map[string]string{"Username": "observer", "Password": pw, "DeviceName": "cli"}
@@ -131,10 +131,10 @@ func TestAccountSecurityTOTPAcrossWebAPIAndWebDAV(t *testing.T) {
 	}
 	code = advance(code)
 	w = login(d.pass, code)
-	if w.Code != http.StatusSeeOther || len(w.Result().Cookies()) != 1 {
+	d.cookie = responseCookie(w, auth.BrowserCookieName)
+	if w.Code != http.StatusSeeOther || d.cookie == nil || d.cookie.Value == "" {
 		t.Fatal("fresh code did not issue a Web session")
 	}
-	d.cookie = w.Result().Cookies()[0]
 	if w = d.req(http.MethodGet, security, nil); w.Code != http.StatusOK || strings.Contains(w.Body.String(), key) || strings.Contains(w.Body.String(), mark) ||
 		!strings.Contains(w.Body.String(), "Two-step verification is on") || !strings.Contains(w.Body.String(), `action="`+security+`/totp/disable"`) {
 		t.Fatal("enabled security page did not show state without disclosing the key")

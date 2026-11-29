@@ -82,7 +82,7 @@ func TestUserSettingsChangePassword(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			otherSession, err := f.sessions.LoginBrowser(t.Context(), otherName, otherPassword, "", "test")
+			otherSession, _, err := f.sessions.StartBrowserLogin(t.Context(), otherName, otherPassword, "test")
 			if err != nil {
 				t.Fatal("other account sign-in failed")
 			}

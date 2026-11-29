@@ -22,7 +22,7 @@ import (
 // Machine mode returns either the complete normal response or a redacted error envelope.
 // Streaming sync has a separate JSONL contract; never buffer watch output.
 func runMachine(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer, build BuildInfo) error {
-	valid := len(args) > 0 && slices.Contains([]string{"version", "check-server", "login", "logout"}, args[0])
+	valid := len(args) > 0 && slices.Contains([]string{"version", "check-server", "login", "login-start", "login-totp", "logout"}, args[0])
 	if len(args) >= 2 && args[0] == "library" {
 		valid = slices.Contains([]string{"list", "create", "bindings", "bind", "unbind", "status", "restore", "check-directory", "inspect"}, args[1]) || (len(args) >= 3 && args[1] == "history" && args[2] == "list")
 	}
@@ -30,14 +30,23 @@ func runMachine(ctx context.Context, args []string, stdin io.Reader, stdout io.W
 		return errors.New("unsupported machine command")
 	}
 	var result bytes.Buffer
-	if err := Run(ctx, args, stdin, &result, io.Discard, build); err != nil {
+	var err error
+	switch args[0] {
+	case "login-start":
+		err = runLogin(ctx, args[1:], stdin, &result, io.Discard, true)
+	case "login-totp":
+		err = completeDesktopLogin(ctx, args[1:], stdin, &result)
+	default:
+		err = Run(ctx, args, stdin, &result, io.Discard, build)
+	}
+	if err != nil {
 		code := syncErrorCode(err)
 		return errors.Join(errors.New(code), json.NewEncoder(stdout).Encode(syncMessage{Type: "result", Outcome: "failed", Code: code}))
 	}
 	if len(args) >= 2 && args[0] == "library" && args[1] == "restore" {
 		return json.NewEncoder(stdout).Encode(struct{}{})
 	} // The durable impact is available through library status.
-	_, err := result.WriteTo(stdout)
+	_, err = result.WriteTo(stdout)
 	return err
 }
 
@@ -257,6 +266,8 @@ func syncErrorCode(err error) string {
 		return "busy"
 	case errors.As(err, &stale), errors.Is(err, _errNoProtectedDeletion), errors.Is(err, _errWrongDeletePrefix):
 		return "stale_candidate"
+	case errors.Is(err, errLoginExpired):
+		return "login_expired"
 	case errors.Is(err, errLoginTOTPCode):
 		return "totp_required"
 	case errors.Is(err, errLoginTOTPLimited):

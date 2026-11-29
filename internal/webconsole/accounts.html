@@ -17,6 +17,7 @@
             {{template "row-actions-toggle" .Username}}
             <div class="action-list">
               <button type="button" commandfor="reset-{{.ID}}" command="show-modal" aria-haspopup="dialog">{{template "icon" "key"}}{{t "重置密码"}}</button>
+              {{if and .TOTPEnabled (ne .ID $.Data.ActorID)}}<button type="button" class="destructive" commandfor="clear-totp-{{.ID}}" command="show-modal" aria-haspopup="dialog">{{template "icon" "key"}}{{t "清除 TOTP"}}</button>{{end}}
               {{if not (index $.Data.Admins .ID)}}<button type="button" class="destructive" commandfor="delete-{{.ID}}" command="show-modal" aria-haspopup="dialog">{{template "icon" "trash"}}{{t "删除账号"}}</button>{{end}}
             </div>
           </details>
@@ -52,6 +53,21 @@
       <div class="dialog-actions"><button type="button" commandfor="reset-{{.ID}}" command="close">{{t "取消"}}</button><button type="submit" class="action">{{t "确认"}}</button></div>
     </form>
   </dialog>
+  {{if and .TOTPEnabled (ne .ID $.Data.ActorID)}}
+  <dialog class="panel library-dialog" id="clear-totp-{{.ID}}" aria-labelledby="clear-totp-title-{{.ID}}" aria-describedby="clear-totp-effect-{{.ID}}">
+    <h2 id="clear-totp-title-{{.ID}}">{{t "清除 TOTP"}}</h2>
+    <form class="fields" method="post" action="/accounts/{{.ID}}/clear-totp">
+      <p id="clear-totp-effect-{{.ID}}">{{tf "请先线下核实用户身份。清除后，账号「%s」的两步验证将关闭，所有设备上的 Web、CLI 和桌面会话将失效。密码和 WebDAV 应用密码不变。" .Username}}</p>
+      <input type="hidden" name="confirm" value="yes">
+      <input type="text" name="username" value="{{$.Data.ActorUsername}}" autocomplete="username" hidden>
+      <label>{{t "你的管理员密码"}}<input type="password" name="current_password" autocomplete="current-password" required></label>
+      {{if $.Data.ActorTOTPEnabled}}
+      <label>{{t "你自己的新认证器验证码"}}<input type="text" name="totp_code" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required></label>
+      {{end}}
+      <div class="dialog-actions"><button type="button" commandfor="clear-totp-{{.ID}}" command="close" autofocus>{{t "取消"}}</button><button type="submit" class="action destructive">{{t "确认清除 TOTP"}}</button></div>
+    </form>
+  </dialog>
+  {{end}}
   {{if not (index $.Data.Admins .ID)}}
   <dialog class="panel library-dialog delete-account" id="delete-{{.ID}}" aria-labelledby="delete-title-{{.ID}}" aria-describedby="delete-effect-{{.ID}}">
     <h2 id="delete-title-{{.ID}}">{{t "删除账号"}}</h2>

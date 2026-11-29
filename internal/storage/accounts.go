@@ -41,11 +41,12 @@ type AccountSummary struct {
 	ID, Username string
 	CreatedAt    time.Time
 	LibraryCount int
+	TOTPEnabled  bool
 }
 
 func (s *Store) ListAccounts(ctx context.Context) ([]AccountSummary, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id, username, created_at,
-		(SELECT COUNT(*) FROM libraries WHERE owner_user_id=users.id)
+		(SELECT COUNT(*) FROM libraries WHERE owner_user_id=users.id), totp_secret IS NOT NULL
 		FROM users ORDER BY username_key`)
 	if err != nil {
 		return nil, err
@@ -55,7 +56,7 @@ func (s *Store) ListAccounts(ctx context.Context) ([]AccountSummary, error) {
 	for rows.Next() {
 		var account AccountSummary
 		var created string
-		if err := rows.Scan(&account.ID, &account.Username, &created, &account.LibraryCount); err != nil {
+		if err := rows.Scan(&account.ID, &account.Username, &created, &account.LibraryCount, &account.TOTPEnabled); err != nil {
 			return nil, err
 		}
 		account.CreatedAt, err = time.Parse(time.RFC3339Nano, created)
@@ -173,8 +174,18 @@ func (s *Store) updateAccountAndRevokeSessions(ctx context.Context, now time.Tim
 			}
 		}
 	}()
+	if err := updateAccountAndRevokeSessionsTx(ctx, tx, now, update, args...); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit account security update: %w", err)
+	}
+	return nil
+}
+
+func updateAccountAndRevokeSessionsTx(ctx context.Context, tx *sql.Tx, now time.Time, update string, args ...any) error {
 	var userID string
-	err = tx.QueryRowContext(ctx, update, args...).Scan(&userID)
+	err := tx.QueryRowContext(ctx, update, args...).Scan(&userID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrUserNotFound
 	}
@@ -185,9 +196,6 @@ func (s *Store) updateAccountAndRevokeSessions(ctx context.Context, now time.Tim
 		UPDATE access_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`,
 		formatTime(now), userID); err != nil {
 		return fmt.Errorf("revoke sessions after account security update: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit account security update: %w", err)
 	}
 	return nil
 }
