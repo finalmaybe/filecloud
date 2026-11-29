@@ -1005,7 +1005,7 @@ function render() {
     return;
   }
   if (!view.SignedIn || page === "login") {
-    const first = !view.SignedIn,
+    const wasSignedIn = view.SignedIn,
       refreshBindings = libraries().filter(
         (l) => l.Phase === "bound" && l.Problem === "auth_required",
       );
@@ -1013,7 +1013,6 @@ function render() {
       login(
         view,
         async () => {
-          page = first ? "choose" : "libraries";
           let issue = "";
           for (const l of refreshBindings) {
             try {
@@ -1028,10 +1027,17 @@ function render() {
               break;
             }
           }
-          await update(true);
+          await update(true, (next) => {
+            if (issue) return;
+            page =
+              !wasSignedIn &&
+              !next.Libraries?.some((l) => l.Phase === "bound")
+                ? "choose"
+                : "libraries";
+          });
           if (issue) tell(issue);
         },
-        !first ? () => go("settings") : undefined,
+        wasSignedIn ? () => go("settings") : undefined,
       ),
     );
     return;
@@ -1076,7 +1082,7 @@ function render() {
     else go("libraries");
   } else activities();
 }
-async function update(force = false) {
+async function update(force = false, onSnapshot?: (next: View) => void) {
   const next = await api.Snapshot();
   if (!next || (!force && view?.Revision === next.Revision)) return;
   const sessionChanged =
@@ -1092,6 +1098,7 @@ async function update(force = false) {
   )
     return;
   view = next;
+  onSnapshot?.(next);
   if (!next.SignedIn) {
     selected = "";
     term = "";
