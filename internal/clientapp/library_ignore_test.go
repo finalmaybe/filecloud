@@ -39,6 +39,55 @@ func checkLibraryIgnoreFile(t *testing.T, path, want string) {
 	}
 }
 
+func TestLibrarySyncDesktopIgnoreDefaultsAndSavedRules(t *testing.T) {
+	t.Setenv(syncignore.Env, "")
+	_, aDir, aTree, bDir, bTree, _, _ := newSyncPair(t)
+	rules := filepath.Join(t.TempDir(), "sync-ignore.json")
+	sync := func(file, dir, tree string) {
+		t.Helper()
+		t.Setenv(syncignore.Env, file)
+		if err := syncTestWorktree(t, dir, tree); err != nil {
+			t.Fatal(err)
+		}
+	}
+	absent := func(path string) {
+		t.Helper()
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expected skipped path %s to be absent: %v", path, err)
+		}
+	}
+	local := filepath.Join("nested", "~$draft.docx")
+	remote := filepath.Join("nested", "download.crdownload")
+	writeLibraryIgnoreFile(t, filepath.Join(aTree, local), "local Office lock")
+	writeLibraryIgnoreFile(t, filepath.Join(aTree, ".gitignore"), "regular hidden file")
+	writeLibraryIgnoreFile(t, filepath.Join(aTree, "draft.tmp"), "regular temporary name")
+	writeLibraryIgnoreFile(t, filepath.Join(bTree, remote), "standalone CLI download")
+
+	sync(rules, aDir, aTree)
+	sync("", bDir, bTree)
+	sync(rules, aDir, aTree)
+	checkLibraryIgnoreFile(t, filepath.Join(bTree, ".gitignore"), "regular hidden file")
+	checkLibraryIgnoreFile(t, filepath.Join(bTree, "draft.tmp"), "regular temporary name")
+	checkLibraryIgnoreFile(t, filepath.Join(aTree, local), "local Office lock")
+	absent(filepath.Join(bTree, local))
+	absent(filepath.Join(aTree, remote))
+
+	writeLibraryIgnoreFile(t, rules, `{"Patterns":["scratch.tmp"]}`)
+	writeLibraryIgnoreFile(t, filepath.Join(aTree, "scratch.tmp"), "custom ignore")
+	sync(rules, aDir, aTree)
+	sync("", bDir, bTree)
+	checkLibraryIgnoreFile(t, filepath.Join(aTree, remote), "standalone CLI download")
+	checkLibraryIgnoreFile(t, filepath.Join(bTree, local), "local Office lock")
+	absent(filepath.Join(bTree, "scratch.tmp"))
+
+	writeLibraryIgnoreFile(t, rules, `{"SkipHidden":false,"Patterns":[]}`)
+	writeLibraryIgnoreFile(t, filepath.Join(aTree, "another.crdownload"), "previously default-ignored")
+	sync(rules, aDir, aTree)
+	sync("", bDir, bTree)
+	checkLibraryIgnoreFile(t, filepath.Join(bTree, "another.crdownload"), "previously default-ignored")
+	checkLibraryIgnoreFile(t, filepath.Join(bTree, "scratch.tmp"), "custom ignore")
+}
+
 func TestLibrarySyncIgnorePreservesTrackedRemoteAndRejoins(t *testing.T) {
 	t.Setenv(syncignore.Env, "")
 	env, aDir, aTree, bDir, bTree, _, _ := newSyncPair(t)

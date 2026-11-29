@@ -17,13 +17,25 @@ type Rules struct {
 	Patterns   []string
 }
 
+// Load returns Desktop defaults if its rules file is missing, but no rules if no file was specified.
 func Load(filename string) (Rules, error) {
 	if filename == "" {
 		return Rules{}, nil
 	}
 	data, err := os.ReadFile(filename)
 	if errors.Is(err, os.ErrNotExist) {
-		return Rules{}, nil
+		return Rules{Patterns: []string{
+			".DS_Store",
+			".ds_store",
+			"[Tt]humbs.db",
+			"[Dd]esktop.ini",
+			"~$*",
+			".~lock.*#",
+			"~*.tmp",
+			"*.crdownload",
+			".fuse_hidden*",
+			".filecloud-download-*",
+		}}, nil
 	}
 	if err != nil {
 		return Rules{}, errors.New("无法读取同步忽略规则，请检查配置文件权限。")

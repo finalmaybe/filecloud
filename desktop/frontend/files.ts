@@ -270,7 +270,7 @@ export function files(
           "file-cols file-row",
           box("identity", icon(kind.icon, kind.color), n("strong", "", e.Name)),
           n("span", "", date(e.ModifiedAt)),
-          n("span", "", folder ? "—" : bytes(e.Size)),
+          n("span", "", e.Size ? bytes(e.Size) : "—"),
           n("span", "", kind.label),
         );
         row.dataset.match = e.Name;
