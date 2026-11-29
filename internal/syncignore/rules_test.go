@@ -39,8 +39,9 @@ func TestLoadWithoutRulesFile(t *testing.T) {
 func TestLoadDesktopDefaults(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "sync-ignore.json")
 	want := []string{
-		".DS_Store", ".ds_store", "[Tt]humbs.db", "[Dd]esktop.ini", "~$*",
-		".~lock.*#", "~*.tmp", "*.crdownload", ".fuse_hidden*", ".filecloud-download-*",
+		".DS_Store", ".ds_store", "[Tt]humbs.db", "[Dd]esktop.ini", "~$*", ".~lock.*#",
+		".~*.doc", ".~*.docx", ".~*.xls", ".~*.xlsx",
+		"~*.tmp", "*.crdownload", ".fuse_hidden*", ".filecloud-download-*",
 	}
 	r, err := Load(file)
 	if err != nil || r.SkipHidden || !slices.Equal(r.Patterns, want) {
@@ -51,13 +52,17 @@ func TestLoadDesktopDefaults(t *testing.T) {
 	}
 	for _, name := range []string{
 		".DS_Store", ".ds_store", "Thumbs.db", "thumbs.db", "Desktop.ini", "desktop.ini", "~$draft.docx",
-		".~lock.draft.odt#", "~WRL0001.tmp", "draft.crdownload", ".fuse_hidden123", ".filecloud-download-123",
+		".~lock.draft.odt#", ".~draft.doc", ".~draft.docx", ".~budget.xls", ".~budget.xlsx",
+		"~WRL0001.tmp", "draft.crdownload", ".fuse_hidden123", ".filecloud-download-123",
 	} {
 		if !r.Match(name) {
 			t.Errorf("Desktop defaults did not ignore %q", name)
 		}
 	}
-	for _, name := range []string{".gitignore", "draft.tmp", "draft.part", "draft~"} {
+	for _, name := range []string{
+		".gitignore", "draft.tmp", "draft.part", "draft~",
+		"draft.doc", "draft.docx", "budget.xls", "budget.xlsx", ".~notes.txt", ".~draft.docx.bak",
+	} {
 		if r.Match(name) {
 			t.Errorf("Desktop defaults unexpectedly ignored %q", name)
 		}
