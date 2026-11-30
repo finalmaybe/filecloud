@@ -225,6 +225,7 @@ func (s *Workspace) IgnoreRules() (syncignore.Rules, error) {
 }
 
 func (s *Workspace) SetIgnoreRules(rules syncignore.Rules) error {
+	rules.Selection = nil // Selection belongs to one library, never to the device-wide rules.
 	if err := rules.Validate(); err != nil {
 		return err
 	}
@@ -234,33 +235,36 @@ func (s *Workspace) SetIgnoreRules(rules syncignore.Rules) error {
 	return nil
 }
 
-func (s *Workspace) cliCommand(args ...string) *exec.Cmd {
+func (s *Workspace) cliCommand(id string, args ...string) *exec.Cmd {
 	cmd := exec.Command(s.cli, args...)
-	cmd.Env = append(cmd.Environ(), syncignore.Env+"="+s.ignoreFile())
+	selection := ""
+	if id != "" {
+		selection = s.selectionFile(id)
+	}
+	cmd.Env = append(cmd.Environ(), syncignore.Env+"="+s.ignoreFile(), syncignore.SelectionEnv+"="+selection)
 	hideConsole(cmd)
 	return cmd
 }
 
-func (s *Workspace) exec(secret string, args ...string) ([]byte, error) {
-	cmd := s.cliCommand(args...)
+func (s *Workspace) query(dst any, secret string, args ...string) error {
+	return s.queryLibrary("", dst, secret, args...)
+}
+
+func (s *Workspace) queryLibrary(id string, dst any, secret string, args ...string) error {
+	cmd := s.cliCommand(id, append([]string{"--machine"}, args...)...)
 	if secret != "" {
 		cmd.Stdin = strings.NewReader(secret + "\n")
 	}
 	var out bytes.Buffer
 	cmd.Stdout = &out
-	err := cmd.Run()
-	return out.Bytes(), err
-}
-func (s *Workspace) query(dst any, secret string, args ...string) error {
-	data, err := s.exec(secret, append([]string{"--machine"}, args...)...)
-	if err != nil {
+	if err := cmd.Run(); err != nil {
 		var msg struct{ Code string }
-		if json.Unmarshal(data, &msg) == nil && msg.Code != "" {
+		if json.Unmarshal(out.Bytes(), &msg) == nil && msg.Code != "" {
 			return commandError(msg.Code)
 		}
 		return errors.New("操作未完成，请检查服务连接、登录状态或目录。")
 	}
-	if dst != nil && json.Unmarshal(data, dst) != nil {
+	if dst != nil && json.Unmarshal(out.Bytes(), dst) != nil {
 		return errors.New("随包 CLI 返回了无法识别的结果。")
 	}
 	return nil
@@ -362,7 +366,7 @@ func (s *Workspace) loadBindings() error {
 }
 func (s *Workspace) readStatus(b library) (status, error) {
 	var st status
-	err := s.query(&st, "", "library", "status", "--client-dir", s.clientDir(), "--worktree", b.Worktree)
+	err := s.queryLibrary(b.LibraryId, &st, "", "library", "status", "--client-dir", s.clientDir(), "--worktree", b.Worktree)
 	if err != nil {
 		s.problems[b.LibraryId] = "status_unavailable"
 		return st, err

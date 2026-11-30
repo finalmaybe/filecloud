@@ -161,7 +161,7 @@ const labels: Record<string, string> = {
   merge_history_unavailable:
     "无法核对资料库的历史版本。请保留已有文件夹，选择新的空文件夹同步。",
   ignore_blocked: "本地与云端的内容冲突。请先移开或重命名本地的同名项，再同步。",
-  ignore_rules_changed: "当前规则忽略了上次同步待写入的冲突文件。请暂时移除匹配的规则，完成同步后再加回。",
+  ignore_rules_changed: "有待写入的冲突文件未参与同步。请暂时勾选冲突文件所在目录（根目录下的文件可选「整个资料库」），或移除匹配的忽略规则，完成同步后再调整。",
   delete_confirmation: "等待删除确认",
   stale_candidate: "确认已失效，请重新核对。",
   permission_denied: "没有读写权限，请选择可读写的本机文件夹。",

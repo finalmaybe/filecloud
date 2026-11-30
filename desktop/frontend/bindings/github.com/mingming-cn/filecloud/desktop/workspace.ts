@@ -185,6 +185,10 @@ export function SetPaused(id: string, paused: boolean): $CancellablePromise<void
     return $Call.ByName("main.Workspace.SetPaused", id, paused);
 }
 
+export function SetSyncSelection(id: string, selection: syncignore$0.Selection): $CancellablePromise<void> {
+    return $Call.ByName("main.Workspace.SetSyncSelection", id, selection);
+}
+
 export function Snapshot(): $CancellablePromise<$models.View | null> {
     return $Call.ByName("main.Workspace.Snapshot");
 }
@@ -194,6 +198,10 @@ export function Snapshot(): $CancellablePromise<$models.View | null> {
  */
 export function StartLogin(server: string, username: string, password: string, device: string): $CancellablePromise<boolean> {
     return $Call.ByName("main.Workspace.StartLogin", server, username, password, device);
+}
+
+export function SyncSelection(id: string): $CancellablePromise<syncignore$0.Selection> {
+    return $Call.ByName("main.Workspace.SyncSelection", id);
 }
 
 export function Trash(id: string, before: number): $CancellablePromise<$models.TrashPage> {

@@ -37,7 +37,7 @@ func (s *Workspace) CheckDirectory(id string) (BindingCheck, error) {
 	}
 	s.selection.MergeCandidate = ""
 	v := BindingCheck{Path: s.selection.Worktree}
-	if err := s.query(&v, "", "library", "check-directory", "--worktree", v.Path); err != nil {
+	if err := s.queryLibrary(id, &v, "", "library", "check-directory", "--worktree", v.Path); err != nil {
 		return v, err
 	}
 	var info struct{ Library LibraryInfo }
@@ -50,7 +50,7 @@ func (s *Workspace) CheckDirectory(id string) (BindingCheck, error) {
 			FolderMerge
 			Candidate string
 		}
-		if err := s.query(&preview, s.token, append(s.bindArgs(id, v.Path, s.data.Device), "--preview-merge")...); err != nil {
+		if err := s.queryLibrary(id, &preview, s.token, append(s.bindArgs(id, v.Path, s.data.Device), "--preview-merge")...); err != nil {
 			return v, err
 		}
 		v.Merge = &preview.FolderMerge
@@ -74,7 +74,7 @@ func (s *Workspace) PreviewRestore(id, commit, path string) (*RestoreImpact, err
 	}
 	s.restoreReview = nil
 	if commit != "" {
-		if err := s.query(nil, "", "library", "restore", "--client-dir", s.clientDir(), "--worktree", b.Worktree, "--commit", commit, "--path", path); err != nil {
+		if err := s.queryLibrary(id, nil, "", "library", "restore", "--client-dir", s.clientDir(), "--worktree", b.Worktree, "--commit", commit, "--path", path); err != nil {
 			return nil, err
 		}
 	}
@@ -99,7 +99,7 @@ func (s *Workspace) FinishRestore(v RestoreImpact, confirm bool) error {
 	if confirm {
 		flag = "--confirm"
 	}
-	err := s.query(nil, "", "library", "restore", "--client-dir", s.clientDir(), "--worktree", v.Worktree, flag, v.Candidate)
+	err := s.queryLibrary(v.ID, nil, "", "library", "restore", "--client-dir", s.clientDir(), "--worktree", v.Worktree, flag, v.Candidate)
 	_, statusErr := s.readStatus(s.bound[v.ID])
 	if err != nil {
 		return err

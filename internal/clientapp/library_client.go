@@ -172,6 +172,18 @@ func runLibrary(ctx context.Context, args []string, stdin io.Reader, stdout, std
 	return runLibraryWithConfig(ctx, args, stdin, stdout, stderr, libraryClientConfig{})
 }
 
+func loadLibrarySyncRules() (syncignore.Rules, error) {
+	rules, err := syncignore.Load(os.Getenv(syncignore.Env))
+	if err != nil {
+		return rules, err
+	}
+	selection, err := syncignore.LoadSelection(os.Getenv(syncignore.SelectionEnv))
+	if err == nil && (!selection.Default || len(selection.Paths) != 0) {
+		rules.Selection = &selection
+	}
+	return rules, err
+}
+
 func runLibraryWithConfig(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, config libraryClientConfig) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -182,7 +194,7 @@ func runLibraryWithConfig(ctx context.Context, args []string, stdin io.Reader, s
 	}
 	switch args[0] {
 	case "bind", "check-directory", "sync", "watch", "restore":
-		rules, err := syncignore.Load(os.Getenv(syncignore.Env))
+		rules, err := loadLibrarySyncRules()
 		if err != nil {
 			return err
 		}
@@ -215,7 +227,7 @@ func runLibraryWithConfig(ctx context.Context, args []string, stdin io.Reader, s
 		defer clear(options.token)
 		return bindLibrary(ctx, options, stdout, config)
 	case "check-directory":
-		return checkBindingDirectoryWithRules(args[1:], stdout, stderr, config.ignoreRules)
+		return checkBindingDirectoryWithRules(args[1:], stdout, stderr, config.ignoreRules, config.checkFilesystem)
 	case "bindings":
 		return runLibraryBindings(ctx, args[1:], stdout, stderr)
 	case "status":
@@ -879,7 +891,7 @@ func runLibraryWatch(ctx context.Context, args []string, stdout, stderr io.Write
 		if deadline, ok := ctx.Deadline(); ok {
 			roundCtx, stopRound = context.WithDeadline(roundCtx, deadline)
 		}
-		rules, err := syncignore.Load(os.Getenv(syncignore.Env))
+		rules, err := loadLibrarySyncRules()
 		if err != nil {
 			stopRound()
 			return err

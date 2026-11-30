@@ -215,6 +215,9 @@ func (r _syncPublicationRound) upload(ctx context.Context, snapshot worktreeSnap
 		if err != nil {
 			return _publicationOutcome{}, fmt.Errorf("rebuild pending recursive merge for upload: %w", err)
 		}
+		if err := checkSelectedConflictTargets(r.options.scanConfig.ignore, rebuilt.promotions); err != nil {
+			return _publicationOutcome{}, errors.Join(err, discardPendingPublication(ctx, r.db, r.binding.Worktree, pending))
+		}
 		directories = rebuilt.directories
 	}
 	return r.uploadPrepared(ctx, snapshot, pending, directories)

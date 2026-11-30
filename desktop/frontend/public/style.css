@@ -1094,6 +1094,36 @@ dialog.wide {
 .dialog-body .line {
   min-height: 34px;
 }
+.scope-browser {
+  margin: 8px 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.scope-location, .scope-row, .scope-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.scope-location {
+  background: var(--side);
+  padding: 6px 10px;
+  min-height: 36px;
+  overflow-wrap: anywhere;
+}
+.scope-list, .scope-rules {
+  max-height: min(32vh, 280px);
+  overflow-y: auto;
+}
+.scope-row { justify-content: space-between; padding: 0 8px; }
+.scope-row + .scope-row { border-top: 1px solid var(--line); }
+.scope-item { flex: 1; min-height: 38px; cursor: pointer; overflow-wrap: anywhere; }
+.scope-item input { flex: none; }
+.scope-footer:not(:empty) { padding: 8px; }
+.scope-manual summary { cursor: pointer; color: var(--sub); }
+.scope-manual > * + * { margin-top: 6px; }
+.scope-rules .value { overflow-wrap: anywhere; }
 #notice {
   position: fixed;
   z-index: 3;

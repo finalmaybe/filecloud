@@ -82,7 +82,7 @@ func checkServer(ctx context.Context, args []string, out, stderr io.Writer) erro
 	return json.NewEncoder(out).Encode(struct{}{})
 }
 
-func checkBindingDirectoryWithRules(args []string, out, stderr io.Writer, rules syncignore.Rules) error {
+func checkBindingDirectoryWithRules(args []string, out, stderr io.Writer, rules syncignore.Rules, checkFilesystem func(*os.File) error) error {
 	flags := newFlagSet("library check-directory", stderr)
 	path := flags.String("worktree", "", "Local worktree directory")
 	if err := flags.Parse(args); err != nil {
@@ -91,7 +91,7 @@ func checkBindingDirectoryWithRules(args []string, out, stderr io.Writer, rules 
 	if *path == "" || flags.NArg() != 0 {
 		return errors.New("select a worktree directory")
 	}
-	root, err := openWorktreeRoot(*path, requireSupportedFilesystem)
+	root, err := openWorktreeRoot(*path, checkFilesystem)
 	if err != nil {
 		return err
 	}

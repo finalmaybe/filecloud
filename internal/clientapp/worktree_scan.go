@@ -34,6 +34,7 @@ type worktreeSnapshot struct {
 	paths         []checkoutPath
 	omitted       []checkoutPath
 	ignored       map[string]bool
+	traversalDirs map[string]bool
 	needsCheckout bool
 }
 
@@ -106,6 +107,7 @@ type scannedPathState struct {
 
 type scanSession struct {
 	config      worktreeScanConfig
+	filter      syncPathFilter
 	snapshot    worktreeSnapshot
 	paths       map[string]scannedPathState
 	directories map[string][]listedEntry
@@ -133,6 +135,7 @@ func scanWorktreeWithConfig(root *openedWorktree, config worktreeScanConfig) (wo
 	defer directory.Close()
 	session := scanSession{
 		config:   config,
+		filter:   newSyncPathFilter(config.ignore),
 		snapshot: worktreeSnapshot{blocks: make(map[string]blockSource)},
 		paths:    make(map[string]scannedPathState), directories: make(map[string][]listedEntry), warned: make(map[string]bool),
 	}
@@ -260,11 +263,8 @@ func (session *scanSession) enumerateDirectory(directory *os.File, relative stri
 		if session.config.ignoredPaths[path] {
 			continue
 		}
-		if ignoreSyncName(session.config.ignore, name) {
-			if session.snapshot.ignored == nil {
-				session.snapshot.ignored = make(map[string]bool)
-			}
-			session.snapshot.ignored[path] = true
+		if session.filter.excludesEntry(path, name, "") && !syncJournalName(name) {
+			session.markIgnored(path)
 			continue
 		}
 		if !utf8.ValidString(name) || len(path) > 1024 {
@@ -273,6 +273,16 @@ func (session *scanSession) enumerateDirectory(directory *os.File, relative stri
 		state, kind, err := inspectAt(directory, name, path)
 		if err != nil {
 			return nil, err
+		}
+		if session.filter.traversalOnly(path) && !syncJournalName(name) {
+			if kind != "Directory" {
+				session.markIgnored(path)
+				continue
+			}
+			if session.snapshot.traversalDirs == nil {
+				session.snapshot.traversalDirs = make(map[string]bool)
+			}
+			session.snapshot.traversalDirs[path] = true
 		}
 		if kind == "" {
 			if session.config.ignoreUntrackedUnsupported && !session.config.trackedPaths[path] {
@@ -296,6 +306,13 @@ func (session *scanSession) enumerateDirectory(directory *os.File, relative stri
 		return result[i].state.inode < result[j].state.inode
 	})
 	return result, nil
+}
+
+func (session *scanSession) markIgnored(path string) {
+	if session.snapshot.ignored == nil {
+		session.snapshot.ignored = make(map[string]bool)
+	}
+	session.snapshot.ignored[path] = true
 }
 
 func inspectAt(directory *os.File, name, path string) (fileState, string, error) {

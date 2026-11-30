@@ -122,6 +122,7 @@ func (r _syncPublicationRound) recordTreeSyncUpload(before, after string, object
 		return dir.Entries, err == nil
 	}
 	var changes []syncFileChange
+	filter := newSyncPathFilter(r.options.scanConfig.ignore)
 	work := 0
 	var walk func(string, string, string, int)
 	walk = func(left, right, parent string, depth int) {
@@ -149,7 +150,7 @@ func (r _syncPublicationRound) recordTreeSyncUpload(before, after string, object
 				name = next.Name
 			}
 			path := joinScanPath(parent, name)
-			if len(path) > _mergeMaxPath || ignoreSyncName(r.options.scanConfig.ignore, name) {
+			if len(path) > _mergeMaxPath || filter.excludesEntry(path, name, "Directory") {
 				continue
 			}
 			var change string
@@ -161,7 +162,7 @@ func (r _syncPublicationRound) recordTreeSyncUpload(before, after string, object
 			case old.Type == "File" && (old.ID != next.ID || old.ModifiedAt != next.ModifiedAt):
 				change = "updated"
 			}
-			if change != "" {
+			if change != "" && !filter.excludesEntry(path, name, "File") {
 				changes = append(changes, syncFileChange{"upload", change, path})
 			}
 			var oldDir, nextDir string

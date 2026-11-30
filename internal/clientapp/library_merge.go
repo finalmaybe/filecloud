@@ -166,12 +166,16 @@ func _prepareRecursiveMerge(ctx context.Context, options bindOptions, snapshot w
 	if err != nil {
 		return _preparedMerge{}, err
 	}
+	promotions := _movedConflictPromotions(lineage)
+	if err := checkSelectedConflictTargets(options.scanConfig.ignore, promotions); err != nil {
+		return _preparedMerge{}, err
+	}
 	data, id, err := canonicalCommit(binding.UserID, binding.DeviceID, root, []string{remoteHead, localCommit}, config.now)
 	if err != nil {
 		return _preparedMerge{}, err
 	}
 	return _preparedMerge{root: root, candidateID: id, candidateData: data, directories: directories, paths: paths,
-		promotions: _movedConflictPromotions(lineage)}, nil
+		promotions: promotions}, nil
 }
 
 type _rebuiltPendingMerge struct {

@@ -18,6 +18,7 @@ import {
 } from "./ui.js";
 import { bindLibrary, unbind } from "./flows.js";
 import { files } from "./files.js";
+import { selectionField } from "./selection.js";
 import { history } from "./history.js";
 import { trash } from "./trash.js";
 import {
@@ -159,7 +160,7 @@ function retention(
     });
     remove.disabled = !idle;
     actions.append(remove);
-    binding.append(actions);
+    binding.append(selectionField(l), actions);
     if (!idle)
       binding.append(sub("有未完成操作，请先完成当前任务，再解除同步。"));
   } else

@@ -64,14 +64,24 @@ func bindExistingFolder(ctx context.Context, options bindOptions, owner string, 
 		}
 		if options.scanConfig.ignore.Active() {
 			var omitted []checkoutPath
+			var traversal map[string]bool
+			if options.scanConfig.ignore.Selection != nil {
+				selected := make(map[string]bool)
+				for _, path := range remote {
+					if !ignoreSyncPath(options.scanConfig.ignore, path.path) {
+						selected[path.path] = true
+					}
+				}
+				traversal = syncPathAncestors(selected)
+			}
 			remote = slices.DeleteFunc(remote, func(path checkoutPath) bool {
-				if ignoreSyncPath(options.scanConfig.ignore, path.path) {
+				if !traversal[path.path] && ignoreSyncPath(options.scanConfig.ignore, path.path) {
 					omitted = append(omitted, path)
 					return true
 				}
 				return false
 			})
-			if err := validateIgnoreCheckoutTargets(snapshot.ignored, remote); err != nil {
+			if err := validateIgnoreCheckoutTargets(snapshot.ignored, snapshot.protectedDirectories(), remote); err != nil {
 				return err
 			}
 			// Ignored remote entries may make the complete roots differ even when

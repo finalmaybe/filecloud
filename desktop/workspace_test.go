@@ -479,6 +479,63 @@ func TestDesktopTwoDevices(t *testing.T) {
 		check(pb, "local.tmp", "only A")
 		check(pb, "draft.tmp", "updated on B")
 	})
+	t.Run("selective binding and rejoining on one device", func(t *testing.T) {
+		must(t, a.Unbind(id))
+		must(t, os.Mkdir(filepath.Join(pb, "reports"), 0700))
+		for _, name := range []string{"chosen", "other"} {
+			must(t, os.WriteFile(filepath.Join(pb, "reports", name), []byte(name), 0600))
+		}
+		must(t, b.RequestSync(id))
+		original, err := b.LibraryInfo(id)
+		must(t, err)
+		must(t, a.SetSyncSelection(id, syncignore.Selection{Paths: map[string]bool{"reports/chosen": true}}))
+		a, err = newWorkspace(a.root, cli, build.Version, build.Commit)
+		must(t, err)
+		dir := filepath.Join(root, "partial")
+		must(t, os.Mkdir(dir, 0700))
+		must(t, os.WriteFile(filepath.Join(dir, "local-only"), []byte("private copy"), 0600))
+		a.pick = func() (string, error) { return dir, nil }
+		_, err = a.PickDirectory(id)
+		must(t, err)
+		check, err := a.CheckDirectory(id)
+		must(t, err)
+		if !check.Empty || !check.Published {
+			t.Fatal("unselected local file affected the initial sync preview")
+		}
+		must(t, a.Bind(id, dir, false))
+		read := func(path string) string {
+			t.Helper()
+			data, err := os.ReadFile(path)
+			must(t, err)
+			return string(data)
+		}
+		if read(filepath.Join(dir, "reports", "chosen")) != "chosen" || read(filepath.Join(dir, "local-only")) != "private copy" {
+			t.Fatal("binding failed to download the selected file or changed the unselected local file")
+		}
+		if _, err := os.Stat(filepath.Join(dir, "reports", "other")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("downloaded an unselected sibling")
+		}
+		must(t, os.WriteFile(filepath.Join(dir, "reports", "chosen"), []byte("edited"), 0600))
+		must(t, a.RequestSync(id))
+		must(t, b.RequestSync(id))
+		if read(filepath.Join(pb, "reports", "chosen")) != "edited" || read(filepath.Join(pb, "reports", "other")) != "other" || read(filepath.Join(pb, "local-only")) == "private copy" {
+			t.Fatal("selective upload did not preserve the rest of the library")
+		}
+		restore, err := a.PreviewRestore(id, original.HeadCommitId, "reports/chosen")
+		must(t, err)
+		must(t, a.FinishRestore(*restore, true))
+		if read(filepath.Join(dir, "reports", "chosen")) != "chosen" || read(filepath.Join(dir, "local-only")) != "private copy" {
+			t.Fatal("restoring the selected file disturbed the local projection")
+		}
+		if _, err := os.Stat(filepath.Join(dir, "reports", "other")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("restoring a selected file also downloaded its unselected sibling")
+		}
+		must(t, a.SetSyncSelection(id, syncignore.Selection{Paths: map[string]bool{"reports": true}}))
+		must(t, a.RequestSync(id))
+		if read(filepath.Join(dir, "reports", "other")) != "other" {
+			t.Fatal("selecting the parent did not download its other files")
+		}
+	})
 	must(t, a.SetPaused(id, true))
 	must(t, a.Unbind(id))
 	must(t, a.Logout())

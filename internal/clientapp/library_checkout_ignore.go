@@ -57,6 +57,7 @@ func loadIgnorePathIndex(ctx context.Context, db *sql.DB, worktree string, rules
 	}
 	defer rows.Close()
 	paths := make(map[string]checkoutPath)
+	filter := newSyncPathFilter(rules)
 	for rows.Next() {
 		var value checkoutPath
 		var actual string
@@ -64,7 +65,7 @@ func loadIgnorePathIndex(ctx context.Context, db *sql.DB, worktree string, rules
 			return nil, err
 		}
 		value.unmaterialized = actual == ""
-		if value.unmaterialized || ignoreSyncPath(rules, value.path) {
+		if value.unmaterialized || filter.excludesPath(value.path, value.kind) {
 			paths[value.path] = value
 		}
 	}
@@ -84,8 +85,9 @@ func omittedForIndex(omitted []checkoutPath, config worktreeScanConfig) []checko
 		value.unmaterialized = true
 		result = append(result, value)
 	}
+	filter := newSyncPathFilter(config.ignore)
 	for path, value := range config.ignoreIndex {
-		if !seen[path] && ignoreSyncPath(config.ignore, path) {
+		if !seen[path] && filter.excludesPath(path, value.kind) {
 			value.unmaterialized = true
 			result = append(result, value)
 		}
@@ -182,10 +184,10 @@ func prepareCheckoutIgnorePlan(ctx context.Context, db *sql.DB, options *bindOpt
 		options.retainedDirs = dirs
 		return err
 	}
-	if err := validateIgnoreCheckoutTargets(snapshot.ignored, targets); err != nil {
+	protected := snapshot.protectedDirectories()
+	if err := validateIgnoreCheckoutTargets(snapshot.ignored, protected, targets); err != nil {
 		return err
 	}
-	protected := ignoredAncestors(snapshot.ignored)
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -222,11 +224,10 @@ func prepareCheckoutIgnorePlan(ctx context.Context, db *sql.DB, options *bindOpt
 	return err
 }
 
-func validateIgnoreCheckoutTargets(ignored map[string]bool, targets []checkoutPath) error {
-	if len(ignored) == 0 {
+func validateIgnoreCheckoutTargets(ignored, protected map[string]bool, targets []checkoutPath) error {
+	if len(ignored) == 0 && len(protected) == 0 {
 		return nil
 	}
-	protected := ignoredAncestors(ignored)
 	fold := cases.Fold()
 	blocked := make(map[string]string, len(protected)+len(ignored))
 	for path := range ignored {
@@ -275,7 +276,7 @@ func verifyCheckoutView(options bindOptions, targetRoot string, targets []checko
 		}
 		return snapshot, nil
 	}
-	if err := validateIgnoreCheckoutTargets(snapshot.ignored, targets); err != nil {
+	if err := validateIgnoreCheckoutTargets(snapshot.ignored, snapshot.protectedDirectories(), targets); err != nil {
 		return worktreeSnapshot{}, err
 	}
 	actual := make(map[string]checkoutPath, len(snapshot.paths))

@@ -16,13 +16,30 @@ import (
 var errSyncIgnoreBlocked = errors.New("sync blocked by an ignored path; rename or move the blocking item and retry")
 var errCheckoutIgnoreRulesChanged = errors.New("a pending conflict file is now ignored; temporarily remove the matching rules to finish checkout")
 
+func checkSelectedConflictTargets(rules syncignore.Rules, promotions []_conflictPromotion) error {
+	for _, promotion := range promotions {
+		if !rules.Selection.Selected(promotion.target) {
+			return fmt.Errorf("conflict copy is outside the sync selection; temporarily select its containing folder (or all files for a root-level copy) and retry: %w", errCheckoutIgnoreRulesChanged)
+		}
+	}
+	return nil
+}
+
+func syncJournalName(name string) bool {
+	return strings.HasPrefix(cases.Fold().String(name), ".filecloud-internal-")
+}
+
 func ignoreSyncName(rules syncignore.Rules, name string) bool {
-	// Protocol-reserved names must only be hidden by the journal that owns them.
-	return rules.Match(name) && !strings.HasPrefix(cases.Fold().String(name), ".filecloud-internal-")
+	// Protocol-reserved names must only be hidden locally by the journal that owns them.
+	return rules.Match(name) && !syncJournalName(name)
 }
 
 func ignoreSyncPath(rules syncignore.Rules, path string) bool {
-	for _, name := range strings.Split(path, "/") {
+	return ignoredSyncNamePath(rules, path) || !rules.Selection.Selected(path)
+}
+
+func ignoredSyncNamePath(rules syncignore.Rules, path string) bool {
+	for name := range strings.SplitSeq(path, "/") {
 		if ignoreSyncName(rules, name) {
 			return true
 		}
@@ -30,9 +47,54 @@ func ignoreSyncPath(rules syncignore.Rules, path string) bool {
 	return false
 }
 
-func ignoredAncestors(ignored map[string]bool) map[string]bool {
+type syncPathFilter struct {
+	rules     syncignore.Rules
+	ancestors map[string]bool
+}
+
+func newSyncPathFilter(rules syncignore.Rules) syncPathFilter {
+	filter := syncPathFilter{rules: rules}
+	if rules.Selection != nil {
+		filter.ancestors = make(map[string]bool)
+		for path, selected := range rules.Selection.Paths {
+			if !selected || ignoredSyncNamePath(rules, path) {
+				continue
+			}
+			for parent, _ := splitFSActionPath(path); parent != "" && !filter.ancestors[parent]; parent, _ = splitFSActionPath(parent) {
+				filter.ancestors[parent] = true
+			}
+		}
+	}
+	return filter
+}
+
+func (f syncPathFilter) traversalOnly(path string) bool {
+	return f.ancestors[path] && !f.rules.Selection.Selected(path)
+}
+
+// excludesEntry classifies an entry of a parent that was already admitted. An
+// unknown kind may be a directory; the scanner checks again after lstat.
+func (f syncPathFilter) excludesEntry(path, name, kind string) bool {
+	return ignoreSyncName(f.rules, name) || !(f.rules.Selection.Selected(path) || kind != "File" && f.ancestors[path])
+}
+
+func (f syncPathFilter) excludesPath(path, kind string) bool {
+	return ignoredSyncNamePath(f.rules, path) || !(f.rules.Selection.Selected(path) || kind != "File" && f.ancestors[path])
+}
+
+func (s worktreeSnapshot) protectedDirectories() map[string]bool {
+	protected := syncPathAncestors(s.ignored)
+	for path := range s.traversalDirs {
+		for ; path != "" && !protected[path]; path, _ = splitFSActionPath(path) {
+			protected[path] = true
+		}
+	}
+	return protected
+}
+
+func syncPathAncestors(paths map[string]bool) map[string]bool {
 	ancestors := make(map[string]bool)
-	for path := range ignored {
+	for path := range paths {
 		for parent, _ := splitFSActionPath(path); parent != "" && !ancestors[parent]; parent, _ = splitFSActionPath(parent) {
 			ancestors[parent] = true
 		}
@@ -62,7 +124,7 @@ func scanSyncSnapshot(ctx context.Context, options bindOptions, baseRoot string)
 		}
 	}
 	view := ignoreSnapshotOverlay{
-		snapshot: &snapshot, tree: merger, ancestors: ignoredAncestors(snapshot.ignored),
+		snapshot: &snapshot, tree: merger, ancestors: snapshot.protectedDirectories(), filter: newSyncPathFilter(options.scanConfig.ignore),
 		shells: make(map[string]bool), staleCopyAncestors: make(map[string]bool),
 	}
 	snapshot.root, err = view.directory(baseRoot, snapshot.root, "", false, 0)
@@ -74,6 +136,7 @@ func scanSyncSnapshot(ctx context.Context, options bindOptions, baseRoot string)
 type ignoreSnapshotOverlay struct {
 	snapshot           *worktreeSnapshot
 	tree               *_treeMerger
+	filter             syncPathFilter
 	ancestors          map[string]bool
 	shells             map[string]bool
 	staleCopyAncestors map[string]bool
@@ -99,7 +162,6 @@ func (v ignoreSnapshotOverlay) directory(baseID, localID, parent string, rejoini
 	}
 	baseNames := _entriesByName(base)
 	localNames := _entriesByName(local)
-	rules := v.tree.options.scanConfig.ignore
 	priorPaths := v.tree.options.scanConfig.ignoreIndex
 	shadowed := make(map[string]string)
 	fold := cases.Fold()
@@ -111,11 +173,16 @@ func (v ignoreSnapshotOverlay) directory(baseID, localID, parent string, rejoini
 		path := joinScanPath(parent, entry.Name)
 		localEntry := localNames[entry.Name]
 		prior := priorPaths[path]
-		ignored := ignoreSyncName(rules, entry.Name)
+		ignored := v.filter.excludesEntry(path, entry.Name, entry.Type)
+		// A non-directory at a traversal prefix must not be mistaken for a
+		// deletion of the selected descendants on the other side.
+		if (ignored && localEntry != nil) || (!ignored && v.snapshot.ignored[path]) {
+			return "", errSyncIgnoreBlocked
+		}
 		// Compare participating children of rejoining directories, not their full IDs:
 		// the local directory ID does not include children that are still ignored.
 		compareChildren := localEntry != nil && localEntry.Type == "Directory" && entry.Type == "Directory"
-		joining := (rejoining || prior.unmaterialized) && !compareChildren
+		joining := (rejoining || prior.unmaterialized) && !compareChildren && !(entry.Type == "Directory" && v.filter.traversalOnly(path))
 		hydrate := joining && (localEntry == nil || prior.mtime != "" && sameIndexedEntry(prior, localEntry) && !_sameMergeEntry(localEntry, &entry))
 		if joining && !ignored && !hydrate && !_sameMergeEntry(localEntry, &entry) &&
 			(prior.mtime == "" || !sameIndexedEntry(prior, &entry)) && !sameEntryContent(localEntry, &entry) {
@@ -129,7 +196,10 @@ func (v ignoreSnapshotOverlay) directory(baseID, localID, parent string, rejoini
 				v.snapshot.needsCheckout = true
 			}
 		} else if localEntry == nil && entry.Type == "Directory" {
-			id, err := v.directory(entry.ID, "", path, false, depth+1)
+			if v.filter.traversalOnly(path) {
+				v.snapshot.omitted = append(v.snapshot.omitted, checkoutPath{path: path, kind: entry.Type, id: entry.ID, mtime: entry.ModifiedAt, unmaterialized: true})
+			}
+			id, err := v.directory(entry.ID, "", path, rejoining || prior.unmaterialized, depth+1)
 			if err != nil {
 				return "", err
 			}
@@ -195,7 +265,15 @@ func (v ignoreSnapshotOverlay) directory(baseID, localID, parent string, rejoini
 		add(entry)
 	}
 	if parent != "" && len(entries) == 0 {
-		if localID == "" {
+		// Keep an existing cloud shell, but publish a new one only to carry
+		// participating descendants.
+		if v.filter.traversalOnly(parent) && baseID == "" {
+			if localID != "" {
+				v.shells[parent] = true
+			}
+			return "", nil
+		}
+		if localID == "" && !v.filter.traversalOnly(parent) {
 			return "", nil
 		}
 		if baseID == "" {
@@ -239,8 +317,9 @@ func verifyIgnoredPublication(ctx context.Context, options bindOptions, owner, r
 		return err
 	}
 	tree := &_treeMerger{ctx: ctx, options: options, directories: make(map[string][]byte), seen: make(map[string]bool), budget: _newReplayBudget()}
-	var compare func(string, string, int) error
-	compare = func(left, right string, depth int) error {
+	filter := newSyncPathFilter(options.scanConfig.ignore)
+	var compare func(string, string, string, int) error
+	compare = func(left, right, parent string, depth int) error {
 		if left == right {
 			return nil
 		}
@@ -264,7 +343,8 @@ func verifyIgnoredPublication(ctx context.Context, options bindOptions, owner, r
 			}
 		}
 		for name, pair := range entries {
-			if ignoreSyncName(options.scanConfig.ignore, name) {
+			path := joinScanPath(parent, name)
+			if (pair[0] != nil && filter.excludesEntry(path, name, pair[0].Type)) || (pair[1] != nil && filter.excludesEntry(path, name, pair[1].Type)) {
 				if !_sameMergeEntry(pair[0], pair[1]) {
 					return errSyncIgnoreBlocked
 				}
@@ -276,13 +356,16 @@ func verifyIgnoredPublication(ctx context.Context, options bindOptions, owner, r
 					roots[i] = entry.ID
 				}
 			}
-			if err := compare(roots[0], roots[1], depth+1); err != nil {
+			if filter.traversalOnly(path) && roots[0] != "" && roots[1] == "" {
+				return errSyncIgnoreBlocked
+			}
+			if err := compare(roots[0], roots[1], path, depth+1); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
-	return compare(remote.Root, candidateRoot, 0)
+	return compare(remote.Root, candidateRoot, "", 0)
 }
 
 func sameIndexedEntry(prior checkoutPath, entry *object.DirectoryEntry) bool {

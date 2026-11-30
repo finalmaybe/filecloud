@@ -86,7 +86,7 @@ func (s *Workspace) bind(id string, c choice, device string) error {
 	if c.Import {
 		args = append(args, "--import-local")
 	}
-	if err := s.query(nil, s.token, args...); err != nil {
+	if err := s.queryLibrary(id, nil, s.token, args...); err != nil {
 		if c.MergeCandidate != "" {
 			delete(s.data.Intents, id)
 			if saveErr := s.save(); saveErr != nil {
@@ -232,7 +232,7 @@ func (s *Workspace) syncOne(id, prefix string) error {
 	if prefix != "" {
 		args = append(args, "--confirm-delete", prefix)
 	}
-	cmd := s.cliCommand(args...)
+	cmd := s.cliCommand(id, args...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return err

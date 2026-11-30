@@ -372,7 +372,7 @@ func continueSyncCheckout(ctx context.Context, db *sql.DB, options bindOptions, 
 		if config.syncFileChanges != nil {
 			beforeFiles = syncFilesByPath(stable.paths)
 		}
-		for path := range ignoredAncestors(stable.ignored) {
+		for path := range stable.protectedDirectories() {
 			if _, retained := options.retainedDirs[path]; !retained {
 				return errors.Join(errSyncIgnoreBlocked, clearUnstartedCheckout(ctx, db, binding.Worktree))
 			}
@@ -2174,8 +2174,9 @@ func promoteCapturedConflictFiles(ctx context.Context, db *sql.DB, options bindO
 		if scanErr != nil || closeErr != nil {
 			return errors.Join(scanErr, closeErr)
 		}
+		filter := newSyncPathFilter(options.scanConfig.ignore)
 		for _, value := range snapshot.paths {
-			if ignoreSyncPath(options.scanConfig.ignore, value.path) {
+			if filter.excludesPath(value.path, value.kind) {
 				return errSyncIgnoreBlocked
 			}
 		}

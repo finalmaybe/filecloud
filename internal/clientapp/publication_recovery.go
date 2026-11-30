@@ -78,8 +78,9 @@ func (r _syncPublicationRound) recoverCapturedBaseline(ctx context.Context, etag
 		return errors.Join(err, tx.Rollback())
 	}
 	priorOmissions := make(map[string]checkoutPath, len(options.scanConfig.ignoreIndex))
+	filter := newSyncPathFilter(options.scanConfig.ignore)
 	for path, prior := range options.scanConfig.ignoreIndex {
-		if prior.unmaterialized || ignoreSyncPath(options.scanConfig.ignore, path) {
+		if prior.unmaterialized || filter.excludesPath(path, prior.kind) {
 			prior.unmaterialized = true
 			priorOmissions[path] = prior
 		}
@@ -88,7 +89,7 @@ func (r _syncPublicationRound) recoverCapturedBaseline(ctx context.Context, etag
 		if prior, ok := priorOmissions[path.path]; ok {
 			paths[i] = prior
 			delete(priorOmissions, path.path)
-		} else if ignoreSyncPath(options.scanConfig.ignore, path.path) {
+		} else if filter.excludesPath(path.path, path.kind) {
 			paths[i].unmaterialized = true
 			paths[i].mtime = ""
 		}

@@ -4,4 +4,13 @@
 export interface Rules {
     "SkipHidden": boolean;
     "Patterns": string[] | null;
+    "Selection"?: Selection | null;
+}
+
+/**
+ * Selection applies the nearest explicit path choice, falling back to Default at the root.
+ */
+export interface Selection {
+    "Default": boolean;
+    "Paths": { [_ in string]?: boolean } | null;
 }

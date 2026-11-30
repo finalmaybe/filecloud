@@ -15,6 +15,7 @@ const Env = "FILECLOUD_SYNC_IGNORE_FILE"
 type Rules struct {
 	SkipHidden bool
 	Patterns   []string
+	Selection  *Selection `json:",omitempty"`
 }
 
 // Load returns Desktop defaults if its rules file is missing, but no rules if no file was specified.
@@ -44,10 +45,15 @@ func Load(filename string) (Rules, error) {
 	if err != nil {
 		return Rules{}, errors.New("无法读取同步忽略规则，请检查配置文件权限。")
 	}
-	var r Rules
-	if err := json.Unmarshal(data, &r); err != nil {
+	// This file only stores global name rules, never a library's selection.
+	var defaults struct {
+		SkipHidden bool
+		Patterns   []string
+	}
+	if err := json.Unmarshal(data, &defaults); err != nil {
 		return Rules{}, errors.New("同步忽略规则的配置文件格式有误。")
 	}
+	r := Rules{SkipHidden: defaults.SkipHidden, Patterns: defaults.Patterns}
 	return r, r.Validate()
 }
 
@@ -60,10 +66,13 @@ func (r Rules) Validate() error {
 			return fmt.Errorf("第 %d 条忽略规则的通配符格式有误，例如可用 *.tmp。", i+1)
 		}
 	}
+	if r.Selection != nil {
+		return r.Selection.Validate()
+	}
 	return nil
 }
 
-func (r Rules) Active() bool { return r.SkipHidden || len(r.Patterns) != 0 }
+func (r Rules) Active() bool { return r.SkipHidden || len(r.Patterns) != 0 || r.Selection != nil }
 
 // Match reports whether a single file or directory name is ignored, at any depth.
 func (r Rules) Match(name string) bool {

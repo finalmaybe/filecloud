@@ -27,6 +27,7 @@ import {
   type Conflict,
 } from "./ui.js";
 import { previewBody, showPreview } from "./preview.js";
+import { selectionField } from "./selection.js";
 import { retentionDefaultLabel, showRetentionDefaults } from "./retention.js";
 import { Clipboard } from "/wails/runtime.js";
 export function wizard(
@@ -276,93 +277,99 @@ export async function bindLibrary(l: LibraryView) {
       (state.check.Merge
         ? merge.input.checked
         : !state.check.Published && consent.input.checked));
-  const pick = btn(
-    "选择本地文件夹",
-    async () => {
-      state.check = undefined;
-      consent.input.checked = merge.input.checked = false;
-      checks.replaceChildren();
-      location.textContent = "尚未选择";
-      refresh();
-      const path = await api.PickDirectory(l.ID);
-      if (!path) return;
-      location.textContent = path;
-      checks.replaceChildren(sub("正在检查目录与资料库…"));
-      try {
-        const c = await api.CheckDirectory(l.ID);
-        state.check = c;
-        checks.replaceChildren(
-          box(
-            "metadata",
-            icon("check", "green"),
-            "本机 " + c.Filesystem + " 文件系统",
+  let pickedPath = "";
+  const resetCheck = () => {
+    state.check = undefined;
+    consent.input.checked = merge.input.checked = false;
+    checks.replaceChildren();
+    refresh();
+  };
+  const pick = btn("选择本地文件夹", async () => {
+    resetCheck();
+    pickedPath = "";
+    location.textContent = "尚未选择";
+    pickedPath = await api.PickDirectory(l.ID);
+    if (!pickedPath) return;
+    location.textContent = pickedPath;
+    await checkFolder();
+  });
+  const checkFolder = async () => {
+    resetCheck();
+    if (!pickedPath) return;
+    checks.replaceChildren(sub("正在检查目录与资料库…"));
+    try {
+      const c = await api.CheckDirectory(l.ID);
+      state.check = c;
+      checks.replaceChildren(
+        box(
+          "metadata",
+          icon("check", "green"),
+          "本机 " + c.Filesystem + " 文件系统",
+        ),
+        box(
+          "metadata",
+          icon("check", "green"),
+          c.Empty ? "同步范围内没有本地项目" : `${c.LocalItems} 个本地同步项目`,
+        ),
+        box("metadata", icon("check", "green"), "具备读写权限"),
+      );
+      if (c.Merge) {
+        const m = c.Merge;
+        checks.append(
+          sub(
+            m.Identical
+              ? "本地文件夹和资料库一致，无需重新下载。"
+              : "本地文件夹和资料库中的文件将合并。两边内容不同时，远端文件保留原名，本地内容保留为冲突文件。",
           ),
-          box(
-            "metadata",
-            icon("check", "green"),
-            c.Empty ? "文件夹为空" : `${c.LocalItems} 个本地项目`,
-          ),
-          box("metadata", icon("check", "green"), "具备读写权限"),
         );
-        if (c.Merge) {
-          const m = c.Merge;
-          checks.append(
-            sub(
-              m.Identical
-                ? "本地文件夹和资料库一致，无需重新下载。"
-                : "本地文件夹和资料库中的文件将合并。两边内容不同时，远端文件保留原名，本地内容保留为冲突文件。",
-            ),
+        if (
+          !m.Identical &&
+          !m.Upload.Count &&
+          !m.Download.Count &&
+          !m.Conflict.Count
+        )
+          checks.append(sub("文件内容相同，将同步修改时间。"));
+        for (const [label, group] of [
+          ["上传", m.Upload],
+          ["下载", m.Download],
+          ["冲突文件", m.Conflict],
+        ] as const) {
+          if (!group.Count) continue;
+          const rows = n(
+            "details",
+            "",
+            n("summary", "", `${label} · ${group.Count} 项`),
           );
-          if (
-            !m.Identical &&
-            !m.Upload.Count &&
-            !m.Download.Count &&
-            !m.Conflict.Count
-          )
-            checks.append(sub("文件内容相同，将同步修改时间。"));
-          for (const [label, group] of [
-            ["上传", m.Upload],
-            ["下载", m.Download],
-            ["冲突文件", m.Conflict],
-          ] as const) {
-            if (!group.Count) continue;
-            const rows = n(
-              "details",
-              "",
-              n("summary", "", `${label} · ${group.Count} 项`),
-            );
-            for (const name of group.Paths || []) rows.append(sub(name));
-            if (group.Count > (group.Paths?.length || 0))
-              rows.append(sub("仅显示前 50 项。"));
-            checks.append(rows);
-          }
-          checks.append(merge.label);
-          pick.textContent = "选择其他文件夹";
-        } else {
-          checks.append(
-            section(
-              "同步该资料库",
-              sub(
-                c.Published
-                  ? "资料库中的文件将下载到此文件夹。"
-                  : c.Empty
-                    ? "双方均为空，将创建初始空版本。"
-                    : "此文件夹 → 全新资料库。首次同步将导入本地内容。",
-              ),
-            ),
-          );
-          if (!c.Empty) checks.append(consent.label);
-          pick.textContent = "重新选择…";
+          for (const name of group.Paths || []) rows.append(sub(name));
+          if (group.Count > (group.Paths?.length || 0))
+            rows.append(sub("仅显示前 50 项。"));
+          checks.append(rows);
         }
-        refresh();
-      } catch (e) {
-        checks.replaceChildren(n("p", "feedback", errorText(e)));
+        checks.append(merge.label);
         pick.textContent = "选择其他文件夹";
-        refresh();
+      } else {
+        checks.append(
+          section(
+            "同步该资料库",
+            sub(
+              c.Published
+                ? "同步范围内的文件将下载到此文件夹。"
+                : c.Empty
+                  ? "当前范围内没有内容，将创建初始空版本。"
+                  : "此文件夹 → 全新资料库。首次同步仅导入范围内的本地内容。",
+            ),
+          ),
+        );
+        if (!c.Empty) checks.append(consent.label);
+        pick.textContent = "重新选择…";
       }
-    },
-    "",
-  );
+      refresh();
+    } catch (e) {
+      checks.replaceChildren(n("p", "feedback", errorText(e)));
+      pick.textContent = "选择其他文件夹";
+      refresh();
+    }
+  };
   const refresh = () => {
     const d = checks.closest("dialog");
     if (!d) return;
@@ -377,6 +384,7 @@ export async function bindLibrary(l: LibraryView) {
   };
   const body = [
     line("选定的资料库", icon("folder", "blue"), l.Name),
+    selectionField(l, checkFolder),
     line("本地文件夹", location, pick),
     checks,
   ];

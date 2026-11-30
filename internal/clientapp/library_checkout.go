@@ -420,6 +420,7 @@ func downloadCheckoutView(ctx context.Context, options bindOptions, root string)
 func deriveRemotePathsWithRules(ctx context.Context, options bindOptions, root string, downloadBlocks bool, rules syncignore.Rules) ([]checkoutPath, []checkoutPath, error) {
 	paths := make([]checkoutPath, 0)
 	var omitted []checkoutPath
+	filter := newSyncPathFilter(rules)
 	var walk func(string, string, int) error
 	walk = func(id, prefix string, depth int) error {
 		if depth > 256 {
@@ -442,15 +443,21 @@ func deriveRemotePathsWithRules(ctx context.Context, options bindOptions, root s
 				return errors.New("remote path exceeds checkout limit")
 			}
 			value := checkoutPath{path: path, kind: entry.Type, id: entry.ID, mtime: entry.ModifiedAt}
-			if ignoreSyncName(rules, entry.Name) {
+			if filter.excludesEntry(path, entry.Name, entry.Type) {
 				value.unmaterialized = true
 				omitted = append(omitted, value)
 				continue
 			}
 			if entry.Type == "Directory" {
+				start := len(paths)
 				paths = append(paths, value)
 				if err := walk(entry.ID, path, depth+1); err != nil {
 					return err
+				}
+				if len(paths) == start+1 && filter.traversalOnly(path) {
+					paths = paths[:start]
+					value.unmaterialized = true
+					omitted = append(omitted, value)
 				}
 				continue
 			}
