@@ -76,6 +76,7 @@ main.explorer { padding-block: 0 32px; }
 .location > a { display: inline-flex; align-items: center; min-height: var(--control-height); color: var(--quiet); }
 .location > a:hover { color: var(--accent); text-decoration: underline; }
 .location > span { color: var(--quiet); }
+.location > h1 { color: var(--quiet); font-size: inherit; line-height: inherit; letter-spacing: inherit; }
 .mobile-label { display: none; }
 .entry-table { width: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; text-align: left; }
 .entry-table th, .entry-table td { padding: 2px 10px; border-bottom: 1px solid var(--line); }

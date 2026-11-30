@@ -49,29 +49,24 @@ export function libraryDetail(
       page = box("workspace", main, side),
       bar = box("toolbar");
     side.hidden = true;
-    const title = n(
-      "h1",
-      "identity",
-      ...(tab === "文件" ? [] : [icon("folder", "blue")]),
-      l.Name,
-    );
-    main.append(
-      box(
-        "detail-heading",
-        title,
-        ...(tab === "文件" ? [sub("资料库当前版本")] : []),
-      ),
-    );
     if (tab === "文件") main.append(bar);
-    else if (tab === "版本历史")
+    else {
       main.append(
         box(
-          "crumb history-crumb",
-          btn("返回资料库", back, "bare", "home", true),
-          icon("chevron"),
-          tab,
+          "detail-heading",
+          n("h1", "identity", icon("folder", "blue"), l.Name),
         ),
       );
+      if (tab === "版本历史")
+        main.append(
+          box(
+            "crumb history-crumb",
+            btn("返回资料库", back, "bare", "home", true),
+            icon("chevron"),
+            tab,
+          ),
+        );
+    }
     main.append(tabs(detailTabs, tab, select), inside);
     root.replaceChildren(page);
     if (tab === "文件") {

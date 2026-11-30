@@ -129,14 +129,25 @@ export function files(
       }
     }
     layout(grid);
+    const parts = dir === "." ? [] : dir.split("/"),
+      breadcrumb = n("nav", "crumb file-crumb");
+    breadcrumb.setAttribute("aria-label", "资料库路径");
+    [l.Name, ...parts].forEach((name, index) => {
+      if (index) breadcrumb.append(icon("chevron"));
+      if (index === parts.length) {
+        const current = n("strong", "", name);
+        current.setAttribute("aria-current", "location");
+        breadcrumb.append(current);
+      } else {
+        const target = parts.slice(0, index).join("/") || ".";
+        breadcrumb.append(btn(name, () => nav(target, anchor), "bare link"));
+      }
+    });
     bar.replaceChildren(
       dir === "."
         ? btn("返回资料库", back, "", "back", true)
         : btn("上一级", () => nav(parentPath(dir), anchor), "", "back", true),
-      box(
-        "crumb",
-        [l.Name, ...(dir === "." ? [] : dir.split("/"))].join(" / "),
-      ),
+      breadcrumb,
       filter,
       box("segments view-modes", list, tiles),
       info,

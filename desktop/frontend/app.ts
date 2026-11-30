@@ -527,7 +527,6 @@ function libraryPage() {
     );
   if (!view.CatalogFresh)
     pane.append(sub("显示本机记录，远端资料库尚未刷新。"));
-  pane.append(section("近期活动", recent(3)));
   main.replaceChildren(root);
   void fillSummaries(root);
 }

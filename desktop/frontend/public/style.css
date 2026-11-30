@@ -875,6 +875,18 @@ dialog > .actions > button {
   color: var(--sub);
   overflow-wrap: anywhere;
 }
+.file-crumb {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+}
+.file-crumb > .icon {
+  width: 14px;
+}
+.file-crumb > [aria-current] {
+  color: var(--ink);
+}
 .file-cols {
   grid-template-columns: minmax(110px, 1.8fr) 1fr 0.65fr 0.8fr 28px;
 }
@@ -1156,9 +1168,6 @@ dialog.wide {
 }
 .detail-heading {
   margin-bottom: 15px;
-}
-.detail-heading .sub {
-  font-size: 14px;
 }
 .detail-heading > .bare,
 .file-panel-head > .row-menu {
