@@ -28,11 +28,11 @@
   </div>
   <div class="overview-band">
     <section>
-      <h2>{{template "icon" "pulse"}}{{t "服务内存"}}</h2>
-      {{if .Heap.Total}}
-      <dl class="overview-tiles"><div><dt>{{t "已分配堆内存"}}</dt><dd>{{byteSize .Heap.Value}}</dd></div><div><dt>{{t "Go 堆总量"}}</dt><dd>{{byteSize .Heap.Total}}</dd></div></dl>
-      <label class="capacity-bar">{{t "堆内存占比"}} <b>{{.Heap.Percent}}</b><meter min="0" max="{{.Heap.Total}}" value="{{.Heap.Value}}">{{.Heap.Percent}}</meter></label>
-      {{else}}<p>{{t "暂时无法读取内存用量。"}}</p>{{end}}
+      <h2>{{template "icon" "pulse"}}{{t "物理内存"}}</h2>
+      {{if .Memory.Total}}
+      <dl class="overview-tiles"><div><dt>{{t "已用内存"}}</dt><dd>{{byteSize .Memory.Value}}</dd></div><div><dt>{{t "物理内存总量"}}</dt><dd>{{byteSize .Memory.Total}}</dd></div></dl>
+      <label class="capacity-bar">{{t "内存使用率"}} <b>{{.Memory.Percent}}</b><meter min="0" max="{{.Memory.Total}}" value="{{.Memory.Value}}">{{.Memory.Percent}}</meter></label>
+      {{else}}<p>{{t "未知"}}</p>{{end}}
     </section>
     <section>
       <h2>{{template "icon" "server"}}{{t "磁盘空间"}}</h2>

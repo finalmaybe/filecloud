@@ -13,7 +13,7 @@ type overviewPage struct {
 	CPUs                               int
 	Build                              Build
 	Ready                              bool
-	Heap, Disk                         capacityReading
+	Memory, Disk                       capacityReading
 	Database                           sql.DBStats
 	SQLiteVersion                      string
 }
@@ -34,9 +34,7 @@ func (c *console) overview(w http.ResponseWriter, r *http.Request, who identity)
 		data.Section = "status"
 		data.Ready = c.Store.CheckReady(r.Context()) == nil
 		data.CPUs = runtime.NumCPU()
-		var mem runtime.MemStats
-		runtime.ReadMemStats(&mem)
-		data.Heap = capacityReading{Value: mem.HeapAlloc, Total: mem.HeapSys}
+		data.Memory = readPhysicalMemory(r.Context())
 		if free, total, err := c.Store.DiskCapacity(); err == nil {
 			data.Disk = capacityReading{Value: free, Total: total}
 		}
@@ -45,6 +43,13 @@ func (c *console) overview(w http.ResponseWriter, r *http.Request, who identity)
 }
 
 type capacityReading struct{ Value, Total uint64 }
+
+func physicalMemoryFromAvailable(total, available uint64) capacityReading {
+	if total == 0 || available > total {
+		return capacityReading{}
+	}
+	return capacityReading{Value: total - available, Total: total}
+}
 
 func (r capacityReading) Percent() string {
 	return fmt.Sprintf("%.1f%%", 100*float64(r.Value)/float64(r.Total))
