@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/mingming-cn/filecloud/internal/object"
+	"github.com/mingming-cn/filecloud/internal/testutil/pgtest"
 )
 
 const (
@@ -199,7 +200,7 @@ func TestGarbageCollectorRejectsInvalidOptionsBeforeDeletion(t *testing.T) {
 func newGarbageCollectionFixture(t *testing.T) (string, map[string][]byte, map[string][]byte) {
 	t.Helper()
 	dataDir := filepath.Join(t.TempDir(), "data")
-	if err := Init(t.Context(), dataDir); err != nil {
+	if err := InitWithBackend(t.Context(), dataDir, pgtest.Backend(t)); err != nil {
 		t.Fatalf("Init: %v", err)
 	}
 	store, err := OpenForServe(t.Context(), dataDir)

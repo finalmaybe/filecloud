@@ -23,7 +23,7 @@ func (s *Store) SetHistoryConcurrency(ctx context.Context, limits HistoryConcurr
 	if limits.Global < 1 || limits.Global > MaxSavedHistoryConcurrency || limits.User < 1 || limits.User > MaxSavedHistoryConcurrency {
 		return ErrInvalidHistoryConcurrency
 	}
-	result, err := s.db.ExecContext(ctx, `UPDATE server_settings SET history_global_capacity=?, history_user_capacity=? WHERE id=1`, limits.Global, limits.User)
+	result, err := s.execMetadataWrite(ctx, `UPDATE server_settings SET history_global_capacity=$1, history_user_capacity=$2 WHERE id=1`, limits.Global, limits.User)
 	if err != nil {
 		return err
 	}

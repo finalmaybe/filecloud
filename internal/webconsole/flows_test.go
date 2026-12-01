@@ -17,6 +17,7 @@ import (
 	"github.com/mingming-cn/filecloud/internal/auth"
 	"github.com/mingming-cn/filecloud/internal/library"
 	"github.com/mingming-cn/filecloud/internal/storage"
+	"github.com/mingming-cn/filecloud/internal/testutil/pgtest"
 	"github.com/mingming-cn/filecloud/internal/webconsole"
 )
 
@@ -43,7 +44,7 @@ func newFixture(t *testing.T) *fixture {
 func newFixtureWithPassword(t *testing.T, password string) *fixture {
 	t.Helper()
 	d := filepath.Join(t.TempDir(), "data")
-	if err := storage.Init(t.Context(), d); err != nil {
+	if err := storage.InitWithBackend(t.Context(), d, pgtest.Backend(t)); err != nil {
 		t.Fatal(err)
 	}
 	db, err := storage.OpenForServe(t.Context(), d)

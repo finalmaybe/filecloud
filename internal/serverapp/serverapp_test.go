@@ -2,6 +2,7 @@ package serverapp
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -146,6 +147,24 @@ func TestServerSafetyDefaults(t *testing.T) {
 	}
 	if _requestReadPeriod != 30*time.Second || _shutdownPeriod != 5*time.Second {
 		t.Fatalf("request/shutdown defaults = %s/%s, want 30s/5s", _requestReadPeriod, _shutdownPeriod)
+	}
+}
+
+func TestOwnershipLossAbortsRequestsDuringGracefulShutdown(t *testing.T) {
+	parent, shutdown := context.WithCancel(t.Context())
+	lost := make(chan struct{})
+	service, requests, release := serveContexts(parent, lost)
+	defer release()
+	shutdown()
+	<-service.Done()
+	if requests.Err() != nil {
+		t.Fatal("ordinary shutdown did not drain requests")
+	}
+	close(lost)
+	select {
+	case <-requests.Done():
+	case <-time.After(time.Second):
+		t.Fatal("ownership loss did not cancel draining requests")
 	}
 }
 

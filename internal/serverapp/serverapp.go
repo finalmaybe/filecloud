@@ -82,13 +82,14 @@ func runInit(ctx context.Context, program string, args []string, stderr io.Write
 	flags := flag.NewFlagSet("init", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	dataDir := flags.String("data-dir", "", "Filecloud data directory")
+	backend := flags.String("metadata-backend", "", "Metadata backend for a new instance: sqlite (default) or postgres")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if *dataDir == "" || flags.NArg() != 0 {
-		return fmt.Errorf("usage: %s init --data-dir path", program)
+		return fmt.Errorf("usage: %s init --data-dir path [--metadata-backend sqlite|postgres]", program)
 	}
-	return storage.Init(ctx, *dataDir)
+	return storage.InitWithBackend(ctx, *dataDir, *backend)
 }
 
 func runServe(ctx context.Context, program string, args []string, stdout, stderr io.Writer, build BuildInfo) error {
@@ -408,6 +409,10 @@ func serve(ctx context.Context, schedule gcSchedule, confirmHistory string, defa
 	}
 	defer func() { retErr = errors.Join(retErr, store.Close()) }()
 
+	lost := store.OwnershipLost()
+	ctx, requestCtx, release := serveContexts(ctx, lost)
+	defer release()
+
 	previous, err := store.Defaults(ctx)
 	if err != nil {
 		return err
@@ -494,6 +499,7 @@ func serve(ctx context.Context, schedule gcSchedule, confirmHistory string, defa
 	requests := newRequestTracker(root)
 	server := &http.Server{
 		Handler: requests, ErrorLog: log.New(opslog.RedactedWriter(logger, "serve", "", "http_server"), "", 0),
+		BaseContext:       func(net.Listener) context.Context { return requestCtx },
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       _requestReadPeriod,
 	}
@@ -533,5 +539,28 @@ func serve(ctx context.Context, schedule gcSchedule, confirmHistory string, defa
 	if !errors.Is(serveErr, http.ErrServerClosed) {
 		return fmt.Errorf("serve http: %w", serveErr)
 	}
-	return nil
+	select {
+	case <-lost:
+		return errors.New("metadata database ownership lost")
+	default:
+		return nil
+	}
+}
+
+// Normal shutdown drains in-flight requests. Loss of database ownership aborts
+// them, including when the signal to drain arrived first.
+func serveContexts(parent context.Context, lost <-chan struct{}) (service, requests context.Context, release func()) {
+	service, stopService := context.WithCancel(parent)
+	requests, abortRequests := context.WithCancel(context.WithoutCancel(parent))
+	if lost != nil {
+		go func() {
+			select {
+			case <-lost:
+				abortRequests()
+				stopService()
+			case <-requests.Done():
+			}
+		}()
+	}
+	return service, requests, func() { abortRequests(); stopService() }
 }

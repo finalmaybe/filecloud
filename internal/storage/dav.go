@@ -25,12 +25,12 @@ var ErrDAVCondition = errors.New("DAV condition changed")
 
 func (s *Store) WebDAVEnabled(ctx context.Context) (bool, error) {
 	var enabled bool
-	err := s.db.QueryRowContext(ctx, `SELECT webdav_enabled FROM server_settings WHERE id=1`).Scan(&enabled)
+	err := s.db.QueryRowContext(ctx, `SELECT webdav_enabled<>0 FROM server_settings WHERE id=1`).Scan(&enabled)
 	return enabled, err
 }
 
 func (s *Store) SetWebDAVEnabled(ctx context.Context, enabled bool) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE server_settings SET webdav_enabled=? WHERE id=1`, enabled)
+	_, err := s.execMetadataWrite(ctx, `UPDATE server_settings SET webdav_enabled=$1 WHERE id=1`, metadataFlag(enabled))
 	return err
 }
 
@@ -45,7 +45,7 @@ func (s *Store) CreateDAVCredential(ctx context.Context, owner, lib, id, name st
 		return "", err
 	}
 	hash := sha256.Sum256([]byte(secret))
-	_, err = s.db.ExecContext(ctx, `INSERT INTO dav_credentials(id,owner,library,name,secret,created,expires) VALUES(?,?,?,?,?,?,?)`, id, owner, lib, name, hash[:], now.Unix(), now.AddDate(1, 0, 0).Unix())
+	_, err = s.execMetadataWrite(ctx, `INSERT INTO dav_credentials(id,owner,library,name,secret,created,expires) VALUES($1,$2,$3,$4,$5,$6,$7)`, id, owner, lib, s.metadataName(name), hash[:], now.Unix(), now.AddDate(1, 0, 0).Unix())
 	if err != nil {
 		return "", err
 	}
@@ -75,7 +75,7 @@ func newDAVPassword() (string, error) {
 }
 
 func (s *Store) DAVCredentials(ctx context.Context, owner, lib string) ([]DAVCredential, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,name,created,expires FROM dav_credentials WHERE owner=? AND library=? AND revoked=0 ORDER BY created DESC,id`, owner, lib)
+	rows, err := s.db.QueryContext(ctx, `SELECT id,name,created,expires FROM dav_credentials WHERE owner=$1 AND library=$2 AND revoked=0 ORDER BY created DESC,id`, owner, lib)
 	if err != nil {
 		return nil, err
 	}
@@ -95,14 +95,14 @@ func (s *Store) DAVCredentials(ctx context.Context, owner, lib string) ([]DAVCre
 func (s *Store) AuthenticateDAV(ctx context.Context, id, secret string, now time.Time) (DAVCredential, error) {
 	c := DAVCredential{ID: id}
 	hash := sha256.Sum256([]byte(secret))
-	err := s.db.QueryRowContext(ctx, `SELECT owner,library FROM dav_credentials WHERE id=? AND secret=? AND revoked=0 AND expires>?`, id, hash[:], now.Unix()).Scan(&c.Owner, &c.Library)
+	err := s.db.QueryRowContext(ctx, `SELECT owner,library FROM dav_credentials WHERE id=$1 AND secret=$2 AND revoked=0 AND expires>$3`, id, hash[:], now.Unix()).Scan(&c.Owner, &c.Library)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = ErrSessionNotFound
 	}
 	return c, err
 }
 func (s *Store) RevokeDAV(ctx context.Context, owner, lib, id string) error {
-	r, err := s.db.ExecContext(ctx, `UPDATE dav_credentials SET revoked=1 WHERE owner=? AND library=? AND id=?`, owner, lib, id)
+	r, err := s.execMetadataWrite(ctx, `UPDATE dav_credentials SET revoked=1 WHERE owner=$1 AND library=$2 AND id=$3`, owner, lib, id)
 	if err != nil {
 		return err
 	}
@@ -143,7 +143,7 @@ type lockQuery interface {
 }
 
 func davLocks(ctx context.Context, q lockQuery, owner, lib string, now time.Time) ([]DAVLock, error) {
-	rows, err := q.QueryContext(ctx, `SELECT l.token,l.credential,l.path,l.deep,l.expires FROM dav_locks l JOIN dav_credentials c ON c.id=l.credential WHERE c.owner=? AND c.library=? AND c.revoked=0 AND c.expires>? AND l.expires>?`, owner, lib, now.Unix(), now.Unix())
+	rows, err := q.QueryContext(ctx, `SELECT l.token,l.credential,l.path,l.deep<>0,l.expires FROM dav_locks l JOIN dav_credentials c ON c.id=l.credential WHERE c.owner=$1 AND c.library=$2 AND c.revoked=0 AND c.expires>$3 AND l.expires>$3`, owner, lib, now.Unix())
 	if err != nil {
 		return nil, err
 	}
@@ -164,7 +164,7 @@ func davLocks(ctx context.Context, q lockQuery, owner, lib string, now time.Time
 func (d DAVChange) apply(ctx context.Context, tx *sql.Tx, owner, lib string, now time.Time) error {
 	if d.Credential != "" {
 		var active bool
-		err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM dav_credentials WHERE id=? AND owner=? AND library=? AND revoked=0 AND expires>?)`, d.Credential, owner, lib, now.Unix()).Scan(&active)
+		err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM dav_credentials WHERE id=$1 AND owner=$2 AND library=$3 AND revoked=0 AND expires>$4)`, d.Credential, owner, lib, now.Unix()).Scan(&active)
 		if err != nil {
 			return err
 		}
@@ -197,7 +197,7 @@ func (d DAVChange) apply(ctx context.Context, tx *sql.Tx, owner, lib string, now
 		}
 	}
 	for _, token := range d.Drop {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM dav_locks WHERE token=? AND credential=?`, token, d.Credential); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM dav_locks WHERE token=$1 AND credential=$2`, token, d.Credential); err != nil {
 			return err
 		}
 	}
@@ -205,21 +205,21 @@ func (d DAVChange) apply(ctx context.Context, tx *sql.Tx, owner, lib string, now
 		if !live[l.Token] && len(locks) >= 128 {
 			return ErrUploadRateLimited
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM dav_locks WHERE credential=? AND expires<=?`, d.Credential, now.Unix()); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM dav_locks WHERE credential=$1 AND expires<=$2`, d.Credential, now.Unix()); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO dav_locks(token,credential,path,deep,expires) VALUES(?,?,?,?,?) ON CONFLICT(token) DO UPDATE SET expires=excluded.expires`, l.Token, d.Credential, l.Path, l.Deep, l.Expires)
+		_, err = tx.ExecContext(ctx, `INSERT INTO dav_locks(token,credential,path,deep,expires) VALUES($1,$2,$3,$4,$5) ON CONFLICT(token) DO UPDATE SET expires=excluded.expires`, l.Token, d.Credential, l.Path, metadataFlag(l.Deep), l.Expires)
 	}
 	return err
 }
 
 func (s *Store) ApplyDAV(ctx context.Context, lib Library, d DAVChange, now time.Time) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := beginMetadataWrite(ctx, s.db)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	r, err := tx.ExecContext(ctx, `UPDATE libraries SET head_version=head_version WHERE owner_user_id=? AND id=? AND head_version=?`, lib.OwnerUserID, lib.ID, lib.HeadVersion)
+	r, err := tx.ExecContext(ctx, `UPDATE libraries SET head_version=head_version WHERE owner_user_id=$1 AND id=$2 AND head_version=$3`, lib.OwnerUserID, lib.ID, lib.HeadVersion)
 	if err != nil {
 		return err
 	}

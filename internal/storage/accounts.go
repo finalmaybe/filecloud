@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
 	"modernc.org/sqlite"
@@ -73,8 +74,8 @@ func (s *Store) DeleteAccount(ctx context.Context, id string, libraryCount int) 
 	if !validObjectScopeID(id) || !filepath.IsLocal(id) {
 		return ErrUserNotFound
 	}
-	result, err := s.db.ExecContext(ctx, `DELETE FROM users WHERE id=?
-		AND (SELECT COUNT(*) FROM libraries WHERE owner_user_id=users.id)=?`, id, libraryCount)
+	result, err := s.execMetadataWrite(ctx, `DELETE FROM users WHERE id=$1
+		AND (SELECT COUNT(*) FROM libraries WHERE owner_user_id=users.id)=$2`, id, libraryCount)
 	if err != nil {
 		return fmt.Errorf("delete account: %w", err)
 	}
@@ -85,7 +86,7 @@ func (s *Store) DeleteAccount(ctx context.Context, id string, libraryCount int) 
 	if n == 0 {
 		return ErrAccountChanged
 	}
-	// Unlink only after SQLite commits: a failed cascade must leave live files intact.
+	// Unlink only after the database commits: a failed cascade must leave live files intact.
 	if err := os.RemoveAll(filepath.Join(s.objectsDir, id)); err != nil {
 		return errors.Join(ErrAccountCleanup, err)
 	}
@@ -101,10 +102,10 @@ func CanonicalUsername(username string) (display, key string) {
 // CreateUser inserts a locally managed user.
 func (s *Store) CreateUser(ctx context.Context, user User, now time.Time) error {
 	display, key := CanonicalUsername(user.Username)
-	_, err := s.db.ExecContext(ctx, `
+	_, err := s.execMetadataWrite(ctx, `
 		INSERT INTO users(id, username, username_key, password_hash, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?)`,
-		user.ID, display, key, user.PasswordHash, formatTime(now), formatTime(now))
+		VALUES ($1, $2, $3, $4, $5, $6)`,
+		user.ID, s.metadataName(display), s.metadataName(key), user.PasswordHash, formatTime(now), formatTime(now))
 	if err != nil {
 		if isUsernameConflict(err) {
 			return ErrUsernameExists
@@ -115,6 +116,9 @@ func (s *Store) CreateUser(ctx context.Context, user User, now time.Time) error 
 }
 
 func isUsernameConflict(err error) bool {
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
+		return pgErr.Code == "23505" && pgErr.ConstraintName == "users_username_key_key"
+	}
 	sqliteErr, ok := errors.AsType[*sqlite.Error](err)
 	return ok && sqliteErr.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE
 }
@@ -122,8 +126,8 @@ func isUsernameConflict(err error) bool {
 // RenameUser changes the login username without changing the account's ID or sessions.
 func (s *Store) RenameUser(ctx context.Context, userID, username string, now time.Time) error {
 	display, key := CanonicalUsername(username)
-	result, err := s.db.ExecContext(ctx, `UPDATE users SET username = ?, username_key = ?, updated_at = ? WHERE id = ?`,
-		display, key, formatTime(now), userID)
+	result, err := s.execMetadataWrite(ctx, `UPDATE users SET username = $1, username_key = $2, updated_at = $3 WHERE id = $4`,
+		s.metadataName(display), s.metadataName(key), formatTime(now), userID)
 	if isUsernameConflict(err) {
 		return ErrUsernameExists
 	}
@@ -144,16 +148,16 @@ func (s *Store) RenameUser(ctx context.Context, userID, username string, now tim
 func (s *Store) ResetPassword(ctx context.Context, username, passwordHash string, now time.Time) error {
 	_, key := CanonicalUsername(username)
 	return s.updateAccountAndRevokeSessions(ctx, now, `
-		UPDATE users SET password_hash = ?, updated_at = ?, totp_pending = NULL, totp_pending_until = 0
-		WHERE username_key = ? RETURNING id`,
-		passwordHash, formatTime(now), key)
+		UPDATE users SET password_hash = $1, updated_at = $2, totp_pending = NULL, totp_pending_until = 0
+		WHERE username_key = $3 RETURNING id`,
+		passwordHash, formatTime(now), s.metadataName(key))
 }
 
 // ChangePassword updates the authenticated account only while its verified hash is current.
 func (s *Store) ChangePassword(ctx context.Context, verified User, passwordHash string, now time.Time) error {
 	err := s.updateAccountAndRevokeSessions(ctx, now, `
-		UPDATE users SET password_hash = ?, updated_at = ?, totp_pending = NULL, totp_pending_until = 0
-		WHERE id = ? AND password_hash = ? RETURNING id`,
+		UPDATE users SET password_hash = $1, updated_at = $2, totp_pending = NULL, totp_pending_until = 0
+		WHERE id = $3 AND password_hash = $4 RETURNING id`,
 		passwordHash, formatTime(now), verified.ID, verified.PasswordHash)
 	if errors.Is(err, ErrUserNotFound) {
 		return ErrPasswordChanged
@@ -162,7 +166,7 @@ func (s *Store) ChangePassword(ctx context.Context, verified User, passwordHash 
 }
 
 func (s *Store) updateAccountAndRevokeSessions(ctx context.Context, now time.Time, update string, args ...any) (retErr error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := beginMetadataWrite(ctx, s.db)
 	if err != nil {
 		return fmt.Errorf("begin account security update: %w", err)
 	}
@@ -193,7 +197,7 @@ func updateAccountAndRevokeSessionsTx(ctx context.Context, tx *sql.Tx, now time.
 		return fmt.Errorf("update account security: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `
-		UPDATE access_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`,
+		UPDATE access_tokens SET revoked_at = $1 WHERE user_id = $2 AND revoked_at IS NULL`,
 		formatTime(now), userID); err != nil {
 		return fmt.Errorf("revoke sessions after account security update: %w", err)
 	}
@@ -204,13 +208,13 @@ func updateAccountAndRevokeSessionsTx(ctx context.Context, tx *sql.Tx, now time.
 func (s *Store) FindUserByUsername(ctx context.Context, username string) (User, error) {
 	_, key := CanonicalUsername(username)
 	return scanUser(s.db.QueryRowContext(ctx,
-		"SELECT id, username, password_hash FROM users WHERE username_key = ?", key))
+		"SELECT id, username, password_hash FROM users WHERE username_key = $1", s.metadataName(key)))
 }
 
 // FindUserByID returns the authentication data for a stable account ID.
 func (s *Store) FindUserByID(ctx context.Context, userID string) (User, error) {
 	return scanUser(s.db.QueryRowContext(ctx,
-		"SELECT id, username, password_hash FROM users WHERE id = ?", userID))
+		"SELECT id, username, password_hash FROM users WHERE id = $1", userID))
 }
 
 func scanUser(row *sql.Row) (User, error) {
@@ -227,9 +231,9 @@ func scanUser(row *sql.Row) (User, error) {
 
 // CreateSession persists only the access token hash.
 func (s *Store) CreateSession(ctx context.Context, userID string, tokenHash [sha256.Size]byte, deviceName string, now, expiresAt time.Time) error {
-	_, err := s.db.ExecContext(ctx, `
+	_, err := s.execMetadataWrite(ctx, `
 		INSERT INTO access_tokens(user_id, token_hash, device_name, created_at, expires_at)
-		VALUES (?, ?, ?, ?, ?)`, userID, tokenHash[:], deviceName, formatTime(now), formatTime(expiresAt))
+		VALUES ($1, $2, $3, $4, $5)`, userID, tokenHash[:], s.metadataName(deviceName), formatTime(now), formatTime(expiresAt))
 	if err != nil {
 		return fmt.Errorf("create session: %w", err)
 	}
@@ -238,9 +242,9 @@ func (s *Store) CreateSession(ctx context.Context, userID string, tokenHash [sha
 
 // CreateVerifiedSession stores the token only while the password is current and TOTP is disabled.
 func (s *Store) CreateVerifiedSession(ctx context.Context, user User, tokenHash [sha256.Size]byte, device string, now, expires time.Time) error {
-	res, err := s.db.ExecContext(ctx, `INSERT INTO access_tokens(user_id,token_hash,device_name,created_at,expires_at)
-		SELECT id,?,?,?,? FROM users WHERE id=? AND password_hash=? AND totp_secret IS NULL`,
-		tokenHash[:], device, formatTime(now), formatTime(expires), user.ID, user.PasswordHash)
+	res, err := s.execMetadataWrite(ctx, `INSERT INTO access_tokens(user_id,token_hash,device_name,created_at,expires_at)
+		SELECT id,$1,$2,$3,$4 FROM users WHERE id=$5 AND password_hash=$6 AND totp_secret IS NULL`,
+		tokenHash[:], s.metadataName(device), formatTime(now), formatTime(expires), user.ID, user.PasswordHash)
 	return requireAffectedRow(res, err, ErrSessionNotFound)
 }
 
@@ -249,7 +253,7 @@ func (s *Store) FindActiveSession(ctx context.Context, tokenHash [sha256.Size]by
 	var userID string
 	err := s.db.QueryRowContext(ctx, `
 		SELECT user_id FROM access_tokens
-		WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > ?`,
+		WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > $2`,
 		tokenHash[:], formatTime(now)).Scan(&userID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrSessionNotFound
@@ -262,9 +266,9 @@ func (s *Store) FindActiveSession(ctx context.Context, tokenHash [sha256.Size]by
 
 // RevokeSession revokes an active, unexpired token. It returns false uniformly otherwise.
 func (s *Store) RevokeSession(ctx context.Context, tokenHash [sha256.Size]byte, now time.Time) (bool, error) {
-	result, err := s.db.ExecContext(ctx, `
-		UPDATE access_tokens SET revoked_at = ?
-		WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > ?`,
+	result, err := s.execMetadataWrite(ctx, `
+		UPDATE access_tokens SET revoked_at = $1
+		WHERE token_hash = $2 AND revoked_at IS NULL AND expires_at > $3`,
 		formatTime(now), tokenHash[:], formatTime(now))
 	if err != nil {
 		return false, fmt.Errorf("revoke session: %w", err)

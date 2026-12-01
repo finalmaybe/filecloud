@@ -1,0 +1,33 @@
+name: PostgreSQL metadata contracts
+
+on:
+  pull_request:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  postgres-16:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Run integration tests with PostgreSQL 16
+        shell: bash
+        run: |
+          set -euo pipefail
+          export FILECLOUD_TEST_POSTGRES_SOCKET="$RUNNER_TEMP/fc-pg"
+          mkdir -p "$FILECLOUD_TEST_POSTGRES_SOCKET"
+          cid=$(docker run -d --network none -e POSTGRES_HOST_AUTH_METHOD=trust \
+            -v "$FILECLOUD_TEST_POSTGRES_SOCKET:/var/run/postgresql" postgres:16-alpine -c listen_addresses='')
+          trap 'docker rm -fv "$cid" >/dev/null' EXIT
+          # During initdb the image runs a temporary postmaster before exec'ing its final server.
+          for _ in {1..60}; do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = postgres && pg_isready -U postgres'; then break; fi
+            sleep 1
+          done
+          ./scripts/acceptance-postgres.sh

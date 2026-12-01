@@ -15,7 +15,7 @@ type overviewPage struct {
 	Ready                              bool
 	Memory, Disk                       capacityReading
 	Database                           sql.DBStats
-	SQLiteVersion                      string
+	Engine, EngineVersion              string
 }
 
 func (c *console) overview(w http.ResponseWriter, r *http.Request, who identity) {
@@ -23,11 +23,11 @@ func (c *console) overview(w http.ResponseWriter, r *http.Request, who identity)
 	switch r.URL.Query().Get("section") {
 	case "database":
 		data.Section = "database"
-		db := c.Store.DB()
-		if err := db.QueryRowContext(r.Context(), `SELECT sqlite_version()`).Scan(&data.SQLiteVersion); err != nil {
-			data.SQLiteVersion = c.locale(r).text("未知")
+		var err error
+		data.Engine, data.EngineVersion, data.Database, err = c.Store.DatabaseInfo(r.Context())
+		if err != nil {
+			data.EngineVersion = c.locale(r).text("未知")
 		}
-		data.Database = db.Stats()
 	case "build":
 		data.Section = "build"
 	default:

@@ -9,6 +9,9 @@ permissions:
   contents: read
 
 jobs:
+  acceptance-postgres:
+    uses: ./.github/workflows/postgres.yml
+
   acceptance-1b:
     name: 1B acceptance (${{ matrix.goos }})
     strategy:
@@ -50,7 +53,7 @@ jobs:
 
   build:
     name: Build and smoke test (${{ matrix.goos }})
-    needs: [acceptance-1b, acceptance-1c]
+    needs: [acceptance-1b, acceptance-1c, acceptance-postgres]
     strategy:
       fail-fast: false
       matrix:

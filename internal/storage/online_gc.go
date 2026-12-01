@@ -16,7 +16,7 @@ const transferQuietPeriod = 5 * time.Minute
 
 var errGCYield = errors.New("online GC yielded to library activity")
 
-// The registry lock covers lookup/lifetime only, never SQLite or disk I/O.
+// The registry lock covers lookup/lifetime only, never database or disk I/O.
 type gcActivities struct {
 	mu    sync.Mutex
 	gates map[gcScope]*gcGate

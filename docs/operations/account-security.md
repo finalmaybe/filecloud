@@ -45,7 +45,7 @@ Recovery signs the affected account out of all web, CLI, and desktop sessions. I
 filecloud-server user reset-totp --data-dir "$DATA_DIR" --username alice
 ```
 
-设置密钥只由自己的 Filecloud 实例生成和显示，未使用外部二维码服务。生产环境请使用 HTTPS，并避免在反向代理、遥测或浏览器调试中记录认证请求或响应正文。服务端必须能读取密钥才能验证验证码；把数据目录（含 SQLite）和备份视为敏感凭据，仅授权服务帐号与受信任运维人员访问。
+设置密钥只由自己的 Filecloud 实例生成和显示，未使用外部二维码服务。生产环境请使用 HTTPS，并避免在反向代理、遥测或浏览器调试中记录认证请求或响应正文。服务端必须能读取密钥才能验证验证码；把数据目录、使用的元数据库（SQLite 或 PostgreSQL）及其备份视为敏感凭据，仅授权服务帐号与受信任运维人员访问。
 
 ## English
 
@@ -58,4 +58,4 @@ In the web console, open **Avatar → User settings**, then select **Account sec
 
 Each code time step can be used only once. After confirming setup, signing in, or confirming online recovery, wait for a fresh code. Enable automatic time synchronization on the authenticator device and server; Filecloud allows a one-step (30-second) difference. Each account can submit at most five nonempty codes in five minutes, including successes and failures. The password is checked first. If throttled, wait up to five minutes before retrying.
 
-Your own Filecloud instance generates and shows the setup key; there is no external QR service. Use HTTPS in production, and never record authentication request or response bodies in proxies, telemetry, or browser debugging. The server needs readable keys to check codes. Treat the data directory (including SQLite) and its backups as sensitive credentials and restrict access to the service account and trusted operators.
+Your own Filecloud instance generates and shows the setup key; there is no external QR service. Use HTTPS in production, and never record authentication request or response bodies in proxies, telemetry, or browser debugging. The server needs readable keys to check codes. Treat the data directory, the metadata database (SQLite or PostgreSQL), and their backups as sensitive credentials and restrict access to the service account and trusted operators.

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mingming-cn/filecloud/internal/testutil/pgtest"
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 )
@@ -220,7 +221,7 @@ func TestSessionRevocationPersistsAcrossRestart(t *testing.T) {
 func openAccountStore(t *testing.T) *Store {
 	t.Helper()
 	dataDir := filepath.Join(t.TempDir(), "data")
-	if err := Init(t.Context(), dataDir); err != nil {
+	if err := InitWithBackend(t.Context(), dataDir, pgtest.Backend(t)); err != nil {
 		t.Fatalf("Init: %v", err)
 	}
 	store, err := OpenForServe(t.Context(), dataDir)

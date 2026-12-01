@@ -35,7 +35,7 @@ func (s *Store) PreviewRetention(ctx context.Context, l Library, next Retention,
 	if days < 0 || (previous >= 0 && days >= previous) {
 		return out, nil
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT p.commit_id,p.published_at,p.commit_id<>l.head_commit_id AND p.published_at+86400*?<=? `+expiryFrom+` WHERE p.owner_user_id=? AND p.library_id=? AND NOT (`+expiredPredicate+`) ORDER BY p.published_at,p.commit_id`, days, now.Unix(), l.OwnerUserID, l.ID, now.Unix())
+	rows, err := s.db.QueryContext(ctx, `SELECT p.commit_id,p.published_at,p.commit_id<>l.head_commit_id AND p.published_at+86400*CAST($2 AS BIGINT)<=$1 `+expiryFrom+` WHERE p.owner_user_id=$3 AND p.library_id=$4 AND NOT (`+expiredPredicate+`) ORDER BY p.published_at,p.commit_id`, now.Unix(), days, l.OwnerUserID, l.ID)
 	if err != nil {
 		return out, err
 	}
@@ -64,7 +64,7 @@ func (s *Store) PreviewRetention(ctx context.Context, l Library, next Retention,
 	if err := rows.Err(); err != nil {
 		return out, err
 	}
-	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM trash_content WHERE owner=? AND library=? AND expires_at>? AND restored<>0 AND max(bin_deadline,restored+86400*?)<=?`, l.OwnerUserID, l.ID, now.Unix(), days, now.Unix()).Scan(&out.RestoredRecords)
+	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM trash_content WHERE owner=$1 AND library=$2 AND expires_at>$3 AND restored<>0 AND bin_deadline<=$3 AND restored+86400*CAST($4 AS BIGINT)<=$3`, l.OwnerUserID, l.ID, now.Unix(), days).Scan(&out.RestoredRecords)
 	if err != nil {
 		return out, err
 	}
@@ -92,7 +92,7 @@ func (s *Store) PreviewRetention(ctx context.Context, l Library, next Retention,
 			return out, err
 		}
 	}
-	pins, err := s.db.QueryContext(ctx, `SELECT DISTINCT kind,object_id,restored<>0 AND max(bin_deadline,restored+86400*?)<=? FROM trash_content WHERE owner=? AND library=? AND expires_at>?`, days, now.Unix(), l.OwnerUserID, l.ID, now.Unix())
+	pins, err := s.db.QueryContext(ctx, `SELECT DISTINCT kind,object_id,restored<>0 AND bin_deadline<=$1 AND restored+86400*CAST($2 AS BIGINT)<=$1 FROM trash_content WHERE owner=$3 AND library=$4 AND expires_at>$1`, now.Unix(), days, l.OwnerUserID, l.ID)
 	if err != nil {
 		return out, err
 	}
@@ -180,17 +180,17 @@ func (s *Store) PreviewDefaultHistory(ctx context.Context, days int, now time.Ti
 func (s *Store) SetRetention(ctx context.Context, l Library, next Retention, now time.Time) error {
 	done := s.UseLibrary(l.OwnerUserID, l.ID)
 	defer done()
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := beginMetadataWrite(ctx, s.db)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	if l.HistoryDays != next.HistoryDays {
-		if err := sealExpired(ctx, tx, `l.owner_user_id=? AND l.id=?`, now, l.OwnerUserID, l.ID); err != nil {
+		if err := sealExpired(ctx, tx, `l.owner_user_id=$2 AND l.id=$3`, now, l.OwnerUserID, l.ID); err != nil {
 			return err
 		}
 	}
-	r, err := tx.ExecContext(ctx, `UPDATE libraries SET history_days=?,trash_days=? WHERE owner_user_id=? AND id=? AND head_version=? AND trash_days=? AND history_days=?`, next.HistoryDays, next.TrashDays, l.OwnerUserID, l.ID, l.HeadVersion, l.TrashDays, l.HistoryDays)
+	r, err := tx.ExecContext(ctx, `UPDATE libraries SET history_days=$1,trash_days=$2 WHERE owner_user_id=$3 AND id=$4 AND head_version=$5 AND trash_days=$6 AND history_days=$7`, next.HistoryDays, next.TrashDays, l.OwnerUserID, l.ID, l.HeadVersion, l.TrashDays, l.HistoryDays)
 	if err != nil {
 		return err
 	}

@@ -136,6 +136,8 @@ func metadataMigrations() []migration {
 
 // Store is an open metadata database protected by the data-directory lock.
 type Store struct {
+	backend                string
+	ownership              *postgresOwnership
 	db                     *sql.DB
 	objectsDir             string
 	lock                   *dataLock
@@ -151,49 +153,18 @@ type Store struct {
 }
 
 // Init creates a usable data directory and applies all metadata migrations.
-func Init(ctx context.Context, dataDir string) (retErr error) {
-	if err := os.MkdirAll(dataDir, 0o700); err != nil {
-		return fmt.Errorf("create data directory: %w", err)
-	}
+func Init(ctx context.Context, dataDir string) error {
+	return InitWithBackend(ctx, dataDir, "")
+}
 
-	lock, err := openDataLock(dataDir, true)
+// InitWithBackend initializes or migrates the selected backend. An empty backend
+// reuses the existing layout, or selects SQLite for a new data directory.
+func InitWithBackend(ctx context.Context, dataDir, backend string) error {
+	opened, err := openMetadata(ctx, dataDir, metadataInit, backend, metadataMigrations())
 	if err != nil {
 		return err
 	}
-	defer func() {
-		retErr = errors.Join(retErr, lock.Close())
-	}()
-	if err := lock.exclusive(); err != nil {
-		return err
-	}
-	if err := os.Chmod(dataDir, 0o700); err != nil {
-		return fmt.Errorf("secure data directory: %w", err)
-	}
-	if err := os.Chmod(filepath.Join(dataDir, _lockName), 0o600); err != nil {
-		return fmt.Errorf("secure data-directory lock: %w", err)
-	}
-
-	if err := ensureLayout(dataDir, syncDirectory); err != nil {
-		return err
-	}
-	databasePath := filepath.Join(dataDir, _databaseName)
-	if err := os.Chmod(databasePath, 0o600); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("secure metadata database: %w", err)
-	}
-	db, err := openDB(databasePath)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		retErr = errors.Join(retErr, db.Close())
-	}()
-	if err := os.Chmod(databasePath, 0o600); err != nil {
-		return fmt.Errorf("secure metadata database: %w", err)
-	}
-	if err := migrateWithEnvironment(ctx, db, metadataMigrations(), migrationEnvironment{objectsDir: filepath.Join(dataDir, _objectsName)}); err != nil {
-		return err
-	}
-	return nil
+	return opened.close()
 }
 
 // OpenForServe migrates an initialized data directory and retains its lock.
@@ -207,39 +178,18 @@ func OpenForAdmin(ctx context.Context, dataDir string) (*Store, error) {
 }
 
 func openForServe(ctx context.Context, dataDir string, migrations []migration) (*Store, error) {
-	info, err := os.Stat(dataDir)
-	if err != nil {
-		return nil, fmt.Errorf("open data directory: %w", err)
-	}
-	if !info.IsDir() {
-		return nil, errors.New("data directory is not a directory")
-	}
-
-	lock, err := openDataLock(dataDir, false)
+	opened, err := openMetadata(ctx, dataDir, metadataServe, "", migrations)
 	if err != nil {
 		return nil, err
 	}
-	if err := lock.exclusive(); err != nil {
-		return nil, errors.Join(err, lock.Close())
-	}
-
-	if err := ensureLayout(dataDir, syncDirectory); err != nil {
-		return nil, errors.Join(err, lock.Close())
-	}
-	db, err := openDB(filepath.Join(dataDir, _databaseName))
-	if err != nil {
-		return nil, errors.Join(err, lock.Close())
-	}
-	if err := migrateWithEnvironment(ctx, db, migrations, migrationEnvironment{objectsDir: filepath.Join(dataDir, _objectsName)}); err != nil {
-		return nil, errors.Join(err, db.Close(), lock.Close())
-	}
 	// Online GC coordinates with requests in this process. Keep exclusive ownership
 	// of the directory until Close, including while the scheduler is disabled.
-
 	return &Store{
-		db:                  db,
+		backend:             opened.backend,
+		ownership:           opened.ownership,
+		db:                  opened.db,
 		objectsDir:          filepath.Join(dataDir, _objectsName),
-		lock:                lock,
+		lock:                opened.lock,
 		objectLocks:         make(map[string]*objectPublication),
 		syncObjectDirectory: syncDirectory,
 		upload: uploadState{
@@ -247,6 +197,29 @@ func openForServe(ctx context.Context, dataDir string, migrations []migration) (
 			users:  make(map[string]int),
 		},
 	}, nil
+}
+
+// OwnershipLost closes when the PostgreSQL ownership session fails. For SQLite
+// it returns nil; normal Store closure does not signal ownership loss.
+func (s *Store) OwnershipLost() <-chan struct{} {
+	if s.ownership == nil {
+		return nil
+	}
+	return s.ownership.lost.Done()
+}
+
+// DatabaseInfo reports the metadata engine, server version and work-pool statistics.
+func (s *Store) DatabaseInfo(ctx context.Context) (engine, version string, stats sql.DBStats, err error) {
+	query := "SELECT sqlite_version()"
+	engine = "SQLite"
+	if s.backend == _metadataPostgres {
+		query = "SHOW server_version"
+		engine = "PostgreSQL"
+	}
+	if err := s.db.QueryRowContext(ctx, query).Scan(&version); err != nil {
+		return engine, "", s.db.Stats(), fmt.Errorf("read metadata database version: %w", err)
+	}
+	return engine, version, s.db.Stats(), nil
 }
 
 // DB returns the metadata database used by readiness checks.
@@ -269,6 +242,14 @@ func (s *Store) CheckReady(ctx context.Context) error {
 	if err := s.lock.check(); err != nil {
 		return fmt.Errorf("check data-directory lock: %w", err)
 	}
+	if s.ownership != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, _postgresOwnershipTimeout)
+		defer cancel()
+		if err := s.ownership.check(ctx); err != nil {
+			return err
+		}
+	}
 	var version int
 	if err := s.db.QueryRowContext(ctx,
 		"SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 1").Scan(&version); err != nil {
@@ -282,7 +263,10 @@ func (s *Store) CheckReady(ctx context.Context) error {
 	if err := probe.Close(); err != nil {
 		return errors.Join(fmt.Errorf("close object storage probe: %w", err), removeReadyProbe(name))
 	}
-	return removeReadyProbe(name)
+	if err := removeReadyProbe(name); err != nil {
+		return err
+	}
+	return s.ownership.checkAlive()
 }
 
 func removeReadyProbe(name string) error {
@@ -294,7 +278,7 @@ func removeReadyProbe(name string) error {
 
 // Close closes the metadata database and releases the data-directory lock.
 func (s *Store) Close() error {
-	return errors.Join(s.db.Close(), s.lock.Close())
+	return (metadataHandle{db: s.db, ownership: s.ownership, lock: s.lock}).close()
 }
 
 func ensureLayout(dataDir string, syncDir func(string) error) error {
@@ -313,9 +297,9 @@ func ensureLayout(dataDir string, syncDir func(string) error) error {
 	return nil
 }
 
-func openDB(path string) (*sql.DB, error) { return openDBMode(path, "rwc") }
+func openDB(path string) (*sql.DB, error) { return openSQLiteDB(context.Background(), path, "rwc") }
 
-func openDBMode(path, mode string) (*sql.DB, error) {
+func openSQLiteDB(ctx context.Context, path, mode string) (*sql.DB, error) {
 	u := &url.URL{Scheme: "file", Path: sqliteURLPath(path)}
 	query := u.Query()
 	query.Set("mode", mode)
@@ -327,8 +311,12 @@ func openDBMode(path, mode string) (*sql.DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open metadata database: %w", err)
 	}
-	db.SetMaxOpenConns(4)
-	if err := db.Ping(); err != nil {
+	if mode == "ro" {
+		db.SetMaxOpenConns(1)
+	} else {
+		db.SetMaxOpenConns(4)
+	}
+	if err := db.PingContext(ctx); err != nil {
 		return nil, errors.Join(fmt.Errorf("ping metadata database: %w", err), db.Close())
 	}
 	return db, nil

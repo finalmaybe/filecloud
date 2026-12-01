@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -30,6 +29,7 @@ type GarbageCollector struct {
 	db         *sql.DB
 	objectsDir string
 	lock       *dataLock
+	ownership  *postgresOwnership
 	remove     func(string) error
 	syncDir    func(string) error
 	fault      func(string) error
@@ -56,28 +56,15 @@ type GarbageCollectionReport struct {
 
 // OpenGarbageCollector acquires the exclusive data-directory lock before opening metadata or objects.
 func OpenGarbageCollector(ctx context.Context, dataDir string) (*GarbageCollector, error) {
-	lock, err := openDataLock(dataDir, false)
+	opened, err := openMetadata(ctx, dataDir, metadataGC, "", metadataMigrations())
 	if err != nil {
 		return nil, err
 	}
-	if err := lock.exclusive(); err != nil {
-		return nil, errors.Join(err, lock.Close())
-	}
-	info, err := os.Stat(dataDir)
-	if err != nil {
-		return nil, errors.Join(fmt.Errorf("open data directory: %w", err), lock.Close())
-	}
-	if !info.IsDir() {
-		return nil, errors.Join(errors.New("data directory is not a directory"), lock.Close())
-	}
-	db, err := openDBMode(filepath.Join(dataDir, _databaseName), "rw")
-	if err != nil {
-		return nil, errors.Join(err, lock.Close())
-	}
 	return &GarbageCollector{
-		db:         db,
+		db:         opened.db,
 		objectsDir: filepath.Join(dataDir, _objectsName),
-		lock:       lock,
+		lock:       opened.lock,
+		ownership:  opened.ownership,
 		remove:     os.Remove,
 		syncDir:    syncDirectory,
 	}, nil
@@ -85,11 +72,13 @@ func OpenGarbageCollector(ctx context.Context, dataDir string) (*GarbageCollecto
 
 // Close closes metadata and releases the exclusive data-directory lock.
 func (g *GarbageCollector) Close() error {
-	return errors.Join(g.db.Close(), g.lock.Close())
+	return (metadataHandle{db: g.db, ownership: g.ownership, lock: g.lock}).close()
 }
 
 // Collect plans expired unreachable objects and deletes that exact plan unless DryRun is set.
 func (g *GarbageCollector) Collect(ctx context.Context, options GarbageCollectionOptions) (GarbageCollectionReport, error) {
+	ctx, stop := g.ownership.operationContext(ctx)
+	defer stop()
 	if options.GracePeriod < MinimumGarbageCollectionGracePeriod {
 		return GarbageCollectionReport{}, fmt.Errorf("gc grace period must be at least %s", MinimumGarbageCollectionGracePeriod)
 	}
@@ -105,10 +94,13 @@ func (g *GarbageCollector) Collect(ctx context.Context, options GarbageCollectio
 		return report, err
 	}
 	for _, candidate := range candidates {
+		if err := g.runFault(_gcBeforeDelete); err != nil {
+			return GarbageCollectionReport{}, err
+		}
 		if err := ctx.Err(); err != nil {
 			return GarbageCollectionReport{}, err
 		}
-		if err := g.runFault(_gcBeforeDelete); err != nil {
+		if err := g.ownership.checkAlive(); err != nil {
 			return GarbageCollectionReport{}, err
 		}
 		if err := g.remove(candidate.path); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -134,22 +126,22 @@ func (g *GarbageCollector) collectionPlan(ctx context.Context, now time.Time, gr
 
 // Seal expiry before any unlink, so changing a policy or restarting after a partial sweep is safe.
 func (g *GarbageCollector) seal(ctx context.Context, now time.Time) error {
-	commits, args := g.scope.filter("p.owner_user_id", "p.library_id")
-	trash, _ := g.scope.filter("owner", "library")
+	commits, scopeArgs := g.scope.filter("p.owner_user_id", "p.library_id", 3)
+	trash, _ := g.scope.filter("owner", "library", 3)
 	const batch = 128
-	args = append(append([]any{now.Unix()}, args...), batch)
+	args := append([]any{now.Unix(), batch}, scopeArgs...)
 	for {
-		tx, err := g.db.BeginTx(ctx, nil)
+		tx, err := beginMetadataWrite(ctx, g.db)
 		if err != nil {
 			return err
 		}
 		pruned, err := tx.ExecContext(ctx, `UPDATE published_commits SET pruned=1 WHERE (owner_user_id,library_id,commit_id) IN (
-		SELECT p.owner_user_id,p.library_id,p.commit_id `+expiryFrom+` WHERE p.pruned=0 AND `+expiredPredicate+commits+` LIMIT ?)`, args...)
+		SELECT p.owner_user_id,p.library_id,p.commit_id `+expiryFrom+` WHERE p.pruned=0 AND `+expiredPredicate+commits+` LIMIT $2)`, args...)
 		if err != nil {
 			tx.Rollback()
 			return err
 		}
-		expired, err := tx.ExecContext(ctx, `DELETE FROM trash_entries WHERE id IN (SELECT id FROM trash_lifetimes WHERE keep_until<=?`+trash+` LIMIT ?)`, args...)
+		expired, err := tx.ExecContext(ctx, `DELETE FROM trash_entries WHERE id IN (SELECT id FROM trash_lifetimes WHERE keep_until<=$1`+trash+` LIMIT $2)`, args...)
 		if err != nil {
 			tx.Rollback()
 			return err
@@ -171,29 +163,11 @@ func (g *GarbageCollector) seal(ctx context.Context, now time.Time) error {
 	}
 }
 
-func (scope *gcScope) filter(ownerColumn, libraryColumn string) (string, []any) {
+func (scope *gcScope) filter(ownerColumn, libraryColumn string, start int) (string, []any) {
 	if scope == nil {
 		return "", nil
 	}
-	return " AND " + ownerColumn + "=? AND " + libraryColumn + "=?", []any{scope.owner, scope.library}
-}
-
-func openReadOnlyDB(ctx context.Context, path string) (*sql.DB, error) {
-	u := &url.URL{Scheme: "file", Path: sqliteURLPath(path)}
-	query := u.Query()
-	query.Set("mode", "ro")
-	query.Add("_pragma", "foreign_keys(1)")
-	query.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", _busyTimeoutMillis))
-	u.RawQuery = query.Encode()
-	db, err := sql.Open("sqlite", u.String())
-	if err != nil {
-		return nil, fmt.Errorf("open metadata database read-only: %w", err)
-	}
-	db.SetMaxOpenConns(1)
-	if err := db.PingContext(ctx); err != nil {
-		return nil, errors.Join(fmt.Errorf("ping metadata database read-only: %w", err), db.Close())
-	}
-	return db, nil
+	return fmt.Sprintf(" AND %s=$%d AND %s=$%d", ownerColumn, start, libraryColumn, start+1), []any{scope.owner, scope.library}
 }
 
 type gcObjectKey struct {
@@ -215,7 +189,7 @@ func (g *GarbageCollector) markPublished(ctx context.Context, now time.Time) (ma
 	if err != nil {
 		return nil, err
 	}
-	filter, args := g.scope.filter("p.owner_user_id", "p.library_id")
+	filter, args := g.scope.filter("p.owner_user_id", "p.library_id", 2)
 	expired, err := expiredRoots(ctx, g.db, `SELECT p.owner_user_id,p.library_id,p.commit_id `+expiryFrom+` WHERE `+expiredPredicate+filter, append([]any{now.Unix()}, args...)...)
 	if err != nil {
 		return nil, err
@@ -252,15 +226,15 @@ func (g *GarbageCollector) markPublished(ctx context.Context, now time.Time) (ma
 }
 
 func (g *GarbageCollector) publishedRoots(ctx context.Context) (roots []gcRoot, retErr error) {
-	heads, args := g.scope.filter("owner_user_id", "id")
-	commits, more := g.scope.filter("owner_user_id", "library_id")
+	heads, args := g.scope.filter("owner_user_id", "id", 1)
+	commits, _ := g.scope.filter("owner_user_id", "library_id", 1)
 	rows, err := g.db.QueryContext(ctx, `
 		SELECT owner_user_id, id, head_commit_id
 		FROM libraries WHERE head_commit_id IS NOT NULL`+heads+`
 		UNION
 		SELECT owner_user_id, library_id, commit_id
 		FROM published_commits WHERE 1=1`+commits+`
-		ORDER BY 1, 2, 3`, append(args, more...)...)
+		ORDER BY 1, 2, 3`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("read published commit roots: %w", err)
 	}

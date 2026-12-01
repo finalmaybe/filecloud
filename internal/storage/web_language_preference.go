@@ -30,7 +30,7 @@ func (s *Store) SetWebLanguagePreference(ctx context.Context, userID string, pre
 	default:
 		return ErrInvalidWebLanguagePreference
 	}
-	result, err := s.db.ExecContext(ctx, `UPDATE users SET web_language_preference = ? WHERE id = ?`, preference, userID)
+	result, err := s.execMetadataWrite(ctx, `UPDATE users SET web_language_preference = $1 WHERE id = $2`, preference, userID)
 	if err != nil {
 		return fmt.Errorf("set Web language preference: %w", err)
 	}

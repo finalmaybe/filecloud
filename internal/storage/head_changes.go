@@ -23,7 +23,7 @@ func (s *Store) WaitForHeadChange(ctx context.Context, owner, library, after str
 	scope := headChangeScope{owner, library}
 	for ctx.Err() == nil {
 		// Subscribe before reading so a publication between the read and the wait
-		// closes changed. SQLite remains the source of truth after every wakeup.
+		// closes changed. The database remains the source of truth after every wakeup.
 		changed, release := s.headChanges.subscribe(scope)
 		current, err := s.GetLibrary(ctx, owner, library)
 		if err != nil {

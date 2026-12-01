@@ -113,10 +113,10 @@ func TestDeleteTrashAtomicallyScopesRecordsAndCascadesArchives(t *testing.T) {
 		t.Helper()
 		var id int64
 		if err := s.db.QueryRowContext(ctx, `INSERT INTO trash_entries(owner,library,path,kind,object_id,modified,source,deleted_at,expires_at,restored)
-			VALUES(?,?,'same-path',?,'object','modified','commit',?,?,?) RETURNING id`, owner, lib, kind, now.Add(-time.Hour).Unix(), expires.Unix(), restored).Scan(&id); err != nil {
+			VALUES($1,$2,'same-path',$3,'object','modified','commit',$4,$5,$6) RETURNING id`, owner, lib, kind, now.Add(-time.Hour).Unix(), expires.Unix(), restored).Scan(&id); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.db.ExecContext(ctx, `INSERT INTO trash_versions VALUES(?,'same-path','commit','object','modified','content')`, id); err != nil {
+		if _, err := s.db.ExecContext(ctx, `INSERT INTO trash_versions VALUES($1,'same-path','commit','object','modified','content')`, id); err != nil {
 			t.Fatal(err)
 		}
 		return id
@@ -134,8 +134,8 @@ func TestDeleteTrashAtomicallyScopesRecordsAndCascadesArchives(t *testing.T) {
 	assertCounts := func(id int64, want int) {
 		t.Helper()
 		var records, archives int
-		if err := s.db.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM trash_entries WHERE id=?),
-			(SELECT COUNT(*) FROM trash_versions WHERE trash_id=?)`, id, id).Scan(&records, &archives); err != nil || records != want || archives != want {
+		if err := s.db.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM trash_entries WHERE id=$1),
+			(SELECT COUNT(*) FROM trash_versions WHERE trash_id=$1)`, id).Scan(&records, &archives); err != nil || records != want || archives != want {
 			t.Fatalf("id %d: records=%d archives=%d, want %d each, err=%v", id, records, archives, want, err)
 		}
 	}

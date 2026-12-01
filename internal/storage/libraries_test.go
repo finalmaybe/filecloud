@@ -72,6 +72,25 @@ func TestLibraryPersistenceIsolationAndStableOrdering(t *testing.T) {
 	}
 }
 
+func TestCreateLibraryDoesNotIgnoreUnrelatedConstraint(t *testing.T) {
+	store := openAccountStore(t)
+	defer closeAccountStore(t, store)
+	ctx := t.Context()
+	now := time.Now().UTC()
+	if err := store.CreateUser(ctx, User{ID: "owner", Username: "alice", PasswordHash: "hash"}, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DB().ExecContext(ctx, `CREATE UNIQUE INDEX test_library_timestamp ON libraries(created_at)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.CreateLibrary(ctx, Library{OwnerUserID: "owner", ID: "one", Name: "one"}, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.CreateLibrary(ctx, Library{OwnerUserID: "owner", ID: "two", Name: "two"}, now); err == nil || errors.Is(err, ErrLibraryExists) || errors.Is(err, ErrLibraryObjectConflict) {
+		t.Fatalf("unrelated unique violation = %v, want a database error", err)
+	}
+}
+
 func TestUpdateLibraryHeadUsesAtomicCompareAndSwap(t *testing.T) {
 	store := openAccountStore(t)
 	defer closeAccountStore(t, store)

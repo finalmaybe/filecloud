@@ -55,7 +55,7 @@ DATA_DIR="$HOME/Documents/filecloud/data"
 ./filecloud-server init --data-dir "$DATA_DIR"
 ```
 
-初始化会创建：
+未指定后端时使用 SQLite，初始化会创建：
 
 ```text
 <data-dir>/
@@ -64,6 +64,19 @@ DATA_DIR="$HOME/Documents/filecloud/data"
   objects/
   tmp/
 ```
+
+### 可选：用 PostgreSQL 16 初始化新服务端
+
+预先创建一个专用 UTF-8 数据库；服务账号需有 `CONNECT`、在库中创建和维护 `filecloud` schema 的权限，无需超级用户。将连接配置置于只有该账号可读的文件（Unix 权限 `0600` 或 `0400`）。文件是一行 pgx DSN，例如本机 peer 认证可用 `host=/var/run/postgresql dbname=filecloud user=filecloud sslmode=disable`；远程 TCP 使用 `sslmode=verify-full`、数据库主机名和 `sslrootcert`。不要将包含密码的 DSN 放进命令行或日志。直接连接启用 `fsync=on` 的主库；服务端连接强制 `synchronous_commit=on`，确保清理对象前元数据已持久化。不要使用事务池代理。
+
+```bash
+export FILECLOUD_POSTGRES_DSN_FILE=/run/secrets/filecloud-postgres-dsn
+./filecloud-server init --metadata-backend postgres --data-dir "$DATA_DIR"
+```
+
+该选项只在 `init` 选择一次。`serve`、`user`、`gc` 和 `integrity check` 根据数据目录自动识别后端；通过 systemd 启动时在服务的 `[Service]` 中设置相同的 `Environment=FILECLOUD_POSTGRES_DSN_FILE=...`，维护命令也需传入此环境变量。PostgreSQL 模式的 `metadata-backend.json` 与数据库中的实例标识配对，内容对象仍保存在 `objects/`。数据库不可用或配对错误时不会创建 SQLite 替代库。初始化意外中断时，用同一目录、同一数据库重跑 `init`。已有 SQLite 实例继续使用原库，暂不提供跨库导入。每个数据库仅供一个 Filecloud 服务端使用；数据库所有权连接丢失后检查连接、确认旧进程已退出，再重启服务。客户端无需任何数据库配置。
+
+### 创建本地账号
 
 然后创建用户。新设的账号密码须为有效 UTF-8，长度为 6–18 个 Unicode 码点（含两端），不做归一化或去除首尾空白。该要求仅适用于 Web 修改密码、管理员开户和重置密码，以及服务端 CLI 开户和重置密码。已有密码仍可登录并用作修改密码时的当前密码；WebDAV 应用密码不受此长度规则影响。zsh 和 Bash 的 `read` 参数不同，请按当前 shell 选择命令。
 
@@ -154,7 +167,7 @@ Web 控制台和 WebDAV 网络盘共用一个公开地址。要在本机启用�
 
 **保留设置**：创建资料库时，两项留空分别跟随服务端 `serve --trash-days`（初始默认 30）和 `--history-days`（初始默认 60）。全局设置保存在服务端，重启时省略参数会沿用上次设置。管理员缩短全局历史期时，若有跟随默认的资料库，首次启动会输出预计影响；核对后按提示添加 `--confirm-history-preview` 再启动。CLI 创建可用 `--trash-days`、`--history-days` 分别覆盖。进入资料库侧栏「保留设置」可以修改或恢复跟随默认；缩短历史保留期时先核对预计过期的快照和可释放的内容块字节，再确认。回收站倒计时从服务端确认删除开始，修改设置不追溯已有条目。历史快照从服务端发布时算，当前快照不受期限限制。升级前的资料库保持永久历史，须所有者主动取消「永久保留历史」；旧提交没有服务端发布时间，从升级时起计时。升级前已隐藏的版本记录不会凭空获得新的删除日期。
 
-**管理与维护**：管理员从「头像 → 管理设置」进入「服务管理」。「账号管理」先按用户名列出账号、角色和创建日期，可按用户名筛选。点击「创建账号」在线开户，或点击目标账号的「… → 重置密码」，在弹窗中核对账号、输入 6–18 个字符的新密码并确认；完成后仍停留在原列表。确认重置会撤销目标用户所有 Web、CLI 和桌面会话以及 WebDAV 应用密码，但不会关闭已开启的两步验证，也不赋予管理员直接读取其他资料库的权限。删除普通账号时，从该行的「… → 删除账号」核对账号名和资料库数量后确认。账号、全部资料库（含服务端文件、历史和回收站）、登录会话及应用密码一并删除，设备上已有的本地副本保留。管理员账号不能通过网页删除。如磁盘清理中断，可按下文的离线 GC 流程清理超过宽限期的未引用对象。「服务概览 → 状态」展示运行环境、服务器所在机器的物理内存用量（已用、总量及使用率，不计交换空间）和数据盘可用空间的当前快照。无法读取物理内存时显示「未知」；「重新检查」单独刷新进程存活和存储就绪状态。「数据库」可查看 SQLite 版本与连接池用量，「构建信息」可查看版本、提交和构建时间。日常 GC 在服务进程内自动执行。手动运行 `gc`、完整性检查，以及备份或恢复整个数据目录时，仍须停服。
+**管理与维护**：管理员从「头像 → 管理设置」进入「服务管理」。「账号管理」先按用户名列出账号、角色和创建日期，可按用户名筛选。点击「创建账号」在线开户，或点击目标账号的「… → 重置密码」，在弹窗中核对账号、输入 6–18 个字符的新密码并确认；完成后仍停留在原列表。确认重置会撤销目标用户所有 Web、CLI 和桌面会话以及 WebDAV 应用密码，但不会关闭已开启的两步验证，也不赋予管理员直接读取其他资料库的权限。删除普通账号时，从该行的「… → 删除账号」核对账号名和资料库数量后确认。账号、全部资料库（含服务端文件、历史和回收站）、登录会话及应用密码一并删除，设备上已有的本地副本保留。管理员账号不能通过网页删除。如磁盘清理中断，可按下文的离线 GC 流程清理超过宽限期的未引用对象。「服务概览 → 状态」展示运行环境、服务器所在机器的物理内存用量（已用、总量及使用率，不计交换空间）和数据盘可用空间的当前快照。无法读取物理内存时显示「未知」；「重新检查」单独刷新进程存活和存储就绪状态。「数据库」可查看当前元数据引擎、版本与连接池用量，「构建信息」可查看版本、提交和构建时间。日常 GC 在服务进程内自动执行。手动运行 `gc`、完整性检查，以及备份或恢复整个数据目录时，仍须停服。
 
 **共享读取并发**：管理员在「头像 → 管理设置 → 文件访问」可调整服务器全局并发上限和每账号并发上限，初始值分别为 50 和 20。两项各接受 1–1000 的整数；每个账号同时受全局上限约束。CLI 历史查询、文件版本查询、目录浏览、文件预览和 WebDAV 目录列举等操作共享这些读取名额。无名额时拒绝新请求（HTTP 429），不排队。保存后立即以新上限接纳请求，不中断已开始的请求；设置在重启后保留，不改变同步对象传输或 Head 校验的并发限制。
 
@@ -727,7 +740,7 @@ curl -fsS http://127.0.0.1:8080/readyz
 
 ### 备份与恢复
 
-备份必须同时包含 SQLite 元数据和对象目录。推荐流程：
+**SQLite：** 备份必须同时包含 SQLite 元数据和对象目录。推荐流程：
 
 ```bash
 sudo install -d -m 0700 /srv/backup
@@ -745,7 +758,9 @@ sudo -u filecloud /usr/local/bin/filecloud-server integrity check --data-dir /va
 sudo systemctl start filecloud
 ```
 
-不要只备份 `metadata.db` 或只备份 `objects/`，两者单独恢复都不能组成一致的资料库。
+**PostgreSQL：** 停止 Filecloud，包括在线 GC 和所有维护命令。在同一次停服期间，备份整个数据目录（含 `metadata-backend.json` 和 `objects/`），并用 `pg_dump` 备份应用数据库，将两份文件放在同一备份组。例如在私有备份目录中执行 `pg_dump --format=custom --file=metadata.dump --dbname=service=filecloud`（libpq 的 service 与凭据由运维单独配置；`pg_dump` 不读取 Filecloud 的 DSN 文件）。同时记录应用版本。认证数据和对象备份都只交给受信任的运维人员。
+
+恢复时使用隔离的空数据库，由具备相应权限的角色执行 `pg_restore --exit-on-error --single-transaction --dbname=service=filecloud_restore metadata.dump`；恢复同组数据目录，将 Filecloud DSN 文件指向恢复库。先执行 `integrity check` 和 `gc --dry-run`，再核对已知资料库的 Head 和文件。只用一个副本对外提供写入。不要混用不同时间的数据库和对象目录，也不要用只支持 SQLite 的旧二进制打开 PostgreSQL 目录。
 
 ## 13. 常见错误
 
@@ -805,7 +820,7 @@ IFS= read -rsp "Password: " PASSWORD
 
 ```text
 filecloud-server version
-filecloud-server init --data-dir PATH
+filecloud-server init --data-dir PATH [--metadata-backend sqlite|postgres]
 filecloud-server serve --data-dir PATH [--listen ADDRESS]
 filecloud-server user add --data-dir PATH --username NAME --password-stdin
 filecloud-server user reset-password --data-dir PATH --username NAME --password-stdin

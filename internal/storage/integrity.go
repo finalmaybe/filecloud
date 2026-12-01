@@ -25,6 +25,7 @@ type IntegrityChecker struct {
 	db         *sql.DB
 	objectsDir string
 	lock       *dataLock
+	ownership  *postgresOwnership
 	stateMu    sync.RWMutex
 	closed     bool
 }
@@ -47,28 +48,15 @@ type IntegrityReport struct {
 
 // OpenIntegrityChecker acquires the exclusive data-directory lock before opening metadata or objects.
 func OpenIntegrityChecker(ctx context.Context, dataDir string) (*IntegrityChecker, error) {
-	lock, err := openDataLock(dataDir, false)
+	opened, err := openMetadata(ctx, dataDir, metadataIntegrity, "", metadataMigrations())
 	if err != nil {
 		return nil, err
 	}
-	if err := lock.exclusive(); err != nil {
-		return nil, errors.Join(err, lock.Close())
-	}
-	info, err := os.Stat(dataDir)
-	if err != nil {
-		return nil, errors.Join(fmt.Errorf("open data directory: %w", err), lock.Close())
-	}
-	if !info.IsDir() {
-		return nil, errors.Join(errors.New("data directory is not a directory"), lock.Close())
-	}
-	db, err := openReadOnlyDB(ctx, filepath.Join(dataDir, _databaseName))
-	if err != nil {
-		return nil, errors.Join(err, lock.Close())
-	}
 	return &IntegrityChecker{
-		db:         db,
+		db:         opened.db,
 		objectsDir: filepath.Join(dataDir, _objectsName),
-		lock:       lock,
+		lock:       opened.lock,
+		ownership:  opened.ownership,
 	}, nil
 }
 
@@ -80,7 +68,7 @@ func (c *IntegrityChecker) Close() error {
 		return os.ErrClosed
 	}
 	c.closed = true
-	return errors.Join(c.db.Close(), c.lock.Close())
+	return (metadataHandle{db: c.db, ownership: c.ownership, lock: c.lock}).close()
 }
 
 // Check verifies every object reachable through each library Head and both commit parents.
@@ -91,6 +79,8 @@ func (c *IntegrityChecker) Check(ctx context.Context) (IntegrityReport, error) {
 		return IntegrityReport{}, os.ErrClosed
 	}
 
+	ctx, stop := c.ownership.operationContext(ctx)
+	defer stop()
 	libraries, err := c.libraryHeads(ctx)
 	if err != nil {
 		return IntegrityReport{}, err
@@ -147,6 +137,9 @@ func (c *IntegrityChecker) Check(ctx context.Context) (IntegrityReport, error) {
 				State:       finding.state,
 			})
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return IntegrityReport{}, err
 	}
 	sort.Slice(report.Issues, func(i, j int) bool {
 		a, b := report.Issues[i], report.Issues[j]

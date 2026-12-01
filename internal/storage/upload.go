@@ -181,34 +181,30 @@ func (s *Store) reserveUploadBudget(ctx context.Context, ownerUserID string, byt
 	config := s.upload.config
 	now := config.Now().UTC()
 	cutoff := now.Add(-config.BudgetWindow).UnixNano()
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := beginMetadataWrite(ctx, s.db)
 	if err != nil {
 		return nil, fmt.Errorf("begin upload usage: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, "DELETE FROM upload_charges WHERE user_id = ? AND accepted_at <= ?", ownerUserID, cutoff); err != nil {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM upload_charges WHERE user_id = $1 AND accepted_at <= $2", ownerUserID, cutoff); err != nil {
 		return nil, fmt.Errorf("prune upload usage: %w", err)
 	}
 	var used int64
-	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(SUM(bytes), 0) FROM upload_charges WHERE user_id = ? AND accepted_at > ?", ownerUserID, cutoff).Scan(&used); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(SUM(bytes), 0) FROM upload_charges WHERE user_id = $1 AND accepted_at > $2", ownerUserID, cutoff).Scan(&used); err != nil {
 		return nil, fmt.Errorf("read upload usage: %w", err)
 	}
 	if bytes > config.BudgetBytes-used {
 		return nil, ErrUploadRateLimited
 	}
-	result, err := tx.ExecContext(ctx, "INSERT INTO upload_charges(user_id, accepted_at, bytes) VALUES (?, ?, ?)", ownerUserID, now.UnixNano(), bytes)
-	if err != nil {
+	var chargeID int64
+	if err := tx.QueryRowContext(ctx, "INSERT INTO upload_charges(user_id, accepted_at, bytes) VALUES ($1, $2, $3) RETURNING id", ownerUserID, now.UnixNano(), bytes).Scan(&chargeID); err != nil {
 		return nil, fmt.Errorf("record upload usage: %w", err)
-	}
-	chargeID, err := result.LastInsertId()
-	if err != nil {
-		return nil, fmt.Errorf("read upload charge: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit upload usage: %w", err)
 	}
 	return func() error {
-		_, err := s.db.ExecContext(context.WithoutCancel(ctx), "DELETE FROM upload_charges WHERE id = ?", chargeID)
+		_, err := s.execMetadataWrite(context.WithoutCancel(ctx), "DELETE FROM upload_charges WHERE id = $1", chargeID)
 		if err != nil {
 			return fmt.Errorf("release upload usage: %w", err)
 		}

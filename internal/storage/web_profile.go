@@ -18,7 +18,7 @@ type WebProfile struct {
 func (s *Store) WebProfile(ctx context.Context, userID string) (WebProfile, error) {
 	var profile WebProfile
 	err := s.db.QueryRowContext(ctx, `SELECT username, web_language_preference, web_avatar_png IS NOT NULL
-		FROM users WHERE id = ?`, userID).Scan(&profile.Username, &profile.Language, &profile.HasAvatar)
+		FROM users WHERE id = $1`, userID).Scan(&profile.Username, &profile.Language, &profile.HasAvatar)
 	if errors.Is(err, sql.ErrNoRows) {
 		return WebProfile{}, ErrUserNotFound
 	}
@@ -31,7 +31,7 @@ func (s *Store) WebProfile(ctx context.Context, userID string) (WebProfile, erro
 // WebAvatar returns the user's PNG avatar, or nil if none has been uploaded.
 func (s *Store) WebAvatar(ctx context.Context, userID string) ([]byte, error) {
 	var png []byte
-	err := s.db.QueryRowContext(ctx, `SELECT web_avatar_png FROM users WHERE id = ?`, userID).Scan(&png)
+	err := s.db.QueryRowContext(ctx, `SELECT web_avatar_png FROM users WHERE id = $1`, userID).Scan(&png)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrUserNotFound
 	}
@@ -43,7 +43,7 @@ func (s *Store) WebAvatar(ctx context.Context, userID string) ([]byte, error) {
 
 // SetWebAvatar replaces the avatar for the authenticated user's ID. The caller supplies a validated, re-encoded PNG.
 func (s *Store) SetWebAvatar(ctx context.Context, userID string, png []byte) error {
-	result, err := s.db.ExecContext(ctx, `UPDATE users SET web_avatar_png = ? WHERE id = ?`, png, userID)
+	result, err := s.execMetadataWrite(ctx, `UPDATE users SET web_avatar_png = $1 WHERE id = $2`, png, userID)
 	if err != nil {
 		return fmt.Errorf("set Web avatar: %w", err)
 	}

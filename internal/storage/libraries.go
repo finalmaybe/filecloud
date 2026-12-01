@@ -43,7 +43,7 @@ func CanonicalLibraryName(name string) (display, key string) {
 func (s *Store) CreateLibrary(ctx context.Context, library Library, now time.Time) (ret Library, created bool, retErr error) {
 	display, key := CanonicalLibraryName(library.Name)
 	timestamp := formatTime(now)
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := beginMetadataWrite(ctx, s.db)
 	if err != nil {
 		return Library{}, false, fmt.Errorf("begin create library: %w", err)
 	}
@@ -56,10 +56,14 @@ func (s *Store) CreateLibrary(ctx context.Context, library Library, now time.Tim
 		}
 	}()
 
+	// This write also covers the owner/name key: the name check runs under the
+	// same writer serialization as the INSERT, without swallowing other conflicts.
 	result, err := tx.ExecContext(ctx, `
-		INSERT OR IGNORE INTO libraries(id, owner_user_id, name, name_key, created_at, updated_at, trash_days, history_days)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		library.ID, library.OwnerUserID, display, key, timestamp, timestamp, library.TrashDays, library.HistoryDays)
+		INSERT INTO libraries(id, owner_user_id, name, name_key, created_at, updated_at, trash_days, history_days)
+		SELECT $1, $2, $3, $4, $5, $5, $6, $7
+		WHERE NOT EXISTS (SELECT 1 FROM libraries WHERE owner_user_id = $2 AND name_key = $4)
+		ON CONFLICT(owner_user_id, id) DO NOTHING`,
+		library.ID, library.OwnerUserID, s.metadataName(display), s.metadataName(key), timestamp, library.TrashDays, library.HistoryDays)
 	if err != nil {
 		return Library{}, false, fmt.Errorf("create library: %w", err)
 	}
@@ -79,7 +83,7 @@ func (s *Store) CreateLibrary(ctx context.Context, library Library, now time.Tim
 
 	existing, err := scanLibrary(tx.QueryRowContext(ctx, `
 		SELECT id, owner_user_id, name, head_commit_id, head_version, created_at, updated_at
-		, trash_days, history_days FROM libraries WHERE owner_user_id = ? AND id = ?`, library.OwnerUserID, library.ID))
+		, trash_days, history_days FROM libraries WHERE owner_user_id = $1 AND id = $2`, library.OwnerUserID, library.ID))
 	if err == nil {
 		if existing.Name != display {
 			return Library{}, false, ErrLibraryObjectConflict
@@ -99,7 +103,7 @@ func (s *Store) CreateLibrary(ctx context.Context, library Library, now time.Tim
 func (s *Store) GetLibrary(ctx context.Context, ownerUserID, libraryID string) (Library, error) {
 	return scanLibrary(s.db.QueryRowContext(ctx, `
 		SELECT id, owner_user_id, name, head_commit_id, head_version, created_at, updated_at
-		, trash_days, history_days FROM libraries WHERE owner_user_id = ? AND id = ?`, ownerUserID, libraryID))
+		, trash_days, history_days FROM libraries WHERE owner_user_id = $1 AND id = $2`, ownerUserID, libraryID))
 }
 
 // IsCommitPublished reports whether commitID is reachable from a successfully published Head.
@@ -108,7 +112,7 @@ func (s *Store) IsCommitPublished(ctx context.Context, ownerUserID, libraryID, c
 	err := s.db.QueryRowContext(ctx, `
 		SELECT EXISTS(
 			SELECT 1 FROM published_commits
-			WHERE owner_user_id = ? AND library_id = ? AND commit_id = ?
+			WHERE owner_user_id = $1 AND library_id = $2 AND commit_id = $3
 		)`, ownerUserID, libraryID, commitID).Scan(&published)
 	if err != nil {
 		return false, fmt.Errorf("query published commit: %w", err)
@@ -126,7 +130,7 @@ func (s *Store) GetPublishedCommitRole(ctx context.Context, ownerUserID, library
 		  ON published.owner_user_id = roles.owner_user_id
 		 AND published.library_id = roles.library_id
 		 AND published.commit_id = roles.commit_id
-		WHERE roles.owner_user_id = ? AND roles.library_id = ? AND roles.commit_id = ?`, ownerUserID, libraryID, commitID).
+		WHERE roles.owner_user_id = $1 AND roles.library_id = $2 AND roles.commit_id = $3`, ownerUserID, libraryID, commitID).
 		Scan(&role.CommitID, &role.Role, &role.MainlineCommitID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return PublishedCommitRole{}, false, nil
@@ -159,7 +163,7 @@ func (s *Store) UpdateLibraryHeadWithRoles(ctx context.Context, ownerUserID, lib
 func (s *Store) PublishHead(ctx context.Context, ownerUserID, libraryID string, expectedHead *string, expectedVersion int64, commitID string, roles []PublishedCommitRole, now time.Time, change HeadChange) (ret Library, retErr error) {
 	done := s.UseLibrary(ownerUserID, libraryID)
 	defer done()
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := beginMetadataWrite(ctx, s.db)
 	if err != nil {
 		return Library{}, fmt.Errorf("begin update library head: %w", err)
 	}
@@ -174,10 +178,10 @@ func (s *Store) PublishHead(ctx context.Context, ownerUserID, libraryID string, 
 
 	result, err := tx.ExecContext(ctx, `
 		UPDATE libraries
-		SET head_commit_id = ?, head_version = head_version + 1, updated_at = ?
-		WHERE owner_user_id = ? AND id = ? AND head_version = ?
-		  AND ((? IS NULL AND head_commit_id IS NULL) OR head_commit_id = ?)`,
-		commitID, formatTime(now), ownerUserID, libraryID, expectedVersion, expectedHead, expectedHead)
+		SET head_commit_id = $1, head_version = head_version + 1, updated_at = $2
+		WHERE owner_user_id = $3 AND id = $4 AND head_version = $5
+		  AND head_commit_id IS NOT DISTINCT FROM $6`,
+		commitID, formatTime(now), ownerUserID, libraryID, expectedVersion, expectedHead)
 	if err != nil {
 		return Library{}, fmt.Errorf("update library head: %w", err)
 	}
@@ -210,13 +214,14 @@ func (s *Store) PublishHead(ctx context.Context, ownerUserID, libraryID string, 
 			return Library{}, errors.New("introduced published commit role is invalid")
 		}
 		if _, err := tx.ExecContext(ctx, `
-			INSERT OR IGNORE INTO published_commits(owner_user_id, library_id, commit_id, published_at)
-			VALUES (?, ?, ?, ?)`, ownerUserID, libraryID, role.CommitID, now.Unix()); err != nil {
+			INSERT INTO published_commits(owner_user_id, library_id, commit_id, published_at)
+			VALUES ($1, $2, $3, $4)
+			ON CONFLICT(owner_user_id, library_id, commit_id) DO NOTHING`, ownerUserID, libraryID, role.CommitID, now.Unix()); err != nil {
 			return Library{}, fmt.Errorf("record published commit: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO published_commit_roles(owner_user_id, library_id, commit_id, role, mainline_commit_id)
-			VALUES (?, ?, ?, ?, ?)
+			VALUES ($1, $2, $3, $4, $5)
 			ON CONFLICT(owner_user_id, library_id, commit_id) DO NOTHING`,
 			ownerUserID, libraryID, role.CommitID, role.Role, role.MainlineCommitID); err != nil {
 			return Library{}, fmt.Errorf("record published commit role: %w", err)
@@ -225,7 +230,7 @@ func (s *Store) PublishHead(ctx context.Context, ownerUserID, libraryID string, 
 		if err := tx.QueryRowContext(ctx, `
 			SELECT commit_id, role, mainline_commit_id
 			FROM published_commit_roles
-			WHERE owner_user_id = ? AND library_id = ? AND commit_id = ?`, ownerUserID, libraryID, role.CommitID).
+			WHERE owner_user_id = $1 AND library_id = $2 AND commit_id = $3`, ownerUserID, libraryID, role.CommitID).
 			Scan(&existing.CommitID, &existing.Role, &existing.MainlineCommitID); err != nil {
 			return Library{}, fmt.Errorf("verify published commit role: %w", err)
 		}
@@ -248,14 +253,18 @@ func (s *Store) PublishHead(ctx context.Context, ownerUserID, libraryID string, 
 	}
 	ret, err = scanLibrary(tx.QueryRowContext(ctx, `
 		SELECT id, owner_user_id, name, head_commit_id, head_version, created_at, updated_at
-		, trash_days, history_days FROM libraries WHERE owner_user_id = ? AND id = ?`, ownerUserID, libraryID))
+		, trash_days, history_days FROM libraries WHERE owner_user_id = $1 AND id = $2`, ownerUserID, libraryID))
 	if err != nil {
 		return Library{}, err
 	}
+	scope := headChangeScope{ownerUserID, libraryID}
 	if err := tx.Commit(); err != nil {
+		if isPostgresMetadata(s.db) && postgresCommitOutcomeUnknown(err) {
+			s.headChanges.notify(scope) // Invalidate the observation, not the publication result.
+		}
 		return Library{}, fmt.Errorf("commit update library head: %w", err)
 	}
-	s.headChanges.notify(headChangeScope{ownerUserID, libraryID})
+	s.headChanges.notify(scope)
 	return ret, nil
 }
 
@@ -268,9 +277,9 @@ func (s *Store) ListLibraries(ctx context.Context, ownerUserID string, cursorTim
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, owner_user_id, name, head_commit_id, head_version, created_at, updated_at
 		, trash_days, history_days FROM libraries
-		WHERE owner_user_id = ? AND (? = '' OR created_at > ? OR (created_at = ? AND id > ?))
+		WHERE owner_user_id = $1 AND ($2 = '' OR created_at > $2 OR (created_at = $2 AND id > $3))
 		ORDER BY created_at, id
-		LIMIT ?`, ownerUserID, cursor, cursor, cursor, cursorID, limit)
+		LIMIT $4`, ownerUserID, cursor, cursorID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list libraries: %w", err)
 	}

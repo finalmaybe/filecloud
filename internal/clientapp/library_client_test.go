@@ -28,6 +28,7 @@ import (
 	libraryapi "github.com/mingming-cn/filecloud/internal/library"
 	"github.com/mingming-cn/filecloud/internal/object"
 	"github.com/mingming-cn/filecloud/internal/storage"
+	"github.com/mingming-cn/filecloud/internal/testutil/pgtest"
 	_ "modernc.org/sqlite"
 )
 
@@ -1562,7 +1563,7 @@ type libraryCLIEnvironment struct {
 func newLibraryCLIEnvironment(t *testing.T, config libraryapi.Config) libraryCLIEnvironment {
 	t.Helper()
 	dataDir := filepath.Join(t.TempDir(), "server")
-	if err := storage.Init(t.Context(), dataDir); err != nil {
+	if err := storage.InitWithBackend(t.Context(), dataDir, pgtest.Backend(t)); err != nil {
 		t.Fatalf("Init: %v", err)
 	}
 	store, err := storage.OpenForServe(t.Context(), dataDir)

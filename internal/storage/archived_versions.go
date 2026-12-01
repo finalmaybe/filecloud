@@ -2,7 +2,6 @@ package storage
 
 import (
 	"context"
-	"strings"
 	"time"
 )
 
@@ -18,7 +17,7 @@ func (s *Store) ArchivedAtPath(ctx context.Context, owner, lib, path string, ids
 	for _, id := range ids {
 		args = append(args, id)
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT v.source,v.object_id,v.modified,v.change FROM trash_versions v JOIN trash_lifetimes t ON t.id=v.trash_id WHERE t.owner=? AND t.library=? AND t.restored<>0 AND t.keep_until>? AND v.path=? AND v.source IN (?`+strings.Repeat(",?", len(ids)-1)+`) ORDER BY t.id DESC`, args...)
+	rows, err := s.db.QueryContext(ctx, `SELECT v.source,v.object_id,v.modified,v.change FROM trash_versions v JOIN trash_lifetimes t ON t.id=v.trash_id WHERE t.owner=$1 AND t.library=$2 AND t.restored<>0 AND t.keep_until>$3 AND v.path=$4 AND v.source IN (`+numberedPlaceholders(5, len(ids))+`) ORDER BY t.id DESC`, args...)
 	if err != nil {
 		return nil, err
 	}

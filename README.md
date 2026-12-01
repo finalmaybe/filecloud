@@ -1,10 +1,10 @@
 # Filecloud
 
-Filecloud 是一个以资料库（Library）为同步单位的多设备文件同步系统。它由单节点 Go 服务端和跨平台 Go CLI 组成；服务端使用 SQLite 保存可变元数据，并在本地文件系统中保存按 SHA-256 寻址的不可变内容对象。
+Filecloud 是一个以资料库（Library）为同步单位的多设备文件同步系统。它由单节点 Go 服务端和跨平台 Go CLI 组成；服务端默认使用 SQLite 保存可变元数据，新部署也可[选择 PostgreSQL 16](./docs/operations/deployment-and-client.md#可选用-postgresql-16-初始化新服务端)。两种模式都在本地文件系统中保存按 SHA-256 寻址的不可变内容对象；客户端继续使用本地 SQLite。
 
 第一阶段已完成 Linux/ext4、macOS/APFS、Windows/固定 NTFS 三个平台的同步闭环和运维验收。后续版本增加了 CLI 历史浏览与安全恢复；当前源码版还提供可选的 Web 控制台。
 
-> Filecloud 当前是同步产品，不是独立备份方案。服务端故障仍可能同时影响当前数据和历史版本；部署时应单独备份完整服务端数据目录。
+> Filecloud 当前是同步产品，不是独立备份方案。服务端故障仍可能同时影响当前数据和历史版本；部署时应单独备份完整服务端数据目录；使用 PostgreSQL 时还须同时备份对应数据库。
 
 ## 已实现能力
 
@@ -34,7 +34,7 @@ Filecloud 是一个以资料库（Library）为同步单位的多设备文件同
 
 - Docker 镜像和移动客户端。
 - 虚拟盘、S3 或其他对象存储后端
-- 多节点部署、PostgreSQL/MySQL 后端
+- 多节点部署、MySQL 后端、已有 SQLite 实例向 PostgreSQL 搬迁
 - 共享资料库、成员权限、协作锁和公开注册
 - 整个资料库删除、用户可配置容量配额
 - 端到端加密；服务端可以读取文件名、目录结构和内容
@@ -207,6 +207,7 @@ go test ./internal/clientapp -run '^TestCrossPlatformAcceptanceMatrix$' -count=1
 | [部署与客户端使用](./docs/operations/deployment-and-client.md) | 安装、生产部署、HTTPS、绑定、同步、恢复、维护和故障排查 |
 | [领域词汇](./CONTEXT.md) | Library、Worktree、Snapshot、Commit、Head 等统一术语 |
 | [同步架构](./docs/design/architecture.md) | 内容对象、存储布局、同步状态机、合并、崩溃恢复和安全边界 |
+| [服务端 PostgreSQL 技术方案](./docs/design/postgresql-metadata.md) | 双后端的事务语义、对象目录配对、备份、实库验收与性能测量 |
 | [HTTP API 契约](./docs/design/http-api.md) | 认证、资料库、对象、Head 和历史接口 |
 | [历史浏览与安全恢复](./docs/design/history-and-safe-restore.md) | 主线历史、合并来源、恢复预览和确认语义 |
 | [Web 控制台契约](./docs/design/web-console.md) | 源码版的浏览器会话、文件预览与版本操作，以及和 CLI 的分工 |

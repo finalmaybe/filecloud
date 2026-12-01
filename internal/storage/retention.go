@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"strings"
 	"time"
 
 	"github.com/mingming-cn/filecloud/internal/object"
@@ -56,15 +55,15 @@ func (s *Store) Defaults(ctx context.Context) (Retention, error) {
 
 // SetDefaults is called during startup, before requests and the GC scheduler are admitted.
 func (s *Store) SetDefaults(ctx context.Context, p Retention, now time.Time) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := beginMetadataWrite(ctx, s.db)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if err := sealExpired(ctx, tx, `l.history_days=0 AND (SELECT history_days FROM retention_defaults)<>?`, now, p.HistoryDays); err != nil {
+	if err := sealExpired(ctx, tx, `l.history_days=0 AND (SELECT history_days FROM retention_defaults)<>$2`, now, p.HistoryDays); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE retention_defaults SET trash_days=?,history_days=?`, p.TrashDays, p.HistoryDays); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE retention_defaults SET trash_days=$1,history_days=$2`, p.TrashDays, p.HistoryDays); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -76,16 +75,18 @@ func sealExpired(ctx context.Context, tx *sql.Tx, scope string, now time.Time, s
 	if _, err := tx.ExecContext(ctx, `UPDATE published_commits SET pruned=1 WHERE pruned=0 AND (owner_user_id,library_id,commit_id) IN (SELECT p.owner_user_id,p.library_id,p.commit_id `+expiryFrom+` WHERE `+expiredPredicate+` AND `+scope+`)`, args...); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `DELETE FROM trash_entries WHERE id IN (SELECT t.id FROM trash_lifetimes t JOIN libraries l ON t.owner=l.owner_user_id AND t.library=l.id WHERE t.restored<>0 AND t.keep_until<=? AND `+scope+`)`, args...)
+	_, err := tx.ExecContext(ctx, `DELETE FROM trash_entries WHERE id IN (SELECT t.id FROM trash_lifetimes t JOIN libraries l ON t.owner=l.owner_user_id AND t.library=l.id WHERE t.restored<>0 AND t.keep_until<=$1 AND `+scope+`)`, args...)
 	return err
 }
 
 const expiryFrom = ` FROM published_commits p JOIN libraries l ON l.owner_user_id=p.owner_user_id AND l.id=p.library_id CROSS JOIN retention_defaults d `
-const expiredPredicate = `p.commit_id<>l.head_commit_id AND (p.pruned OR (l.history_days>=0 AND p.published_at+86400*COALESCE(NULLIF(l.history_days,0),d.history_days)<=?))`
+
+// The shared expiry predicate uses $1 for the cutoff (Unix seconds).
+const expiredPredicate = `p.commit_id<>l.head_commit_id AND (p.pruned<>0 OR (l.history_days>=0 AND p.published_at+CAST(86400 AS BIGINT)*COALESCE(NULLIF(l.history_days,0),d.history_days)<=$1))`
 
 func (s *Store) SnapshotExpired(ctx context.Context, owner, lib, id string, now time.Time) (bool, error) {
 	var expired bool
-	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 `+expiryFrom+` WHERE p.owner_user_id=? AND p.library_id=? AND p.commit_id=? AND `+expiredPredicate+`)`, owner, lib, id, now.Unix()).Scan(&expired)
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 `+expiryFrom+` WHERE p.owner_user_id=$2 AND p.library_id=$3 AND p.commit_id=$4 AND `+expiredPredicate+`)`, now.Unix(), owner, lib, id).Scan(&expired)
 	return expired, err
 }
 
@@ -106,8 +107,8 @@ func expiredRoots(ctx context.Context, db *sql.DB, query string, args ...any) (m
 	return m, rows.Err()
 }
 func trashRoots(ctx context.Context, db *sql.DB, now time.Time, scope *gcScope) ([]gcObjectKey, error) {
-	filter, args := scope.filter("owner", "library")
-	rows, err := db.QueryContext(ctx, `SELECT DISTINCT owner,library,kind,object_id FROM trash_content WHERE expires_at>?`+filter, append([]any{now.Unix()}, args...)...)
+	filter, args := scope.filter("owner", "library", 2)
+	rows, err := db.QueryContext(ctx, `SELECT DISTINCT owner,library,kind,object_id FROM trash_content WHERE expires_at>$1`+filter, append([]any{now.Unix()}, args...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -142,41 +143,41 @@ type HeadChange struct {
 }
 
 func insertTrash(ctx context.Context, tx *sql.Tx, owner, lib string, t TrashEntry, now time.Time) error {
-	result, err := tx.ExecContext(ctx, `INSERT INTO trash_entries(owner,library,path,kind,source,object_id,modified,deleted_at,expires_at)
-		SELECT ?,?,?,?,?,?,?,?,?+86400*COALESCE(NULLIF(l.trash_days,0),d.trash_days)
-		FROM libraries l CROSS JOIN retention_defaults d WHERE l.owner_user_id=? AND l.id=?`, owner, lib, t.Path, t.Kind, t.Source, t.Entry.ID, t.Entry.ModifiedAt, now.Unix(), now.Unix(), owner, lib)
+	var id int64
+	err := tx.QueryRowContext(ctx, `INSERT INTO trash_entries(owner,library,path,kind,source,object_id,modified,deleted_at,expires_at)
+		SELECT $1,$2,$3,$4,$5,$6,$7,$8,CAST($8 AS BIGINT)+CAST(86400 AS BIGINT)*COALESCE(NULLIF(l.trash_days,0),d.trash_days)
+		FROM libraries l CROSS JOIN retention_defaults d WHERE l.owner_user_id=$1 AND l.id=$2
+		RETURNING id`, owner, lib, t.Path, t.Kind, t.Source, t.Entry.ID, t.Entry.ModifiedAt, now.Unix()).Scan(&id)
 	if err != nil || len(t.Versions) == 0 {
 		return err
 	}
-	id, err := result.LastInsertId()
-	if err != nil {
-		return err
-	}
-	stmt, err := tx.PrepareContext(ctx, `INSERT OR IGNORE INTO trash_versions(trash_id,path,source,object_id,modified,change)
-		SELECT ?,?,?,?,?,? WHERE ?='Version' OR NOT EXISTS (
-			SELECT 1 FROM deleted_file_versions WHERE owner_user_id=? AND library_id=? AND path=? AND commit_id=?)`)
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO trash_versions(trash_id,path,source,object_id,modified,change)
+		SELECT $1,$2,$3,$4,$5,$6 WHERE $7='Version' OR NOT EXISTS (
+			SELECT 1 FROM deleted_file_versions WHERE owner_user_id=$8 AND library_id=$9 AND path=$2 AND commit_id=$3)
+		ON CONFLICT(trash_id,path,source) DO NOTHING`)
 	if err != nil {
 		return err
 	}
 	defer stmt.Close()
 	for _, v := range t.Versions {
-		if _, err := stmt.ExecContext(ctx, id, v.Path, v.Source, v.FileID, v.Modified, v.Change, t.Kind, owner, lib, v.Path, v.Source); err != nil {
+		if _, err := stmt.ExecContext(ctx, id, v.Path, v.Source, v.FileID, v.Modified, v.Change, t.Kind, owner, lib); err != nil {
 			return err
 		}
 	}
 	if t.Kind != "Version" {
-		_, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO trash_versions(trash_id,path,source,object_id,modified,change)
-			SELECT ?,v.path,v.source,v.object_id,v.modified,v.change
+		_, err = tx.ExecContext(ctx, `INSERT INTO trash_versions(trash_id,path,source,object_id,modified,change)
+			SELECT $1,v.path,v.source,v.object_id,v.modified,v.change
 			FROM trash_versions v JOIN trash_lifetimes t ON t.id=v.trash_id
-			WHERE t.owner=? AND t.library=? AND t.restored<>0 AND t.keep_until>?
-			AND EXISTS (SELECT 1 FROM trash_versions f WHERE f.trash_id=? AND f.path=v.path)
+			WHERE t.owner=$2 AND t.library=$3 AND t.restored<>0 AND t.keep_until>$4
+			AND EXISTS (SELECT 1 FROM trash_versions f WHERE f.trash_id=$1 AND f.path=v.path)
 			AND NOT EXISTS (SELECT 1 FROM deleted_file_versions x WHERE x.owner_user_id=t.owner
-				AND x.library_id=t.library AND x.path=v.path AND x.commit_id=v.source)`, id, owner, lib, now.Unix(), id)
+				AND x.library_id=t.library AND x.path=v.path AND x.commit_id=v.source)
+			ON CONFLICT(trash_id,path,source) DO NOTHING`, id, owner, lib, now.Unix())
 	}
 	return err
 }
 
-const trashSelect = `SELECT id,path,kind,source,object_id,modified,deleted_at,expires_at FROM trash_entries WHERE owner=? AND library=? AND restored=0 AND expires_at>? `
+const trashSelect = `SELECT id,path,kind,source,object_id,modified,deleted_at,expires_at FROM trash_entries WHERE owner=$1 AND library=$2 AND restored=0 AND expires_at>$3 `
 
 func scanTrash(row libraryScanner) (TrashEntry, error) {
 	var t TrashEntry
@@ -194,7 +195,7 @@ func scanTrash(row libraryScanner) (TrashEntry, error) {
 	return t, err
 }
 func (s *Store) Trash(ctx context.Context, owner, lib string, now time.Time, before int64) ([]TrashEntry, error) {
-	rows, err := s.db.QueryContext(ctx, trashSelect+`AND (?=0 OR id<?) ORDER BY id DESC LIMIT ?`, owner, lib, now.Unix(), before, before, TrashPageSize+1)
+	rows, err := s.db.QueryContext(ctx, trashSelect+`AND (CAST($4 AS BIGINT)=0 OR id<$4) ORDER BY id DESC LIMIT $5`, owner, lib, now.Unix(), before, TrashPageSize+1)
 	if err != nil {
 		return nil, err
 	}
@@ -210,7 +211,7 @@ func (s *Store) Trash(ctx context.Context, owner, lib string, now time.Time, bef
 	return entries, rows.Err()
 }
 func (s *Store) TrashItem(ctx context.Context, owner, lib string, id int64, now time.Time) (TrashEntry, error) {
-	return scanTrash(s.db.QueryRowContext(ctx, trashSelect+`AND id=?`, owner, lib, now.Unix(), id))
+	return scanTrash(s.db.QueryRowContext(ctx, trashSelect+`AND id=$4`, owner, lib, now.Unix(), id))
 }
 
 // DeleteTrash removes active bin records and their archives, but not the
@@ -230,14 +231,14 @@ func (s *Store) DeleteTrash(ctx context.Context, owner, lib string, ids []int64,
 	}
 	done := s.UseLibrary(owner, lib)
 	defer done()
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := beginMetadataWrite(ctx, s.db)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	// The foreign key cascades to trash_versions in the same transaction.
 	res, err := tx.ExecContext(ctx, `DELETE FROM trash_entries
-		WHERE owner=? AND library=? AND restored=0 AND expires_at>? AND id IN (?`+strings.Repeat(",?", len(ids)-1)+`)`, args...)
+		WHERE owner=$1 AND library=$2 AND restored=0 AND expires_at>$3 AND id IN (`+numberedPlaceholders(4, len(ids))+`)`, args...)
 	if err != nil {
 		return err
 	}
@@ -251,10 +252,10 @@ func (s *Store) DeleteTrash(ctx context.Context, owner, lib string, ids []int64,
 	return tx.Commit()
 }
 
-const restoreEntrySQL = `UPDATE trash_entries SET restored=? WHERE owner=? AND library=? AND id=? AND restored=0 AND expires_at>?`
+const restoreEntrySQL = `UPDATE trash_entries SET restored=$1 WHERE owner=$2 AND library=$3 AND id=$4 AND restored=0 AND expires_at>$1`
 
 func consumeTrash(ctx context.Context, tx *sql.Tx, owner, lib string, change HeadChange, now time.Time) error {
-	res, err := tx.ExecContext(ctx, restoreEntrySQL, now.Unix(), owner, lib, change.RestoreID, now.Unix())
+	res, err := tx.ExecContext(ctx, restoreEntrySQL, now.Unix(), owner, lib, change.RestoreID)
 	if err != nil {
 		return err
 	}
@@ -263,7 +264,7 @@ func consumeTrash(ctx context.Context, tx *sql.Tx, owner, lib string, change Hea
 		return ErrLibraryNotFound
 	}
 	if err == nil {
-		_, err = tx.ExecContext(ctx, `UPDATE trash_versions SET path=? || substr(path,1+(SELECT length(path) FROM trash_entries WHERE id=?)) WHERE trash_id=?`, change.Destination, change.RestoreID, change.RestoreID)
+		_, err = tx.ExecContext(ctx, `UPDATE trash_versions SET path=$1 || substr(path,1+(SELECT length(path) FROM trash_entries WHERE id=$2)) WHERE trash_id=$2`, change.Destination, change.RestoreID)
 	}
 	return err
 }
@@ -271,12 +272,12 @@ func consumeTrash(ctx context.Context, tx *sql.Tx, owner, lib string, change Hea
 func (s *Store) RestoreVersionRecord(ctx context.Context, owner, lib string, t TrashEntry, now time.Time) error {
 	done := s.UseLibrary(owner, lib)
 	defer done()
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := beginMetadataWrite(ctx, s.db)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	res, err := tx.ExecContext(ctx, restoreEntrySQL, now.Unix(), owner, lib, t.ID, now.Unix())
+	res, err := tx.ExecContext(ctx, restoreEntrySQL, now.Unix(), owner, lib, t.ID)
 	if err != nil {
 		return err
 	}
@@ -287,7 +288,7 @@ func (s *Store) RestoreVersionRecord(ctx context.Context, owner, lib string, t T
 	if n != 1 {
 		return ErrLibraryNotFound
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM deleted_file_versions WHERE owner_user_id=? AND library_id=? AND path=? AND commit_id=?`, owner, lib, t.Path, t.Source); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM deleted_file_versions WHERE owner_user_id=$1 AND library_id=$2 AND path=$3 AND commit_id=$4`, owner, lib, t.Path, t.Source); err != nil {
 		return err
 	}
 	return tx.Commit()

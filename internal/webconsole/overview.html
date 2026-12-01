@@ -46,7 +46,7 @@
   <div class="overview-band">
     <section>
       <h2>{{template "icon" "database"}}{{t "元数据库"}}</h2>
-      <dl class="overview-facts"><dt>{{t "存储引擎"}}</dt><dd>SQLite</dd><dt>{{t "引擎版本"}}</dt><dd>{{.SQLiteVersion}}</dd><dt>{{t "采样时间"}}</dt><dd><time datetime="{{.Time}}">{{.Time}}</time></dd></dl>
+      <dl class="overview-facts"><dt>{{t "存储引擎"}}</dt><dd>{{.Engine}}</dd><dt>{{t "引擎版本"}}</dt><dd>{{.EngineVersion}}</dd><dt>{{t "采样时间"}}</dt><dd><time datetime="{{.Time}}">{{.Time}}</time></dd></dl>
     </section>
     <section>
       <h2>{{template "icon" "pulse"}}{{t "数据库连接"}}</h2>
