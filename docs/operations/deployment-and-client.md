@@ -74,7 +74,29 @@ export FILECLOUD_POSTGRES_DSN_FILE=/run/secrets/filecloud-postgres-dsn
 ./filecloud-server init --metadata-backend postgres --data-dir "$DATA_DIR"
 ```
 
-该选项只在 `init` 选择一次。`serve`、`user`、`gc` 和 `integrity check` 根据数据目录自动识别后端；通过 systemd 启动时在服务的 `[Service]` 中设置相同的 `Environment=FILECLOUD_POSTGRES_DSN_FILE=...`，维护命令也需传入此环境变量。PostgreSQL 模式的 `metadata-backend.json` 与数据库中的实例标识配对，内容对象仍保存在 `objects/`。数据库不可用或配对错误时不会创建 SQLite 替代库。初始化意外中断时，用同一目录、同一数据库重跑 `init`。已有 SQLite 实例继续使用原库，暂不提供跨库导入。每个数据库仅供一个 Filecloud 服务端使用；数据库所有权连接丢失后检查连接、确认旧进程已退出，再重启服务。客户端无需任何数据库配置。
+该选项只在 `init` 选择一次。`serve`、`user`、`gc` 和 `integrity check` 根据数据目录自动识别后端；通过 systemd 启动时在服务的 `[Service]` 中设置相同的 `Environment=FILECLOUD_POSTGRES_DSN_FILE=...`，维护命令也需传入此环境变量。PostgreSQL 模式的 `metadata-backend.json` 与数据库中的实例标识配对，内容对象仍保存在 `objects/`。数据库不可用或配对错误时不会创建 SQLite 替代库。初始化意外中断时，用同一目录、同一数据库重跑 `init`。已有 SQLite 实例不会自动转库。每个数据库仅供一个 Filecloud 服务端使用；数据库所有权连接丢失后检查连接、确认旧进程已退出，再重启服务。客户端无需任何数据库配置。
+
+### 停服迁移已有 SQLite 实例到 PostgreSQL
+
+`filecloud-server metadata migrate` 仅支持从 Filecloud 的 SQLite 元数据表结构版本 v14（不是 SQLite 引擎版本）迁移到 PostgreSQL 16，保持原数据目录、`objects/`、客户端绑定和访问协议不变。不执行 PostgreSQL → SQLite 反向转库。迁移期间需停服并关闭自动重启，禁止 `serve`、维护命令及其他程序同时写源 SQLite、目标数据库或数据目录。
+
+1. 停服后，先将整个数据目录（包括 `metadata.db`、任何 SQLite 旁文件和 `objects/`）一起备份。用当前版本的 `filecloud-server init --data-dir "$DATA_DIR"` 将已知旧版本的 SQLite 实例升级到元数据表结构 v14。迁移只接受没有 `metadata.db-wal`、`metadata.db-shm` 或 `metadata.db-journal` 的自包含 `metadata.db`。如果发现这些文件，**不要手动删除或只复制主文件**。在确认没有连接后，用一个有写权限的 SQLite 工具连接原库完成正常恢复；例如 `sqlite3 "$DATA_DIR/metadata.db" 'PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode=DELETE;'`。确认 checkpoint 未遇到占用、journal 模式返回 `delete`，工具正常关闭且旁文件消失。如果无法恢复，请停止迁移并检查源备份。完成升级或恢复后保持停服，再备份整个数据目录，然后继续。
+2. 准备独立、空的 PostgreSQL UTF-8 主库（与新库部署相同的 TLS、`fsync=on` 和应用角色配置）。不要先在目标执行 `filecloud-server init`。目标应只含系统对象，允许空的 `public` 和 `filecloud` schema；不得有逻辑复制 publication，也不得用已有或此前导入过的 Filecloud 数据库。迁移角色的默认权限不得向 `PUBLIC` 开放 Filecloud 的表、视图或序列，也不能允许 `PUBLIC` 在 `filecloud` schema 创建对象。配置 `FILECLOUD_POSTGRES_DSN_FILE` 指向私有 DSN 文件。
+3. 在原数据目录运行下列命令，先检查后正式迁移。两者都持有源数据目录锁与目标 PostgreSQL 所有权锁。`--dry-run` 实际检查源版本、编码、旁文件、业务表结构和行数，以及目标可用性、是否空库和权限，不写源、目标 schema、文件或后端标记；逐行验证只在正式导入时执行。成功时以 JSON 输出 `dry_run`、`from`、`to`、当前 `backend` 和逐表行数 `tables`，不含业务值。
+
+   ```bash
+   export FILECLOUD_POSTGRES_DSN_FILE=/run/secrets/filecloud-postgres-dsn
+   filecloud-server metadata migrate --data-dir "$DATA_DIR" --to postgres --dry-run
+   filecloud-server metadata migrate --data-dir "$DATA_DIR" --to postgres
+   ```
+
+4. 正式导入和数据验证成功后，命令切换后端并保留字节不变的 `metadata.sqlite-backup.db`。保持停服，使用同一个 DSN 文件运行 `integrity check --data-dir "$DATA_DIR"` 和 `gc --data-dir "$DATA_DIR" --dry-run`，核对预期资料库和 Head；通过后让服务使用同一 DSN 文件和原数据目录重新上线。保护 SQLite 归档（包含登录和认证数据），按 PostgreSQL 流程制作新的成组备份。
+
+**失败和恢复（先确认所有 Filecloud 进程已停）：**
+
+- 只有 `metadata.db`、没有 `metadata-backend.json`：SQLite 仍是后端，可直接用原目录启动。不确定目标 COMMIT 是否成功时，不要用该导入结果切换后端；保留目标供检查，重试时配置新的专用空库。即使旧目标数据看起来正确，SQLite 也可能已经接受了新写入。命令不会覆盖或接管那份导入。
+- `metadata.db` 与 `metadata-backend.json` 同时存在、且没有 `metadata.sqlite-backup.db`：切换中断，正常命令会拒绝启动。确认标记来自本次迁移，再将它移出数据目录保存，不移动 SQLite 主文件或对象；确认目录变更已落盘后可重新启动 SQLite。不要用 `init` 或自行移走 SQLite 主文件来继续使用旧导入；要迁移请从当前 SQLite 对新的空目标重跑。
+- 只有就绪的 `metadata-backend.json` 和 `metadata.sqlite-backup.db`：归档步骤已经可见，即使进程没有返回成功，也不要立即回到 SQLite。确认配置的目标是本次迁移的数据库（`filecloud.store_identity` 匹配标记的 `store_id`），并运行上述停服完整性和 GC 预检；配对或验证失败时保持停服。若**能确认 PostgreSQL 从未接受业务写入或 GC**，可退回切换前状态：先将 SQLite 归档恢复为 `metadata.db`，同步目录，再将后端标记移出保存并同步目录。只要 PostgreSQL 已接受写入或清理对象，SQLite 归档就不是安全的反向迁移方式，应按数据库与对象目录成组备份恢复。遇到其他文件组合请保持停服，先核对完整备份，不猜测后端。
 
 ### 创建本地账号
 

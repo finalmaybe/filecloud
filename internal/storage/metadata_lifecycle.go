@@ -174,8 +174,12 @@ func (m metadataHandle) close() error {
 	return errors.Join(dbErr, m.ownership.close(), m.lock.Close())
 }
 
-func checkSQLiteSchema(ctx context.Context, db *sql.DB, migrations []migration) error {
-	rows, err := db.QueryContext(ctx, "SELECT version FROM schema_migrations ORDER BY version")
+type sqliteSchemaReader interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func checkSQLiteSchema(ctx context.Context, db sqliteSchemaReader, migrations []migration) error {
+	rows, err := db.QueryContext(ctx, "SELECT version FROM main.schema_migrations ORDER BY version")
 	if err != nil {
 		return fmt.Errorf("read metadata migration history: %w", err)
 	}

@@ -104,6 +104,27 @@ var errPostgresEncoding = errors.New("PostgreSQL metadata requires a UTF-8 datab
 func openPostgres(ctx context.Context, config *pgx.ConnConfig, storeID string, initialize, migrate bool) (_ *sql.DB, _ *postgresOwnership, retErr error) {
 	ctx, cancel := context.WithTimeout(ctx, _postgresStartupTimeout)
 	defer cancel()
+	db, ownership, err := connectOwnedPostgres(ctx, config)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() {
+		if retErr != nil {
+			retErr = errors.Join(retErr, db.Close(), ownership.close())
+		}
+	}()
+	if err := postgresSchema(ctx, db, storeID, initialize, migrate); err != nil {
+		return nil, nil, fmt.Errorf("open PostgreSQL metadata schema: %w", err)
+	}
+	if err := ownership.check(ctx); err != nil {
+		return nil, nil, err
+	}
+	ownership.start()
+	return db, ownership, nil
+}
+
+// connectOwnedPostgres takes ownership without opening or creating any metadata schema.
+func connectOwnedPostgres(ctx context.Context, config *pgx.ConnConfig) (*sql.DB, *postgresOwnership, error) {
 	ownership, err := takePostgresOwnership(ctx, config)
 	if err != nil {
 		return nil, nil, err
@@ -124,17 +145,5 @@ func openPostgres(ctx context.Context, config *pgx.ConnConfig, storeID string, i
 	db.SetMaxOpenConns(_postgresMaxOpenConns)
 	db.SetMaxIdleConns(_postgresMaxIdleConns)
 	db.SetConnMaxIdleTime(_postgresMaxIdleTime)
-	defer func() {
-		if retErr != nil {
-			retErr = errors.Join(retErr, db.Close(), ownership.close())
-		}
-	}()
-	if err := postgresSchema(ctx, db, storeID, initialize, migrate); err != nil {
-		return nil, nil, fmt.Errorf("open PostgreSQL metadata schema: %w", err)
-	}
-	if err := ownership.check(ctx); err != nil {
-		return nil, nil, err
-	}
-	ownership.start()
 	return db, ownership, nil
 }

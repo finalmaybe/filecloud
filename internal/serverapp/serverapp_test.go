@@ -41,7 +41,7 @@ func TestRunServerCommandContract(t *testing.T) {
 		args []string
 		want string
 	}{
-		{want: "usage: filecloud-server <version|init|serve|gc|integrity|user>"},
+		{want: "usage: filecloud-server <version|init|serve|gc|integrity|user|metadata>"},
 		{args: []string{"version", "extra"}, want: "usage: filecloud-server version"},
 		{args: []string{"init"}, want: "usage: filecloud-server init"},
 		{args: []string{"serve"}, want: "usage: filecloud-server serve"},

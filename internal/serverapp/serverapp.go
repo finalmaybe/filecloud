@@ -44,7 +44,7 @@ type BuildInfo struct {
 // Run executes one server or local administration command.
 func Run(ctx context.Context, program string, args []string, stdin io.Reader, stdout, stderr io.Writer, build BuildInfo) (retErr error) {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: %s <version|init|serve|gc|integrity|user> [options]", program)
+		return fmt.Errorf("usage: %s <version|init|serve|gc|integrity|user|metadata> [options]", program)
 	}
 	command := args[0]
 	logger := log.New(stderr, "", 0)
@@ -73,6 +73,11 @@ func Run(ctx context.Context, program string, args []string, stdin io.Reader, st
 		return runIntegrity(ctx, program, args[1:], stdout, stderr)
 	case "user":
 		return runUser(ctx, program, args[1:], stdin, stdout, stderr)
+	case "metadata":
+		if program == "filecloud-client" {
+			return errors.New("metadata migration is only available in filecloud-server")
+		}
+		return runMetadataMigrate(ctx, program, args[1:], stdout)
 	default:
 		return fmt.Errorf("unknown command %q", command)
 	}

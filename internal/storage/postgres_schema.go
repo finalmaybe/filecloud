@@ -29,36 +29,21 @@ func migratePostgresSchema(ctx context.Context, db *sql.DB, storeID string, init
 	}
 	defer tx.Rollback()
 
-	// Relations alone are not enough: routines, types and extension objects can
-	// also occupy the schema. Normal namespace dependencies exclude default ACLs.
-	var empty, hasIdentity, hasHistory bool
-	err = tx.QueryRowContext(ctx, `
-		SELECT NOT EXISTS (
-			SELECT 1 FROM pg_catalog.pg_depend d WHERE d.refclassid = 'pg_catalog.pg_namespace'::regclass
-			AND d.refobjid = n.oid AND d.deptype = 'n'
-		), EXISTS (
-			SELECT 1 FROM pg_catalog.pg_class c WHERE c.relnamespace = n.oid
-			AND c.relname = 'store_identity' AND c.relkind = 'r'
-		), EXISTS (
-			SELECT 1 FROM pg_catalog.pg_class c WHERE c.relnamespace = n.oid
-			AND c.relname = 'schema_migrations' AND c.relkind = 'r'
-		)
-		FROM pg_catalog.pg_namespace n WHERE n.nspname = 'filecloud'`).Scan(&empty, &hasIdentity, &hasHistory)
-	missing := errors.Is(err, sql.ErrNoRows)
-	if err != nil && !missing {
-		return fmt.Errorf("inspect PostgreSQL metadata schema: %w", err)
+	schema, err := inspectPostgresSchema(ctx, tx)
+	if err != nil {
+		return err
 	}
 
 	var current int
-	if missing || empty {
+	if schema.missing || schema.empty {
 		if !initialize || !migrate {
 			return errors.New("PostgreSQL metadata schema is not initialized")
 		}
-		if err := initializePostgresSchema(ctx, tx, storeID, missing); err != nil {
+		if err := initializePostgresSchema(ctx, tx, storeID, schema.missing); err != nil {
 			return err
 		}
 	} else {
-		if !hasIdentity || !hasHistory {
+		if !schema.hasIdentity || !schema.hasHistory {
 			return errors.New("PostgreSQL metadata schema is not empty and lacks store identity or migration history")
 		}
 		var databaseStoreID string
@@ -83,6 +68,42 @@ func migratePostgresSchema(ctx context.Context, db *sql.DB, storeID string, init
 		}
 	}
 
+	if err := applyPostgresMigrations(ctx, tx, current, migrations); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit PostgreSQL schema check: %w", err)
+	}
+	return nil
+}
+
+type postgresSchemaState struct {
+	missing, empty, hasIdentity, hasHistory bool
+}
+
+func inspectPostgresSchema(ctx context.Context, tx *sql.Tx) (postgresSchemaState, error) {
+	var schema postgresSchemaState
+	// Normal namespace dependencies include relations, routines and types but not default ACLs.
+	err := tx.QueryRowContext(ctx, `
+		SELECT NOT EXISTS (
+			SELECT 1 FROM pg_catalog.pg_depend d WHERE d.refclassid = 'pg_catalog.pg_namespace'::regclass
+			AND d.refobjid = n.oid AND d.deptype = 'n'
+		), EXISTS (
+			SELECT 1 FROM pg_catalog.pg_class c WHERE c.relnamespace = n.oid
+			AND c.relname = 'store_identity' AND c.relkind = 'r'
+		), EXISTS (
+			SELECT 1 FROM pg_catalog.pg_class c WHERE c.relnamespace = n.oid
+			AND c.relname = 'schema_migrations' AND c.relkind = 'r'
+		)
+		FROM pg_catalog.pg_namespace n WHERE n.nspname = 'filecloud'`).Scan(&schema.empty, &schema.hasIdentity, &schema.hasHistory)
+	schema.missing = errors.Is(err, sql.ErrNoRows)
+	if err != nil && !schema.missing {
+		return postgresSchemaState{}, fmt.Errorf("inspect PostgreSQL metadata schema: %w", err)
+	}
+	return schema, nil
+}
+
+func applyPostgresMigrations(ctx context.Context, tx *sql.Tx, current int, migrations []string) error {
 	for i := current; i < len(migrations); i++ {
 		version := i + 1
 		// pgx runs argument-free Exec in simple protocol, including function bodies.
@@ -93,9 +114,6 @@ func migratePostgresSchema(ctx context.Context, db *sql.DB, storeID string, init
 			version, formatTime(time.Now())); err != nil {
 			return fmt.Errorf("record PostgreSQL metadata migration %d: %w", version, err)
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit PostgreSQL schema check: %w", err)
 	}
 	return nil
 }

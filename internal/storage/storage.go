@@ -300,11 +300,19 @@ func ensureLayout(dataDir string, syncDir func(string) error) error {
 func openDB(path string) (*sql.DB, error) { return openSQLiteDB(context.Background(), path, "rwc") }
 
 func openSQLiteDB(ctx context.Context, path, mode string) (*sql.DB, error) {
+	return openSQLite(ctx, path, mode, false)
+}
+
+func openSQLite(ctx context.Context, path, mode string, immutable bool) (*sql.DB, error) {
 	u := &url.URL{Scheme: "file", Path: sqliteURLPath(path)}
 	query := u.Query()
 	query.Set("mode", mode)
 	query.Add("_pragma", "foreign_keys(1)")
 	query.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", _busyTimeoutMillis))
+	if immutable {
+		query.Set("immutable", "1")
+		query.Add("_pragma", "temp_store(MEMORY)")
+	}
 	u.RawQuery = query.Encode()
 
 	db, err := sql.Open("sqlite", u.String())
