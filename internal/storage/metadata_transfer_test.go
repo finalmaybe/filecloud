@@ -307,7 +307,7 @@ func TestPostgresMetadataTransferInterruptedActivationCanRevertToSQLite(t *testi
 }
 
 func TestMetadataTransferRefusesUnstableOrUnsupportedSQLite(t *testing.T) {
-	t.Setenv(_postgresDSNFile, "")
+	t.Setenv(PostgresDSNFileEnv, "")
 	dataDir := newMetadataTransferTestSource(t)
 	ctx := t.Context()
 	store, err := OpenForServe(ctx, dataDir)
@@ -356,7 +356,7 @@ func TestMetadataTransferRefusesUnstableOrUnsupportedSQLite(t *testing.T) {
 }
 
 func TestMetadataTransferChecksSourceTableLayoutBeforeTarget(t *testing.T) {
-	t.Setenv(_postgresDSNFile, "")
+	t.Setenv(PostgresDSNFileEnv, "")
 	dataDir := newMetadataTransferTestSource(t)
 	db, err := openDB(filepath.Join(dataDir, _databaseName))
 	if err != nil {
@@ -393,7 +393,7 @@ func newMetadataTransferTestTarget(t *testing.T) *sql.DB {
 	if err := os.WriteFile(secret, []byte(dsn), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv(_postgresDSNFile, secret)
+	t.Setenv(PostgresDSNFileEnv, secret)
 	admin, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatal("open isolated test database")

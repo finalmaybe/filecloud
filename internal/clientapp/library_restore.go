@@ -5,22 +5,28 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
-
+	"github.com/mingming-cn/filecloud/internal/cliconfig"
 	"github.com/mingming-cn/filecloud/internal/object"
+	"io"
 )
 
 func runLibraryRestore(ctx context.Context, args []string, stdout, stderr io.Writer, config libraryClientConfig) error {
-	flags := newFlagSet("library restore", stderr)
+	flags := cliconfig.NewFlagSet("library restore", stderr)
 	clientDir := flags.String("client-dir", "", "Filecloud client state directory")
 	worktree := flags.String("worktree", "", "Bound worktree directory")
 	commitID := flags.String("commit", "", "Complete historical CommitId")
 	sourcePath := flags.String("path", "", "Protocol-relative snapshot path or .")
 	cancel := flags.String("cancel", "", "Discard this unconfirmed restore preview")
 	confirm := flags.String("confirm", "", "Confirm a pending restore candidate")
+	files := registerLibrarySyncFiles(flags)
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
+	rules, err := files.load()
+	if err != nil {
+		return err
+	}
+	config.ignoreRules = rules
 	if *clientDir == "" || *worktree == "" || flags.NArg() != 0 {
 		return errors.New("usage: filecloud-client library restore --client-dir path --worktree path --commit 64-hex --path relative-path-or-dot | --confirm 12-hex-prefix")
 	}

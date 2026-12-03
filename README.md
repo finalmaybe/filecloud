@@ -58,7 +58,23 @@ CGO_ENABLED=0 go build -trimpath -o filecloud-server ./cmd/filecloud-server
 
 源码构建的版本号为 `dev`。正式发布包会显示 tag、commit 和构建日期。
 
-使用 PostgreSQL 元数据时，TCP 默认要求 `sslmode=verify-full` 和可信 CA，不会降级到明文。仅在确认数据库位于本机或受信任的隔离网络、且确需明文 TCP 时，在使用 PostgreSQL 的每条命令上显式添加 `--postgres-no-tls`，例如 `filecloud-server init --data-dir "$DATA_DIR" --metadata-backend postgres --postgres-no-tls`。无需改 DSN，详见[运维指南](./docs/operations/deployment-and-client.md#可选用-postgresql-16-初始化新服务端)。
+使用 PostgreSQL 元数据时，TCP 默认要求 `sslmode=verify-full` 和可信 CA，不会降级到明文。仅在确认数据库位于本机或受信任的隔离网络、且确需明文 TCP 时，为相关命令显式指定 `--postgres-no-tls`，或在配置文件中将 `postgres-no-tls` 设为 `true`。无需改 DSN，详见[运维指南](./docs/operations/deployment-and-client.md#可选用-postgresql-16-初始化新服务端)。
+
+## 从配置文件读取命令选项
+
+`filecloud-server`、`filecloud-client` 和客户端兼容的服务端命令均支持 `--config FILE`。只接受以下最后一个后缀，不区分大小写：`.yaml` / `.yml` 为 YAML、`.toml` 为 TOML、`.json` 为 JSON。无后缀或后缀不受支持时直接报错，不读取文件；解析失败也不会尝试其他格式。
+
+例如将以下内容保存为 `server.yaml`，再运行 `filecloud-server init --config server.yaml` 和 `filecloud-server serve --config server.yaml`：
+
+```yaml
+defaults:
+  data-dir: /var/lib/filecloud
+commands:
+  serve:
+    listen: "127.0.0.1:8080"
+```
+
+命令行显式参数覆盖配置文件，`commands` 中当前子命令的值覆盖 `defaults`，未指定的值沿用环境变量或原默认。账号密码、会话令牌和验证码仍通过标准输入提供；PostgreSQL 只配置私有 DSN 文件的路径。完整规则及 JSON、TOML 示例见[运维指南](./docs/operations/deployment-and-client.md#用配置文件设置-cli-选项)。
 
 ## 本机快速体验
 

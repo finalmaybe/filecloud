@@ -15,13 +15,18 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mingming-cn/filecloud/internal/cliconfig"
 	"github.com/mingming-cn/filecloud/internal/fscompat"
-	"github.com/mingming-cn/filecloud/internal/syncignore"
 )
 
 // Machine mode returns either the complete normal response or a redacted error envelope.
 // Streaming sync has a separate JSONL contract; never buffer watch output.
 func runMachine(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer, build BuildInfo) error {
+	originalArgs := args
+	prefix, args, err := cliconfig.SplitLeading(args)
+	if err != nil {
+		return writeMachineFailure(stdout, err)
+	}
 	valid := len(args) > 0 && slices.Contains([]string{"version", "check-server", "login", "login-start", "login-totp", "logout"}, args[0])
 	if len(args) >= 2 && args[0] == "library" {
 		valid = slices.Contains([]string{"list", "create", "bindings", "bind", "unbind", "status", "restore", "check-directory", "inspect"}, args[1]) || (len(args) >= 3 && args[1] == "history" && args[2] == "list")
@@ -30,18 +35,16 @@ func runMachine(ctx context.Context, args []string, stdin io.Reader, stdout io.W
 		return errors.New("unsupported machine command")
 	}
 	var result bytes.Buffer
-	var err error
 	switch args[0] {
 	case "login-start":
-		err = runLogin(ctx, args[1:], stdin, &result, io.Discard, true)
+		err = runLogin(ctx, slices.Concat(prefix, args[1:]), stdin, &result, io.Discard, true)
 	case "login-totp":
-		err = completeDesktopLogin(ctx, args[1:], stdin, &result)
+		err = completeDesktopLogin(ctx, slices.Concat(prefix, args[1:]), stdin, &result)
 	default:
-		err = Run(ctx, args, stdin, &result, io.Discard, build)
+		err = Run(ctx, originalArgs, stdin, &result, io.Discard, build)
 	}
 	if err != nil {
-		code := syncErrorCode(err)
-		return errors.Join(errors.New(code), json.NewEncoder(stdout).Encode(syncMessage{Type: "result", Outcome: "failed", Code: code}))
+		return writeMachineFailure(stdout, err)
 	}
 	if len(args) >= 2 && args[0] == "library" && args[1] == "restore" {
 		return json.NewEncoder(stdout).Encode(struct{}{})
@@ -50,9 +53,14 @@ func runMachine(ctx context.Context, args []string, stdin io.Reader, stdout io.W
 	return err
 }
 
+func writeMachineFailure(stdout io.Writer, err error) error {
+	code := syncErrorCode(err)
+	return errors.Join(errors.New(code), json.NewEncoder(stdout).Encode(syncMessage{Type: "result", Outcome: "failed", Code: code}))
+}
+
 // Probe without credentials before the user submits an account password.
 func checkServer(ctx context.Context, args []string, out, stderr io.Writer) error {
-	flags := newFlagSet("check-server", stderr)
+	flags := cliconfig.NewFlagSet("check-server", stderr)
 	raw := flags.String("server", "", "Filecloud server URL")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -82,10 +90,15 @@ func checkServer(ctx context.Context, args []string, out, stderr io.Writer) erro
 	return json.NewEncoder(out).Encode(struct{}{})
 }
 
-func checkBindingDirectoryWithRules(args []string, out, stderr io.Writer, rules syncignore.Rules, checkFilesystem func(*os.File) error) error {
-	flags := newFlagSet("library check-directory", stderr)
+func checkBindingDirectory(args []string, out, stderr io.Writer, checkFilesystem func(*os.File) error) error {
+	flags := cliconfig.NewFlagSet("library check-directory", stderr)
 	path := flags.String("worktree", "", "Local worktree directory")
+	files := registerLibrarySyncFiles(flags)
 	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	rules, err := files.load()
+	if err != nil {
 		return err
 	}
 	if *path == "" || flags.NArg() != 0 {
@@ -133,7 +146,7 @@ type localBinding struct {
 }
 
 func runLibraryBindings(ctx context.Context, args []string, out, stderr io.Writer) error {
-	flags := newFlagSet("library bindings", stderr)
+	flags := cliconfig.NewFlagSet("library bindings", stderr)
 	location := flags.String("client-dir", "", "Filecloud client state directory")
 	server := flags.String("server", "", "Filecloud server URL")
 	owner := flags.String("user-id", "", "Account ID")

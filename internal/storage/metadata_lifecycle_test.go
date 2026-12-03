@@ -23,7 +23,7 @@ func TestMetadataLifecycleDoesNotInitializeOutsideInit(t *testing.T) {
 func TestMetadataLifecyclePreservesLegacySQLiteAndRejectsConflicts(t *testing.T) {
 	ctx := t.Context()
 	dataDir := t.TempDir()
-	t.Setenv(_postgresDSNFile, filepath.Join(dataDir, "absent-secret"))
+	t.Setenv(PostgresDSNFileEnv, filepath.Join(dataDir, "absent-secret"))
 	if err := InitWithBackend(ctx, dataDir, ""); err != nil {
 		t.Fatal(err)
 	}

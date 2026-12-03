@@ -155,7 +155,7 @@ channel_binding=require
 
 func TestLoadPostgresConfigRedactsDSNErrors(t *testing.T) {
 	secret := filepath.Join(t.TempDir(), "dsn-file-canary")
-	t.Setenv(_postgresDSNFile, secret)
+	t.Setenv(PostgresDSNFileEnv, secret)
 	assertRedacted := func(want string) {
 		t.Helper()
 		for _, noTLS := range []bool{false, true} {
@@ -196,7 +196,7 @@ func TestPostgresMetadataLifecycle(t *testing.T) {
 	}
 
 	secret := filepath.Join(t.TempDir(), "dsn-file-canary")
-	t.Setenv(_postgresDSNFile, secret)
+	t.Setenv(PostgresDSNFileEnv, secret)
 	writeDSN := func(value string) {
 		t.Helper()
 		if err := os.WriteFile(secret, []byte(value), 0o600); err != nil {

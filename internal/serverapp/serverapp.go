@@ -12,11 +12,13 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/mingming-cn/filecloud/internal/auth"
+	"github.com/mingming-cn/filecloud/internal/cliconfig"
 	"github.com/mingming-cn/filecloud/internal/dav"
 	"github.com/mingming-cn/filecloud/internal/health"
 	libraryapi "github.com/mingming-cn/filecloud/internal/library"
@@ -43,6 +45,10 @@ type BuildInfo struct {
 
 // Run executes one server or local administration command.
 func Run(ctx context.Context, program string, args []string, stdin io.Reader, stdout, stderr io.Writer, build BuildInfo) (retErr error) {
+	prefix, args, err := cliconfig.SplitLeading(args)
+	if err != nil {
+		return err
+	}
 	if len(args) == 0 {
 		return fmt.Errorf("usage: %s <version|init|serve|gc|integrity|user|metadata> [options]", program)
 	}
@@ -57,41 +63,48 @@ func Run(ctx context.Context, program string, args []string, stdin io.Reader, st
 		opslog.Info(logger, command, "", "complete")
 	}()
 
+	leafArgs := args[1:]
+	if len(prefix) != 0 {
+		leafArgs = slices.Concat(prefix, leafArgs)
+	}
 	switch command {
 	case "version":
-		if len(args) != 1 {
+		flags := cliconfig.NewFlagSet("version", io.Discard)
+		if err := flags.Parse(leafArgs); errors.Is(err, cliconfig.ErrConfig) {
+			return err
+		} else if err != nil || flags.NArg() != 0 || (len(leafArgs) != 0 && flags.NFlag() == 0) {
 			return fmt.Errorf("usage: %s version", program)
 		}
 		return json.NewEncoder(stdout).Encode(build)
 	case "init":
-		return runInit(ctx, program, args[1:], stderr)
+		return runInit(ctx, program, leafArgs, stderr)
 	case "serve":
-		return runServe(ctx, program, args[1:], stdout, stderr, build)
+		return runServe(ctx, program, leafArgs, stdout, stderr, build)
 	case "gc":
-		return runGarbageCollection(ctx, program, args[1:], stdout, stderr)
+		return runGarbageCollection(ctx, program, leafArgs, stdout, stderr)
 	case "integrity":
-		return runIntegrity(ctx, program, args[1:], stdout, stderr)
+		return runIntegrity(ctx, program, args[1:], prefix, stdout, stderr)
 	case "user":
-		return runUser(ctx, program, args[1:], stdin, stdout, stderr)
+		return runUser(ctx, program, args[1:], prefix, stdin, stdout, stderr)
 	case "metadata":
 		if program == "filecloud-client" {
 			return errors.New("metadata migration is only available in filecloud-server")
 		}
-		return runMetadataMigrate(ctx, program, args[1:], stdout)
+		return runMetadataMigrate(ctx, program, args[1:], prefix, stdout)
 	default:
 		return fmt.Errorf("unknown command %q", command)
 	}
 }
 
-func registerMetadataOptions(flags *flag.FlagSet) *storage.MetadataOptions {
+func registerMetadataOptions(flags *cliconfig.FlagSet) *storage.MetadataOptions {
 	options := new(storage.MetadataOptions)
+	flags.EnvPath(storage.PostgresDSNFileEnv, &options.PostgresDSNFile)
 	flags.BoolVar(&options.PostgresNoTLS, "postgres-no-tls", false, "Disable TLS for all PostgreSQL TCP connections for this command only (trusted networks only)")
 	return options
 }
 
 func runInit(ctx context.Context, program string, args []string, stderr io.Writer) error {
-	flags := flag.NewFlagSet("init", flag.ContinueOnError)
-	flags.SetOutput(stderr)
+	flags := cliconfig.NewFlagSet("init", stderr)
 	dataDir := flags.String("data-dir", "", "Filecloud data directory")
 	backend := flags.String("metadata-backend", "", "Metadata backend for a new instance: sqlite (default) or postgres")
 	metadata := registerMetadataOptions(flags)
@@ -105,8 +118,7 @@ func runInit(ctx context.Context, program string, args []string, stderr io.Write
 }
 
 func runServe(ctx context.Context, program string, args []string, stdout, stderr io.Writer, build BuildInfo) error {
-	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
-	flags.SetOutput(stderr)
+	flags := cliconfig.NewFlagSet("serve", stderr)
 	dataDir := flags.String("data-dir", "", "Filecloud data directory")
 	listen := flags.String("listen", _defaultListen, "HTTP listen address")
 	var rawOrigin *string
@@ -119,7 +131,7 @@ func runServe(ctx context.Context, program string, args []string, stdout, stderr
 	historyDays := flags.Int("history-days", 0, "Set saved default snapshot retention (initially 60 days)")
 	confirmHistory := flags.String("confirm-history-preview", "", "Confirm the reported impact of shortening the global history window")
 	var admins []string
-	flags.Func("web-admin-user", "Authorize an existing local account for Web administration (repeatable)", func(value string) error { admins = append(admins, value); return nil })
+	flags.Repeatable("web-admin-user", "Authorize an existing local account for Web administration (repeatable)", func(value string) error { admins = append(admins, value); return nil })
 	globalKDFCapacity := flags.Int("kdf-global-capacity", _defaultGlobalKDFCapacity, "Global concurrent password KDF capacity")
 	sourceIPKDFCapacity := flags.Int("kdf-source-ip-capacity", _defaultSourceIPKDFCapacity, "Concurrent password KDF capacity per direct source IP")
 	usernameKDFCapacity := flags.Int("kdf-username-capacity", _defaultUsernameKDFCapacity, "Concurrent password KDF capacity per canonical username")
@@ -211,8 +223,7 @@ func runServe(ctx context.Context, program string, args []string, stdout, stderr
 }
 
 func runGarbageCollection(ctx context.Context, program string, args []string, stdout, stderr io.Writer) (retErr error) {
-	flags := flag.NewFlagSet("gc", flag.ContinueOnError)
-	flags.SetOutput(stderr)
+	flags := cliconfig.NewFlagSet("gc", stderr)
 	dataDir := flags.String("data-dir", "", "Filecloud data directory")
 	dryRun := flags.Bool("dry-run", false, "Report candidates without deleting objects")
 	gracePeriod := flags.Duration("grace-period", storage.MinimumGarbageCollectionGracePeriod, "Minimum age of unpublished objects eligible for deletion")
@@ -245,16 +256,15 @@ func runGarbageCollection(ctx context.Context, program string, args []string, st
 	return nil
 }
 
-func runIntegrity(ctx context.Context, program string, args []string, stdout, stderr io.Writer) (retErr error) {
+func runIntegrity(ctx context.Context, program string, args, prefix []string, stdout, stderr io.Writer) (retErr error) {
 	usage := fmt.Sprintf("usage: %s integrity check --data-dir path [--postgres-no-tls]", program)
 	if len(args) == 0 || args[0] != "check" {
 		return errors.New(usage)
 	}
-	flags := flag.NewFlagSet("integrity check", flag.ContinueOnError)
-	flags.SetOutput(stderr)
+	flags := cliconfig.NewFlagSet("integrity check", stderr)
 	dataDir := flags.String("data-dir", "", "Filecloud data directory")
 	metadata := registerMetadataOptions(flags)
-	if err := flags.Parse(args[1:]); err != nil {
+	if err := flags.Parse(slices.Concat(prefix, args[1:])); err != nil {
 		return err
 	}
 	if *dataDir == "" || flags.NArg() != 0 {
@@ -285,13 +295,12 @@ func runIntegrity(ctx context.Context, program string, args []string, stdout, st
 	return nil
 }
 
-func runUser(ctx context.Context, program string, args []string, stdin io.Reader, stdout, stderr io.Writer) (retErr error) {
+func runUser(ctx context.Context, program string, args, prefix []string, stdin io.Reader, stdout, stderr io.Writer) (retErr error) {
 	if len(args) == 0 || (args[0] != "add" && args[0] != "reset-password" && args[0] != "reset-totp") {
 		return fmt.Errorf("usage: %s user <add|reset-password|reset-totp> --data-dir path --username name [--password-stdin] [--postgres-no-tls]", program)
 	}
 	operation := args[0]
-	flags := flag.NewFlagSet("user "+operation, flag.ContinueOnError)
-	flags.SetOutput(stderr)
+	flags := cliconfig.NewFlagSet("user "+operation, stderr)
 	dataDir := flags.String("data-dir", "", "Filecloud data directory")
 	username := flags.String("username", "", "Username")
 	var passwordStdin bool
@@ -302,7 +311,7 @@ func runUser(ctx context.Context, program string, args []string, stdin io.Reader
 	}
 	usage += " [--postgres-no-tls]"
 	metadata := registerMetadataOptions(flags)
-	if err := flags.Parse(args[1:]); err != nil {
+	if err := flags.Parse(slices.Concat(prefix, args[1:])); err != nil {
 		return err
 	}
 	if *dataDir == "" || *username == "" || (operation != "reset-totp" && !passwordStdin) || flags.NArg() != 0 {

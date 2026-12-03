@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strconv"
 	"time"
+
+	"github.com/mingming-cn/filecloud/internal/cliconfig"
 )
 
 const _maximumLibraryPageSize = 500
@@ -23,7 +25,7 @@ type libraryCommandLibrary struct {
 }
 
 func runLibraryCreate(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
-	flags := newFlagSet("library create", stderr)
+	flags := cliconfig.NewFlagSet("library create", stderr)
 	server := flags.String("server", "", "Filecloud server URL")
 	libraryID := flags.String("library-id", "", "Library ID")
 	name := flags.String("name", "", "Library name")
@@ -70,7 +72,7 @@ func runLibraryCreate(ctx context.Context, args []string, stdin io.Reader, stdou
 }
 
 func runLibraryList(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
-	flags := newFlagSet("library list", stderr)
+	flags := cliconfig.NewFlagSet("library list", stderr)
 	server := flags.String("server", "", "Filecloud server URL")
 	pageSize := flags.Int("page-size", 100, "Libraries per page")
 	pageToken := flags.String("page-token", "", "Opaque next-page token")
@@ -106,7 +108,7 @@ func runLibraryList(ctx context.Context, args []string, stdin io.Reader, stdout,
 }
 
 func runLibraryInspect(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
-	flags := newFlagSet("library inspect", stderr)
+	flags := cliconfig.NewFlagSet("library inspect", stderr)
 	server := flags.String("server", "", "Filecloud server URL")
 	libraryID := flags.String("library-id", "", "Library ID")
 	tokenStdin := flags.Bool("token-stdin", false, "Read token from standard input")

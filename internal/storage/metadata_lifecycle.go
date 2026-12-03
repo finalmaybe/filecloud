@@ -16,7 +16,8 @@ const (
 
 // MetadataOptions applies only to the current metadata operation, not the backend marker.
 type MetadataOptions struct {
-	PostgresNoTLS bool // Use unencrypted TCP for PostgreSQL instead of verified TLS.
+	PostgresNoTLS   bool    // Use unencrypted TCP for PostgreSQL instead of verified TLS.
+	PostgresDSNFile *string // Override PostgresDSNFileEnv, including with an empty path.
 }
 
 type metadataOpenMode int

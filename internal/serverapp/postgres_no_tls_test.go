@@ -85,6 +85,13 @@ func TestPostgresNoTLSCommandsOverTCP(t *testing.T) {
 	if err := run("integrity", "check", "--data-dir", dataDir, noTLS+"=false"); err == nil {
 		t.Fatal("--postgres-no-tls=false disabled TLS")
 	}
+	config := writeCLIConfig(t, map[string]any{"defaults": map[string]any{
+		"data-dir": dataDir, "postgres-no-tls": true, "FILECLOUD_POSTGRES_DSN_FILE": secret,
+	}})
+	requireSuccess("integrity", "check", "--config", config)
+	if err := run("integrity", "check", "--config", config, noTLS+"=false"); err == nil {
+		t.Fatal("--postgres-no-tls=false did not override the JSON option")
+	}
 
 	t.Run("serve", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)

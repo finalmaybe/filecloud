@@ -31,8 +31,8 @@ filecloud-server serve --data-dir /srv/filecloud-pg
 ```
 
 - `--metadata-backend` 是 `init` 的选择，不是每次 `serve` 都可覆盖的开关。`serve`、`user`、`gc`、`integrity check` 从数据目录识别后端；`filecloud-client` 转发的既有兼容命令走同一个入口。`metadata migrate --data-dir PATH --to postgres [--dry-run] [--postgres-no-tls]` 仅由 `filecloud-server` 提供。客户端的 `login`、`library sync` 等命令不读取此配置。
-- DSN 文件由运维提供，只允许服务账号及受信任管理员读；命令行、数据目录标记、日志、原始 CLI 错误、诊断页面都不包含 DSN 或凭据。TCP 默认要求 `sslmode=verify-full` 和可信 CA，不会自动降级；本机 Unix socket 可用本机认证。首期使用直连主库的会话，不支持事务池模式的代理。连接、取锁和启动探测使用有界超时；不可达时不回退到 SQLite。
-- `init`、`serve`、`user add/reset-password/reset-totp`、`gc`、`integrity check` 和 `metadata migrate`（含 `--dry-run`）可显式指定 `--postgres-no-tls`。它只对本次命令生效、不写入后端标记或 DSN 文件。解析连接配置时覆盖 TCP 的 TLS 设置，所有主选和备选 TCP 连接（含所有权会话、业务连接和维护连接）均不协商 TLS，不加载 TLS 证书；它不是跳过证书验证。目标列表、连接顺序、Unix socket 选择和认证要求不变。仅建议在本机或受信任的隔离网络上使用。
+- DSN 文件由运维提供，只允许服务账号及受信任管理员读；路径可通过同名环境变量或 [CLI 配置文件](../operations/deployment-and-client.md#用配置文件设置-cli-选项)的 `FILECLOUD_POSTGRES_DSN_FILE` 键提供。命令行、数据目录标记、日志、原始 CLI 错误、诊断页面都不包含 DSN 或凭据。TCP 默认要求 `sslmode=verify-full` 和可信 CA，不会自动降级；本机 Unix socket 可用本机认证。首期使用直连主库的会话，不支持事务池模式的代理。连接、取锁和启动探测使用有界超时；不可达时不回退到 SQLite。
+- `init`、`serve`、`user add/reset-password/reset-totp`、`gc`、`integrity check` 和 `metadata migrate`（含 `--dry-run`）可显式指定 `--postgres-no-tls` 或在 CLI 配置文件中将 `postgres-no-tls` 设为 `true`。它只对本次命令生效、不写入后端标记或 DSN 文件。解析连接配置时覆盖 TCP 的 TLS 设置，所有主选和备选 TCP 连接（含所有权会话、业务连接和维护连接）均不协商 TLS，不加载 TLS 证书；它不是跳过证书验证。目标列表、连接顺序、Unix socket 选择和认证要求不变。仅建议在本机或受信任的隔离网络上使用。
 - 每个实例独占一个数据库和本地数据目录。应用角色不需要超级用户或 `CREATEDB`；允许在该库中创建和维护固定的 `filecloud` schema。每条连接固定查询该 schema，不从调用方的默认 `search_path` 选表。`integrity check` 的业务查询连接强制只读（连接级 `default_transaction_read_only=on`），也可使用只有 `CONNECT`、schema `USAGE` 和查询权限的凭据。
 
 ### 防止配错库，以及初始化中断

@@ -6,17 +6,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"log"
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/mingming-cn/filecloud/internal/auth"
+	"github.com/mingming-cn/filecloud/internal/cliconfig"
 	"github.com/mingming-cn/filecloud/internal/opslog"
 	"github.com/mingming-cn/filecloud/internal/serverapp"
 )
@@ -32,17 +33,22 @@ type BuildInfo struct {
 
 // Run executes one client command or a transitional server compatibility command.
 func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, build BuildInfo) (retErr error) {
-	if len(args) > 0 && args[0] == "--machine" {
-		return runMachine(ctx, args[1:], stdin, stdout, build)
+	originalArgs := args
+	prefix, args, err := cliconfig.SplitLeading(args)
+	if err != nil {
+		return err
 	}
 	if len(args) == 0 {
 		return errors.New("usage: filecloud-client <version|init|serve|gc|integrity|user|login|logout|library> [options]")
 	}
 	command := args[0]
+	if command == "--machine" {
+		return runMachine(ctx, slices.Concat(prefix, args[1:]), stdin, stdout, build)
+	}
 	switch command {
 	case "version", "check-server", "login", "logout", "library":
 	default:
-		return serverapp.Run(ctx, "filecloud-client", args, stdin, stdout, stderr, serverBuildInfo(build))
+		return serverapp.Run(ctx, "filecloud-client", originalArgs, stdin, stdout, stderr, serverBuildInfo(build))
 	}
 	logger := log.New(stderr, "", 0)
 	opslog.Info(logger, command, "", "start")
@@ -54,9 +60,16 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		opslog.Info(logger, command, "", "complete")
 	}()
 
+	leafArgs := args[1:]
+	if len(prefix) != 0 {
+		leafArgs = slices.Concat(prefix, leafArgs)
+	}
 	switch command {
 	case "version":
-		if len(args) != 1 {
+		flags := cliconfig.NewFlagSet("version", io.Discard)
+		if err := flags.Parse(leafArgs); errors.Is(err, cliconfig.ErrConfig) {
+			return err
+		} else if err != nil || flags.NArg() != 0 || (len(leafArgs) != 0 && flags.NFlag() == 0) {
 			return errors.New("usage: filecloud-client version")
 		}
 		return json.NewEncoder(stdout).Encode(struct {
@@ -65,13 +78,13 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 			BuildDate string
 		}{Version: build.Version, Commit: build.Commit, BuildDate: build.BuildDate})
 	case "check-server":
-		return checkServer(ctx, args[1:], stdout, stderr)
+		return checkServer(ctx, leafArgs, stdout, stderr)
 	case "login":
-		return runLogin(ctx, args[1:], stdin, stdout, stderr, false)
+		return runLogin(ctx, leafArgs, stdin, stdout, stderr, false)
 	case "logout":
-		return runLogout(ctx, args[1:], stdin, stderr)
+		return runLogout(ctx, leafArgs, stdin, stderr)
 	case "library":
-		return runLibrary(ctx, args[1:], stdin, stdout, stderr)
+		return runLibraryCommand(ctx, args[1:], prefix, stdin, stdout, stderr, libraryClientConfig{})
 	default:
 		return fmt.Errorf("unknown command %q", args[0])
 	}
@@ -94,8 +107,11 @@ var (
 )
 
 func runLogin(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, staged bool) error {
-	flags := flag.NewFlagSet("login", flag.ContinueOnError)
-	flags.SetOutput(stderr)
+	command := "login"
+	if staged {
+		command = "login-start"
+	}
+	flags := cliconfig.NewFlagSet(command, stderr)
 	server := flags.String("server", "", "Filecloud server URL")
 	username := flags.String("username", "", "Username")
 	deviceName := flags.String("device-name", "", "Device name")
@@ -132,7 +148,7 @@ func runLogin(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 
 // completeDesktopLogin takes a single JSON line containing only the ticket and code.
 func completeDesktopLogin(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) error {
-	flags := newFlagSet("login-totp", io.Discard)
+	flags := cliconfig.NewFlagSet("login-totp", io.Discard)
 	server := flags.String("server", "", "Filecloud server URL")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
 		return errors.New("invalid login-totp arguments")
@@ -191,8 +207,7 @@ func sendLoginRequest(ctx context.Context, target *url.URL, body []byte, stdout 
 }
 
 func runLogout(ctx context.Context, args []string, stdin io.Reader, stderr io.Writer) error {
-	flags := flag.NewFlagSet("logout", flag.ContinueOnError)
-	flags.SetOutput(stderr)
+	flags := cliconfig.NewFlagSet("logout", stderr)
 	server := flags.String("server", "", "Filecloud server URL")
 	tokenStdin := flags.Bool("token-stdin", false, "Read token from standard input")
 	if err := flags.Parse(args); err != nil {

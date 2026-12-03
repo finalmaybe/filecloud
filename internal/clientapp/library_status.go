@@ -9,6 +9,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+
+	"github.com/mingming-cn/filecloud/internal/cliconfig"
 )
 
 type statusDeletion struct{ Deleted, Tracked int64 }
@@ -32,7 +34,7 @@ type libraryStatus struct {
 }
 
 func runLibraryStatus(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	flags := newFlagSet("library status", stderr)
+	flags := cliconfig.NewFlagSet("library status", stderr)
 	clientDir := flags.String("client-dir", "", "Filecloud client state directory")
 	worktree := flags.String("worktree", "", "Bound worktree directory")
 	if err := flags.Parse(args); err != nil {

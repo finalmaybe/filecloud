@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/mingming-cn/filecloud/internal/cliconfig"
+	"github.com/mingming-cn/filecloud/internal/object"
 	"io"
 	"net/http"
 	"net/url"
@@ -14,8 +16,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"time"
-
-	"github.com/mingming-cn/filecloud/internal/object"
 )
 
 const (
@@ -48,7 +48,7 @@ type historyListEntry struct {
 }
 
 func runLibraryHistoryList(ctx context.Context, args []string, stdout, stderr io.Writer) (retErr error) {
-	flags := newFlagSet("library history list", stderr)
+	flags := cliconfig.NewFlagSet("library history list", stderr)
 	clientDir := flags.String("client-dir", "", "Filecloud client state directory")
 	worktree := flags.String("worktree", "", "Bound worktree directory")
 	pageSize := flags.Int("page-size", 100, "Commits per page")

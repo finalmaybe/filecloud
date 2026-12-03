@@ -13,6 +13,8 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/mingming-cn/filecloud/internal/cliconfig"
+	"github.com/mingming-cn/filecloud/internal/object"
 	"io"
 	"net/http"
 	"net/url"
@@ -20,8 +22,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-
-	"github.com/mingming-cn/filecloud/internal/object"
 )
 
 const _historyInspectTokenPurpose = "history-inspect-directory"
@@ -65,7 +65,7 @@ type historyInspectClient struct {
 }
 
 func runLibraryHistoryInspect(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	flags := newFlagSet("library history inspect", stderr)
+	flags := cliconfig.NewFlagSet("library history inspect", stderr)
 	clientDir := flags.String("client-dir", "", "Filecloud client state directory")
 	worktree := flags.String("worktree", "", "Bound worktree directory")
 	commitID := flags.String("commit", "", "Complete historical CommitId")

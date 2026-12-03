@@ -16,8 +16,10 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
+// PostgresDSNFileEnv names the existing environment fallback for the DSN file path.
+const PostgresDSNFileEnv = "FILECLOUD_POSTGRES_DSN_FILE"
+
 const (
-	_postgresDSNFile        = "FILECLOUD_POSTGRES_DSN_FILE"
 	_postgresConnectTimeout = 5 * time.Second
 	_postgresStartupTimeout = 30 * time.Second
 	_postgresMaxOpenConns   = 8
@@ -26,7 +28,12 @@ const (
 )
 
 func loadPostgresConfig(readOnly bool, options MetadataOptions) (*pgx.ConnConfig, error) {
-	path := os.Getenv(_postgresDSNFile)
+	var path string
+	if options.PostgresDSNFile == nil {
+		path = os.Getenv(PostgresDSNFileEnv)
+	} else {
+		path = *options.PostgresDSNFile
+	}
 	if path == "" {
 		return nil, errors.New("PostgreSQL metadata requires FILECLOUD_POSTGRES_DSN_FILE")
 	}

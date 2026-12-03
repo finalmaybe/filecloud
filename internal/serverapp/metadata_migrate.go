@@ -7,7 +7,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"slices"
 
+	"github.com/mingming-cn/filecloud/internal/cliconfig"
 	"github.com/mingming-cn/filecloud/internal/storage"
 )
 
@@ -19,20 +21,22 @@ type metadataMigrateReport struct {
 	Tables  map[string]int64 `json:"tables"`
 }
 
-func runMetadataMigrate(ctx context.Context, program string, args []string, stdout io.Writer) error {
+func runMetadataMigrate(ctx context.Context, program string, args, prefix []string, stdout io.Writer) error {
 	usage := fmt.Sprintf("usage: %s metadata migrate --data-dir PATH --to postgres [--dry-run] [--postgres-no-tls]", program)
 	if len(args) == 0 || args[0] != "migrate" {
 		return errors.New(usage)
 	}
-	flags := flag.NewFlagSet("metadata migrate", flag.ContinueOnError)
 	// The flag package can echo invalid values verbatim, including a DSN
 	// mistakenly supplied on the command line instead of in the DSN file.
-	flags.SetOutput(io.Discard)
+	flags := cliconfig.NewFlagSet("metadata migrate", io.Discard)
 	dataDir := flags.String("data-dir", "", "Filecloud data directory")
 	to := flags.String("to", "", "Destination metadata backend")
 	dryRun := flags.Bool("dry-run", false, "Check the source and destination without changing either")
 	metadata := registerMetadataOptions(flags)
-	if err := flags.Parse(args[1:]); err != nil {
+	if err := flags.Parse(slices.Concat(prefix, args[1:])); err != nil {
+		if errors.Is(err, cliconfig.ErrConfig) {
+			return err
+		}
 		if errors.Is(err, flag.ErrHelp) {
 			_, err := fmt.Fprintln(stdout, usage)
 			return err

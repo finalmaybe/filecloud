@@ -23,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mingming-cn/filecloud/internal/cliconfig"
 	fscompat "github.com/mingming-cn/filecloud/internal/fscompat"
 	"github.com/mingming-cn/filecloud/internal/object"
 	"github.com/mingming-cn/filecloud/internal/syncignore"
@@ -168,16 +169,29 @@ type remoteHead struct {
 	ETag     string
 }
 
-func runLibrary(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
-	return runLibraryWithConfig(ctx, args, stdin, stdout, stderr, libraryClientConfig{})
+type librarySyncFiles struct {
+	ignore, selection *string
 }
 
-func loadLibrarySyncRules() (syncignore.Rules, error) {
-	rules, err := syncignore.Load(os.Getenv(syncignore.Env))
+func registerLibrarySyncFiles(flags *cliconfig.FlagSet) *librarySyncFiles {
+	files := new(librarySyncFiles)
+	flags.EnvPath(syncignore.Env, &files.ignore)
+	flags.EnvPath(syncignore.SelectionEnv, &files.selection)
+	return files
+}
+
+func (f *librarySyncFiles) load() (syncignore.Rules, error) {
+	path := func(override *string, env string) string {
+		if override != nil {
+			return *override
+		}
+		return os.Getenv(env)
+	}
+	rules, err := syncignore.Load(path(f.ignore, syncignore.Env))
 	if err != nil {
 		return rules, err
 	}
-	selection, err := syncignore.LoadSelection(os.Getenv(syncignore.SelectionEnv))
+	selection, err := syncignore.LoadSelection(path(f.selection, syncignore.SelectionEnv))
 	if err == nil && (!selection.Default || len(selection.Paths) != 0) {
 		rules.Selection = &selection
 	}
@@ -185,6 +199,10 @@ func loadLibrarySyncRules() (syncignore.Rules, error) {
 }
 
 func runLibraryWithConfig(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, config libraryClientConfig) error {
+	return runLibraryCommand(ctx, args, nil, stdin, stdout, stderr, config)
+}
+
+func runLibraryCommand(ctx context.Context, args, prefix []string, stdin io.Reader, stdout, stderr io.Writer, config libraryClientConfig) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -192,61 +210,57 @@ func runLibraryWithConfig(ctx context.Context, args []string, stdin io.Reader, s
 	if len(args) == 0 {
 		return errors.New("usage: filecloud-client library <create|list|inspect|history|bind|bindings|status|sync|watch|restore|unbind> [options]")
 	}
-	switch args[0] {
-	case "bind", "check-directory", "sync", "watch", "restore":
-		rules, err := loadLibrarySyncRules()
-		if err != nil {
-			return err
-		}
-		config.ignoreRules = rules
+	leafArgs := args[1:]
+	if len(prefix) != 0 {
+		leafArgs = slices.Concat(prefix, leafArgs)
 	}
 	switch args[0] {
 	case "create":
-		return runLibraryCreate(ctx, args[1:], stdin, stdout, stderr)
+		return runLibraryCreate(ctx, leafArgs, stdin, stdout, stderr)
 	case "list":
-		return runLibraryList(ctx, args[1:], stdin, stdout, stderr)
+		return runLibraryList(ctx, leafArgs, stdin, stdout, stderr)
 	case "inspect":
-		return runLibraryInspect(ctx, args[1:], stdin, stdout, stderr)
+		return runLibraryInspect(ctx, leafArgs, stdin, stdout, stderr)
 	case "history":
 		if len(args) < 2 {
 			return errors.New("usage: filecloud-client library history <list|inspect> [options]")
 		}
 		switch args[1] {
 		case "list":
-			return runLibraryHistoryList(ctx, args[2:], stdout, stderr)
+			return runLibraryHistoryList(ctx, slices.Concat(prefix, args[2:]), stdout, stderr)
 		case "inspect":
-			return runLibraryHistoryInspect(ctx, args[2:], stdout, stderr)
+			return runLibraryHistoryInspect(ctx, slices.Concat(prefix, args[2:]), stdout, stderr)
 		default:
 			return errors.New("usage: filecloud-client library history <list|inspect> [options]")
 		}
 	case "bind":
-		options, err := parseLibraryBind(ctx, args[1:], stdin, stderr, config)
+		options, err := parseLibraryBind(ctx, leafArgs, stdin, stderr, &config)
 		if err != nil {
 			return err
 		}
 		defer clear(options.token)
 		return bindLibrary(ctx, options, stdout, config)
 	case "check-directory":
-		return checkBindingDirectoryWithRules(args[1:], stdout, stderr, config.ignoreRules, config.checkFilesystem)
+		return checkBindingDirectory(leafArgs, stdout, stderr, config.checkFilesystem)
 	case "bindings":
-		return runLibraryBindings(ctx, args[1:], stdout, stderr)
+		return runLibraryBindings(ctx, leafArgs, stdout, stderr)
 	case "status":
-		return runLibraryStatus(ctx, args[1:], stdout, stderr)
+		return runLibraryStatus(ctx, leafArgs, stdout, stderr)
 	case "sync":
-		return runLibrarySync(ctx, args[1:], stdout, stderr, config)
+		return runLibrarySync(ctx, leafArgs, stdout, stderr, config)
 	case "watch":
-		return runLibraryWatch(ctx, args[1:], stdout, stderr, config)
+		return runLibraryWatch(ctx, leafArgs, stdout, stderr, config)
 	case "restore":
-		return runLibraryRestore(ctx, args[1:], stdout, stderr, config)
+		return runLibraryRestore(ctx, leafArgs, stdout, stderr, config)
 	case "unbind":
-		return runLibraryUnbind(ctx, args[1:], stdout, stderr, config)
+		return runLibraryUnbind(ctx, leafArgs, stdout, stderr, config)
 	default:
 		return fmt.Errorf("unknown library command %q", args[0])
 	}
 }
 
-func parseLibraryBind(ctx context.Context, args []string, stdin io.Reader, stderr io.Writer, config libraryClientConfig) (bindOptions, error) {
-	flags := newFlagSet("library bind", stderr)
+func parseLibraryBind(ctx context.Context, args []string, stdin io.Reader, stderr io.Writer, config *libraryClientConfig) (bindOptions, error) {
+	flags := cliconfig.NewFlagSet("library bind", stderr)
 	clientDir := flags.String("client-dir", "", "Filecloud client state directory")
 	server := flags.String("server", "", "Filecloud server URL")
 	libraryID := flags.String("library-id", "", "Library ID")
@@ -256,9 +270,15 @@ func parseLibraryBind(ctx context.Context, args []string, stdin io.Reader, stder
 	importLocal := flags.Bool("import-local", false, "Import an existing local worktree into an empty library")
 	preview := flags.Bool("preview-merge", false, "Preview syncing a published library with an existing folder")
 	merge := flags.String("merge-existing", "", "Confirm the candidate returned by --preview-merge")
+	files := registerLibrarySyncFiles(flags)
 	if err := flags.Parse(args); err != nil {
 		return bindOptions{}, err
 	}
+	rules, err := files.load()
+	if err != nil {
+		return bindOptions{}, err
+	}
+	config.ignoreRules = rules
 	if (*preview || *merge != "") && *importLocal || *merge != "" && (*preview || !object.ValidID(*merge)) {
 		return bindOptions{}, errors.New("choose one of --preview-merge, --merge-existing CANDIDATE or --import-local")
 	}
@@ -855,11 +875,15 @@ func confirmExistingBinding(ctx context.Context, db *sql.DB, options bindOptions
 }
 
 func runLibraryWatch(ctx context.Context, args []string, stdout, stderr io.Writer, config libraryClientConfig) (retErr error) {
-	flags := newFlagSet("library watch", stderr)
+	flags := cliconfig.NewFlagSet("library watch", stderr)
 	clientDir := flags.String("client-dir", "", "Filecloud client state directory")
 	worktree := flags.String("worktree", "", "Worktree directory")
 	interval := flags.Duration("interval", 0, "Synchronization interval")
+	files := registerLibrarySyncFiles(flags)
 	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if _, err := files.load(); err != nil {
 		return err
 	}
 	if *clientDir == "" || *worktree == "" || *interval <= 0 || flags.NArg() != 0 {
@@ -891,7 +915,7 @@ func runLibraryWatch(ctx context.Context, args []string, stdout, stderr io.Write
 		if deadline, ok := ctx.Deadline(); ok {
 			roundCtx, stopRound = context.WithDeadline(roundCtx, deadline)
 		}
-		rules, err := loadLibrarySyncRules()
+		rules, err := files.load()
 		if err != nil {
 			stopRound()
 			return err
@@ -925,15 +949,23 @@ func runLibraryWatch(ctx context.Context, args []string, stdout, stderr io.Write
 }
 
 func runLibrarySync(ctx context.Context, args []string, stdout, stderr io.Writer, config libraryClientConfig) (retErr error) {
-	flags := newFlagSet("library sync", stderr)
+	flags := cliconfig.NewFlagSet("library sync", stderr)
 	clientDir := flags.String("client-dir", "", "Filecloud client state directory")
 	worktree := flags.String("worktree", "", "Worktree directory")
 	output := flags.String("output", "text", "text or jsonl")
 	reportCopies := flags.Bool("conflict-paths", false, "Include relative conflict-copy paths in local JSONL output")
 	reportFileChanges := flags.Bool("file-changes", false, "Include relative file changes in local JSONL output")
 	confirmDelete := flags.String("confirm-delete", "", "Confirm a protected deletion candidate")
+	files := registerLibrarySyncFiles(flags)
 	if err := flags.Parse(args); err != nil {
 		return err
+	}
+	if config.watchLocks == nil {
+		rules, err := files.load()
+		if err != nil {
+			return err
+		}
+		config.ignoreRules = rules
 	}
 	switch *output {
 	case "jsonl":
@@ -1029,7 +1061,7 @@ func loadTrackedPathIndex(ctx context.Context, db *sql.DB, worktree string, file
 }
 
 func runLibraryUnbind(ctx context.Context, args []string, stdout, stderr io.Writer, config libraryClientConfig) (retErr error) {
-	flags := newFlagSet("library unbind", stderr)
+	flags := cliconfig.NewFlagSet("library unbind", stderr)
 	idle := flags.Bool("if-idle", false, "Refuse to discard pending work")
 	clientDir := flags.String("client-dir", "", "Filecloud client state directory")
 	worktree := flags.String("worktree", "", "Worktree directory")
@@ -3211,12 +3243,6 @@ func doClientRequestWithHeaders(request *http.Request) (int, []byte, http.Header
 		return 0, nil, nil, errors.Join(readErr, closeErr)
 	}
 	return response.StatusCode, data, response.Header.Clone(), nil
-}
-
-func newFlagSet(name string, output io.Writer) *flag.FlagSet {
-	flags := flag.NewFlagSet(name, flag.ContinueOnError)
-	flags.SetOutput(output)
-	return flags
 }
 
 func mountedFilesystem(source io.Reader, path string, major, minor uint32) (string, error) {

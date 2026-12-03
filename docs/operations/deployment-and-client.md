@@ -45,6 +45,81 @@ sudo install -m 0755 ./filecloud-server /usr/local/bin/filecloud-server
 
 开发构建的版本信息会显示为 `dev`。正式发布包会显示 tag、commit 和构建日期。
 
+### 用配置文件设置 CLI 选项
+
+两个程序的公开命令及 `filecloud-client` 兼容的服务端命令都支持 `--config FILE`（也可写 `--config=FILE`）。将它放在完整子命令后，例如 `filecloud-server integrity check --config server.yaml`，或整个命令前，例如 `filecloud-client --config client.toml library watch`。不传 `--config` 就不读取配置文件。文件路径和值中的相对路径均以进程当前工作目录为基准，不会展开 `~` 或 `$HOME`。
+
+只按最后一个后缀判断格式，不区分大小写：`.yaml` / `.yml` 为 YAML、`.toml` 为 TOML、`.json` 为 JSON。无后缀或后缀不受支持时，直接报错并提示支持的后缀，不读取文件。解析失败会报错，不会尝试其他格式。配置必须是一个不超过 1 MiB 的常规文件，顶层只能有 `defaults` 和 `commands`。
+
+`defaults` 和 `commands` 都可以省略。`defaults` 用于共享选项：当前命令不认识的键会被忽略。`commands` 按完整子命令名设置选项（不含可执行文件名，子命令间用一个空格）；只应用当前命令的配置，其中不支持的键会报错。优先级从高到低是：**显式命令行选项 → `commands` 中当前命令的值 → `defaults` 中的值 → 对应环境变量 → 原默认值**。配置键与选项同名但去掉 `--`；布尔值写 `true`/`false`、整数写数字、时长写字符串（如 `"30s"` 或 `"48h"`）。`web-admin-user` 可以写为字符串数组，`[]` 清除共享列表；显式传任何 `--web-admin-user` 都会用命令行上该选项的整组值替换配置文件中的列表。不要用 `null` 清除选项。
+
+例如把下面的 YAML 保存为 `server.yaml`，再运行 `filecloud-server integrity check --config server.yaml`：
+
+```yaml
+defaults:
+  data-dir: /var/lib/filecloud
+commands:
+  "integrity check":
+    data-dir: /var/lib/filecloud/archive
+```
+
+客户端也可以用 TOML。比如将下面的内容保存为 `client.toml`，在工作目录绑定完成后运行 `filecloud-client --config client.toml library watch`。包含空格的完整子命令名在 TOML 表名中要加引号：
+
+```toml
+[defaults]
+worktree = "/home/alice/Documents/Work"
+
+[commands."library watch"]
+interval = "30s"
+```
+
+以下是一个 PostgreSQL 服务端的 `server.json` 示例（SQLite 实例去掉 `FILECLOUD_POSTGRES_DSN_FILE` 和 `init` 的 `metadata-backend` 设置即可）：
+
+```json
+{
+  "defaults": {
+    "data-dir": "/var/lib/filecloud",
+    "FILECLOUD_POSTGRES_DSN_FILE": "/run/secrets/filecloud-postgres-dsn"
+  },
+  "commands": {
+    "init": {"metadata-backend": "postgres"},
+    "serve": {
+      "listen": "127.0.0.1:8080",
+      "site-url": "https://cloud.example.com",
+      "web-admin-user": ["alice", "bob"]
+    },
+    "gc": {"dry-run": true, "grace-period": "48h"}
+  }
+}
+```
+
+可用 `filecloud-server init --config server.json` 初始化，创建 `alice` 和 `bob` 后用 `filecloud-server serve --config server.json` 启动。systemd 可在 `ExecStart` 中使用 `serve --config /etc/filecloud/server.json`，离线维护命令也可使用同一个文件。
+
+工作目录绑定完成后，可用下面的 `client.json` 执行 `filecloud-client library sync --config client.json` 或 `filecloud-client library watch --config client.json`：
+
+```json
+{
+  "defaults": {
+    "client-dir": "/home/alice/.local/share/filecloud-client",
+    "worktree": "/home/alice/Documents/Work",
+    "FILECLOUD_SYNC_IGNORE_FILE": "/home/alice/.config/filecloud/ignore.json"
+  },
+  "commands": {
+    "library sync": {"FILECLOUD_SYNC_SELECTION_FILE": "/home/alice/.config/filecloud/work-selection.json"},
+    "library watch": {"interval": "30s", "FILECLOUD_SYNC_SELECTION_FILE": "/home/alice/.config/filecloud/work-selection.json"}
+  }
+}
+```
+
+如果 `sync` 和 `watch` 始终使用同一份选择文件，也可把该路径放到 `defaults`。配置只支持下面三个已有的 Filecloud 运行时环境变量名作为路径键，不会设置进程环境，也不能用它传入其他环境变量：
+
+| 路径键 | 适用命令 |
+| --- | --- |
+| `FILECLOUD_POSTGRES_DSN_FILE` | `init`、`serve`、`user add/reset-password/reset-totp`、`gc`、`integrity check`、`metadata migrate` 使用 PostgreSQL 时 |
+| `FILECLOUD_SYNC_IGNORE_FILE`、`FILECLOUD_SYNC_SELECTION_FILE` | `library bind/check-directory/sync/watch/restore` |
+
+路径键缺省时读同名环境变量，设为 `""` 时不使用该环境变量。忽略规则和选择文件仍用各自已有的格式，`watch` 每轮重新读取这两个文件，而非重新读取 CLI 配置。不要在 CLI 配置文件里写密码、令牌、验证码或 DSN 内容；`password-stdin`、`token-stdin`、`totp-stdin` 只控制读取标准输入，DSN 内容仍放在独立的私有文件中。使用受信任的配置文件，尤其不要从不可信来源加载包含服务端选项或确认参数的文件。
+
 ## 3. 本机快速启动
 
 下面的命令适合在当前用户下试用。数据目录必须先初始化，不能创建一个空目录后直接运行 `serve`。
@@ -74,9 +149,9 @@ export FILECLOUD_POSTGRES_DSN_FILE=/run/secrets/filecloud-postgres-dsn
 ./filecloud-server init --metadata-backend postgres --data-dir "$DATA_DIR"
 ```
 
-`--metadata-backend` 只在 `init` 选择一次。`serve`、`user`、`gc` 和 `integrity check` 根据数据目录自动识别后端；通过 systemd 启动时在服务的 `[Service]` 中设置相同的 `Environment=FILECLOUD_POSTGRES_DSN_FILE=...`，维护命令也需传入此环境变量。PostgreSQL 模式的 `metadata-backend.json` 与数据库中的实例标识配对，内容对象仍保存在 `objects/`。数据库不可用或配对错误时不会创建 SQLite 替代库。初始化意外中断时，用同一目录、同一数据库重跑 `init`。已有 SQLite 实例不会自动转库。每个数据库仅供一个 Filecloud 服务端使用；数据库所有权连接丢失后检查连接、确认旧进程已退出，再重启服务。客户端无需任何数据库配置。
+`--metadata-backend` 只在 `init` 选择一次。`serve`、`user`、`gc` 和 `integrity check` 根据数据目录自动识别后端。通过 systemd 启动和运行维护命令时，使用同一份包含 `FILECLOUD_POSTGRES_DSN_FILE` 路径的 CLI 配置文件，或设置同名环境变量（systemd 在 `[Service]` 中设置 `Environment=FILECLOUD_POSTGRES_DSN_FILE=...`）。PostgreSQL 模式的 `metadata-backend.json` 与数据库中的实例标识配对，内容对象仍保存在 `objects/`。数据库不可用或配对错误时不会创建 SQLite 替代库。初始化意外中断时，用同一目录、同一数据库重跑 `init`。已有 SQLite 实例不会自动转库。每个数据库仅供一个 Filecloud 服务端使用；数据库所有权连接丢失后检查连接、确认旧进程已退出，再重启服务。客户端无需任何数据库配置。
 
-**未启用 TLS 的 PostgreSQL TCP：** 只建议在本机或受信任的隔离网络使用。保留原 DSN 的 TCP 主机、端口和凭据，不用改成 Unix socket；即使 DSN 写有 `sslmode=verify-full`，加 `--postgres-no-tls` 后本次命令对所有 TCP 主选及备选连接（含所有权、业务和维护连接）均使用明文，不读取 TLS 证书。这不是跳过证书验证，不会取消 `channel_binding=require` 等认证要求；要求 TLS 的认证或服务器规则与明文连接不兼容。示例（使用上面的 `FILECLOUD_POSTGRES_DSN_FILE`）：
+**未启用 TLS 的 PostgreSQL TCP：** 只建议在本机或受信任的隔离网络使用。保留原 DSN 的 TCP 主机、端口和凭据，不用改成 Unix socket；即使 DSN 写有 `sslmode=verify-full`，指定 `--postgres-no-tls` 或设置 JSON 的 `"postgres-no-tls": true` 后，本次命令对所有 TCP 主选及备选连接（含所有权、业务和维护连接）均使用明文，不读取 TLS 证书。这不是跳过证书验证，不会取消 `channel_binding=require` 等认证要求；要求 TLS 的认证或服务器规则与明文连接不兼容。示例（使用上面的 `FILECLOUD_POSTGRES_DSN_FILE`）：
 
 ```bash
 ./filecloud-server init --metadata-backend postgres --data-dir "$DATA_DIR" --postgres-no-tls
@@ -85,15 +160,15 @@ export FILECLOUD_POSTGRES_DSN_FILE=/run/secrets/filecloud-postgres-dsn
 ./filecloud-server integrity check --data-dir "$DATA_DIR" --postgres-no-tls
 ```
 
-该参数不改写 DSN 或后端标记；需要明文 TCP 的每次 `init`、`serve`（systemd 中加到 `ExecStart`）、`user add`、`user reset-password`、`user reset-totp`、`gc`、`integrity check` 及 `metadata migrate`（包括 `--dry-run`）都须显式添加。
+该选项不改写 DSN 或后端标记；需要明文 TCP 的每次 `init`、`serve`、`user add`、`user reset-password`、`user reset-totp`、`gc`、`integrity check` 及 `metadata migrate`（包括 `--dry-run`）都须通过命令行或 JSON 启用。若 JSON 已启用明文，可用 `--postgres-no-tls=false` 为本次命令恢复默认 TLS 策略。
 
 ### 停服迁移已有 SQLite 实例到 PostgreSQL
 
 `filecloud-server metadata migrate` 仅支持从 Filecloud 的 SQLite 元数据表结构版本 v14（不是 SQLite 引擎版本）迁移到 PostgreSQL 16，保持原数据目录、`objects/`、客户端绑定和访问协议不变。不执行 PostgreSQL → SQLite 反向转库。迁移期间需停服并关闭自动重启，禁止 `serve`、维护命令及其他程序同时写源 SQLite、目标数据库或数据目录。
 
 1. 停服后，先将整个数据目录（包括 `metadata.db`、任何 SQLite 旁文件和 `objects/`）一起备份。用当前版本的 `filecloud-server init --data-dir "$DATA_DIR"` 将已知旧版本的 SQLite 实例升级到元数据表结构 v14。迁移只接受没有 `metadata.db-wal`、`metadata.db-shm` 或 `metadata.db-journal` 的自包含 `metadata.db`。如果发现这些文件，**不要手动删除或只复制主文件**。在确认没有连接后，用一个有写权限的 SQLite 工具连接原库完成正常恢复；例如 `sqlite3 "$DATA_DIR/metadata.db" 'PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode=DELETE;'`。确认 checkpoint 未遇到占用、journal 模式返回 `delete`，工具正常关闭且旁文件消失。如果无法恢复，请停止迁移并检查源备份。完成升级或恢复后保持停服，再备份整个数据目录，然后继续。
-2. 准备独立、空的 PostgreSQL UTF-8 主库（与新库部署相同的连接策略、`fsync=on` 和应用角色配置）。不要先在目标执行 `filecloud-server init`。目标应只含系统对象，允许空的 `public` 和 `filecloud` schema；不得有逻辑复制 publication，也不得用已有或此前导入过的 Filecloud 数据库。迁移角色的默认权限不得向 `PUBLIC` 开放 Filecloud 的表、视图或序列，也不能允许 `PUBLIC` 在 `filecloud` schema 创建对象。配置 `FILECLOUD_POSTGRES_DSN_FILE` 指向私有 DSN 文件。
-3. 在原数据目录运行下列命令，先检查后正式迁移。若目标库在受信任的隔离网络上且未启用 TLS，须在两个命令后都加 `--postgres-no-tls`。两者都持有源数据目录锁与目标 PostgreSQL 所有权锁。`--dry-run` 实际检查源版本、编码、旁文件、业务表结构和行数，以及目标可用性、是否空库和权限，不写源、目标 schema、文件或后端标记；逐行验证只在正式导入时执行。成功时以 JSON 输出 `dry_run`、`from`、`to`、当前 `backend` 和逐表行数 `tables`，不含业务值。
+2. 准备独立、空的 PostgreSQL UTF-8 主库（与新库部署相同的连接策略、`fsync=on` 和应用角色配置）。不要先在目标执行 `filecloud-server init`。目标应只含系统对象，允许空的 `public` 和 `filecloud` schema；不得有逻辑复制 publication，也不得用已有或此前导入过的 Filecloud 数据库。迁移角色的默认权限不得向 `PUBLIC` 开放 Filecloud 的表、视图或序列，也不能允许 `PUBLIC` 在 `filecloud` schema 创建对象。用 [CLI 配置文件](#用配置文件设置-cli-选项)或环境变量 `FILECLOUD_POSTGRES_DSN_FILE` 指向私有 DSN 文件。
+3. 在原数据目录运行下列命令，先检查后正式迁移。若目标库在受信任的隔离网络上且未启用 TLS，须为两个命令都加 `--postgres-no-tls`，或在 CLI 配置文件中将 `postgres-no-tls` 设为 `true`。两者都持有源数据目录锁与目标 PostgreSQL 所有权锁。`--dry-run` 实际检查源版本、编码、旁文件、业务表结构和行数，以及目标可用性、是否空库和权限，不写源、目标 schema、文件或后端标记；逐行验证只在正式导入时执行。成功时以 JSON 输出 `dry_run`、`from`、`to`、当前 `backend` 和逐表行数 `tables`，不含业务值。
 
    ```bash
    export FILECLOUD_POSTGRES_DSN_FILE=/run/secrets/filecloud-postgres-dsn
@@ -850,6 +925,8 @@ IFS= read -rsp "Password: " PASSWORD
 确认客户端状态目录和工作目录位于本地 ext4、APFS 或固定 NTFS。网络共享、软链接绕转、挂载边界和不受支持的卷会被拒绝。
 
 ## 14. 命令速查
+
+下列选项也可通过 `--config FILE` 提供，见[用配置文件设置 CLI 选项](#用配置文件设置-cli-选项)。
 
 ```text
 filecloud-server version
