@@ -30,8 +30,9 @@ filecloud-server init --data-dir /srv/filecloud-pg --metadata-backend postgres
 filecloud-server serve --data-dir /srv/filecloud-pg
 ```
 
-- `--metadata-backend` 是 `init` 的选择，不是每次 `serve` 都可覆盖的开关。`serve`、`user`、`gc`、`integrity check` 从数据目录识别后端；`filecloud-client` 转发的既有兼容命令走同一个入口。`metadata migrate --data-dir PATH --to postgres [--dry-run]` 仅由 `filecloud-server` 提供。客户端的 `login`、`library sync` 等命令不读取此配置。
-- DSN 文件由运维提供，只允许服务账号及受信任管理员读；命令行、数据目录标记、日志、原始 CLI 错误、诊断页面都不包含 DSN 或凭据。远程 TCP 连接使用 `sslmode=verify-full` 和可信 CA；本机 Unix socket 可用本机认证。首期使用直连主库的会话，不支持事务池模式的代理。连接、取锁和启动探测使用有界超时；不可达时不回退到 SQLite。
+- `--metadata-backend` 是 `init` 的选择，不是每次 `serve` 都可覆盖的开关。`serve`、`user`、`gc`、`integrity check` 从数据目录识别后端；`filecloud-client` 转发的既有兼容命令走同一个入口。`metadata migrate --data-dir PATH --to postgres [--dry-run] [--postgres-no-tls]` 仅由 `filecloud-server` 提供。客户端的 `login`、`library sync` 等命令不读取此配置。
+- DSN 文件由运维提供，只允许服务账号及受信任管理员读；命令行、数据目录标记、日志、原始 CLI 错误、诊断页面都不包含 DSN 或凭据。TCP 默认要求 `sslmode=verify-full` 和可信 CA，不会自动降级；本机 Unix socket 可用本机认证。首期使用直连主库的会话，不支持事务池模式的代理。连接、取锁和启动探测使用有界超时；不可达时不回退到 SQLite。
+- `init`、`serve`、`user add/reset-password/reset-totp`、`gc`、`integrity check` 和 `metadata migrate`（含 `--dry-run`）可显式指定 `--postgres-no-tls`。它只对本次命令生效、不写入后端标记或 DSN 文件。解析连接配置时覆盖 TCP 的 TLS 设置，所有主选和备选 TCP 连接（含所有权会话、业务连接和维护连接）均不协商 TLS，不加载 TLS 证书；它不是跳过证书验证。目标列表、连接顺序、Unix socket 选择和认证要求不变。仅建议在本机或受信任的隔离网络上使用。
 - 每个实例独占一个数据库和本地数据目录。应用角色不需要超级用户或 `CREATEDB`；允许在该库中创建和维护固定的 `filecloud` schema。每条连接固定查询该 schema，不从调用方的默认 `search_path` 选表。`integrity check` 的业务查询连接强制只读（连接级 `default_transaction_read_only=on`），也可使用只有 `CONNECT`、schema `USAGE` 和查询权限的凭据。
 
 ### 防止配错库，以及初始化中断
@@ -101,7 +102,7 @@ SQLite 运维流程不变。PostgreSQL 模式先停 Filecloud（含在线 GC）�
 
 ### 验收记录与复现
 
-- 普通回归：`go test ./...`。双库契约与迁移门禁：在独立的本机 PostgreSQL 16 测试集群中，设置 `FILECLOUD_TEST_POSTGRES_SOCKET`（Unix socket 目录，测试角色 `postgres` 有建库权限）后执行 `./scripts/acceptance-postgres.sh`。每个用例使用独立新库，运行后删除。迁移用例覆盖预检不写入、源数据库及对象不变、配对与存量会话和历史可读、非空目标拒绝、导入故障回滚、COMMIT 回执丢失和本地切换中断。CI 的 `postgres.yml` 和正式发布门禁使用相同脚本。
+- 普通回归：`go test ./...`。双库契约与迁移门禁：在独立的本机 PostgreSQL 16 测试集群中，设置 `FILECLOUD_TEST_POSTGRES_SOCKET`（Unix socket 目录，测试角色 `postgres` 有建库权限）后执行 `./scripts/acceptance-postgres.sh`。每个用例使用独立新库，运行后删除。若同时设置 `FILECLOUD_TEST_POSTGRES_TCP`（同一测试集群未启用 TLS 的 TCP `host:port`），脚本还验证明文 TCP 必须显式加旗标，并覆盖服务端启动和维护命令；需要密码时使用测试集群的 `PGPASSWORD`。迁移用例覆盖预检不写入、源数据库及对象不变、配对与存量会话和历史可读、非空目标拒绝、导入故障回滚、COMMIT 回执丢失和本地切换中断。CI 的 `postgres.yml` 和正式发布门禁使用相同脚本。
 - 本机 PostgreSQL 16.16 停服恢复演练：用发布二进制的构建方式创建账号、登录、绑定并发布两版文件；停服后 `pg_dump -Fc` 并复制对象目录，`pg_restore` 到新库。原 Head 相同，`integrity check` 检查 1 个资料库、10 个对象、0 个问题；`gc --dry-run` 的候选数为 0。另一套客户端状态目录从恢复实例绑定后读取到相同文件字节。
 - 元数据专项测量：Linux/amd64、Ryzen 7 9700X、NVMe/ext4、本机 Unix socket，PG 16.16 开启 fsync 和同步提交；8 个并行工作流各自更新不同资料库的 Head，每轮共 1,200 次、运行 3 轮。PG 为 **1,149–1,219 次发布/秒**，每轮 P95 **7.36–7.66 ms**；对照 SQLite 为 349–360 次/秒、P95 31.89–32.56 ms。PG 开启 `log_lock_waits`、`deadlock_timeout=1ms` 时，三轮记录到 3,591 次超过阈值的业务写锁获取，这些样本的等待 P95 为 6.52 ms。此场景只测短元数据事务，不含上传、对象遍历、HTTP 或网络数据库往返。
 - 复测吞吐：`go test ./internal/storage -run '^$' -bench '^BenchmarkMetadataPublication$' -benchtime=1200x -count=3`。设置上述 socket 环境变量测 PG，不设则测 SQLite；对比时选用本地磁盘而非 tmpfs 作为 SQLite 测试目录。生产容量应再用目标部署的延迟、对象数量和峰值负载验证。

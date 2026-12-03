@@ -13,7 +13,7 @@ import (
 )
 
 func TestMetadataMigrateCommandRoutingAndRedaction(t *testing.T) {
-	const usage = "usage: filecloud-server metadata migrate --data-dir PATH --to postgres [--dry-run]"
+	const usage = "usage: filecloud-server metadata migrate --data-dir PATH --to postgres [--dry-run] [--postgres-no-tls]"
 	for _, args := range [][]string{
 		{"metadata"},
 		{"metadata", "other"},
@@ -21,6 +21,7 @@ func TestMetadataMigrateCommandRoutingAndRedaction(t *testing.T) {
 		{"metadata", "migrate", "--data-dir", "x", "--to", "sqlite"},
 		{"metadata", "migrate", "--data-dir", "x", "--to", "password-canary"},
 		{"metadata", "migrate", "--data-dir", "x", "--to", "postgres", "--dry-run=password-canary"},
+		{"metadata", "migrate", "--data-dir", "x", "--to", "postgres", "--postgres-no-tls=password-canary"},
 		{"metadata", "migrate", "--data-dir", "x", "--to", "postgres", "extra"},
 	} {
 		var logs bytes.Buffer

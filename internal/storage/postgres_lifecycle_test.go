@@ -21,11 +21,11 @@ func TestParsePostgresConfigEnforcesTLSAndSessionDefaults(t *testing.T) {
 	}
 	for _, mode := range []string{"disable", "allow", "prefer", "require", "verify-ca"} {
 		dsn := "host=postgres.example database=filecloud password=password-canary sslmode=" + mode
-		if _, err := parsePostgresConfig(dsn, false); err == nil || !strings.Contains(err.Error(), "verify-full") || strings.Contains(err.Error(), "password-canary") {
+		if _, err := parsePostgresConfig(dsn, false, MetadataOptions{}); err == nil || !strings.Contains(err.Error(), "verify-full") || strings.Contains(err.Error(), "password-canary") {
 			t.Errorf("parse with sslmode=%s: %v", mode, err)
 		}
 	}
-	config, err := parsePostgresConfig("host=postgres.example dbname=filecloud sslmode=verify-full connect_timeout=600 search_path=public default_transaction_read_only=off options='-c default_transaction_read_only=off'", true)
+	config, err := parsePostgresConfig("host=postgres.example dbname=filecloud sslmode=verify-full connect_timeout=600 search_path=public default_transaction_read_only=off options='-c default_transaction_read_only=off'", true, MetadataOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,12 +35,121 @@ func TestParsePostgresConfigEnforcesTLSAndSessionDefaults(t *testing.T) {
 	if params := config.RuntimeParams; params["search_path"] != "filecloud, pg_temp" || params["default_transaction_read_only"] != "on" || params["default_transaction_isolation"] != "read committed" || params["options"] != "" {
 		t.Errorf("connection defaults were overridden: %+v", params)
 	}
-	config, err = parsePostgresConfig("host=/filecloud-pg-socket dbname=filecloud sslmode=disable", false)
+	config, err = parsePostgresConfig("host=/filecloud-pg-socket dbname=filecloud sslmode=disable", false, MetadataOptions{})
 	if err != nil || config.TLSConfig != nil || config.RuntimeParams["default_transaction_read_only"] != "off" {
 		t.Errorf("Unix socket configuration: %v", err)
 	}
-	if _, err := parsePostgresConfig("host=/filecloud-pg-socket,postgres.example dbname=filecloud sslmode=disable", false); err == nil {
+	if _, err := parsePostgresConfig("host=/filecloud-pg-socket,postgres.example dbname=filecloud sslmode=disable", false, MetadataOptions{}); err == nil {
 		t.Error("Unix socket allowed an unverified TCP fallback")
+	}
+}
+
+func TestParsePostgresConfigNoTLSOverridesAllTargets(t *testing.T) {
+	t.Setenv("PGSERVICE", "")
+	t.Setenv("PGSSLMODE", "verify-full")
+	t.Setenv("PGSSLROOTCERT", filepath.Join(t.TempDir(), "missing-ca"))
+	t.Setenv("PGSSLNEGOTIATION", "direct")
+	t.Setenv("PGPASSWORD", "")
+	t.Setenv("PGPASSFILE", filepath.Join(t.TempDir(), "missing-passfile"))
+	t.Setenv("PGPORT", "5432")
+	type endpoint struct {
+		host string
+		port uint16
+	}
+	for _, tc := range []struct {
+		name, dsn, database, password string
+		targets                       []endpoint
+	}{
+		{
+			name: "multiline keywords",
+			dsn: `host=db.example,backup.example port=5434,5435
+				dbname = 'forum data' user=operator password='p sslmode=allow \' \\ #?'
+				sslmode = prefer sslrootcert = '/no such CA' sslmode=verify-full
+				sslnegotiation=direct sslcert=/missing-cert sslkey=/missing-key`,
+			database: "forum data", password: `p sslmode=allow ' \ #?`,
+			targets: []endpoint{{"db.example", 5434}, {"backup.example", 5435}},
+		},
+		{
+			name:     "URL authority and query options",
+			dsn:      "postgresql://operator:p%3F%40%2B%23@db.example:5434,backup.example:5435/forum%20data?sslmode=verify-full&sslmode=allow&sslrootcert=system&sslnegotiation=direct#fragment",
+			database: "forum data", password: "p?@+#",
+			targets: []endpoint{{"db.example", 5434}, {"backup.example", 5435}},
+		},
+		{
+			name:     "URL query host and mixed socket fallback",
+			dsn:      "postgres:///fallback?host=db.example%2C%2Fpgsocket&user=operator&password=a%2Bb+c&sslmode=prefer",
+			database: "fallback", password: "a+b c",
+			targets: []endpoint{{"db.example", 5432}, {"/pgsocket", 5432}},
+		},
+		{
+			name:     "URL without query",
+			dsn:      "postgres://operator:pw@[2001:db8::1]:5434/fallback#fragment",
+			database: "fallback", password: "pw",
+			targets: []endpoint{{"2001:db8::1", 5434}},
+		},
+		{
+			name:     "keyword immediately after quoted value",
+			dsn:      `sslmode='verify-full'host=db.example user='operator'password=secret dbname=test`,
+			database: "test", password: "secret",
+			targets: []endpoint{{"db.example", 5432}},
+		},
+		{
+			name:     "terminal empty keyword value",
+			dsn:      "host=db.example user=operator dbname=test password=",
+			database: "test",
+			targets:  []endpoint{{"db.example", 5432}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config, err := parsePostgresConfig(tc.dsn, true, MetadataOptions{PostgresNoTLS: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if config.User != "operator" || config.Database != tc.database || config.Password != tc.password || config.SSLNegotiation != "" {
+				t.Fatal("original credentials/database were not preserved or TLS negotiation was not disabled")
+			}
+			if config.RuntimeParams["default_transaction_read_only"] != "on" || config.RuntimeParams["search_path"] != "filecloud, pg_temp" {
+				t.Fatal("explicit no-TLS changed forced session defaults")
+			}
+			targets := append([]*pgconn.FallbackConfig{{Host: config.Host, Port: config.Port, TLSConfig: config.TLSConfig}}, config.Fallbacks...)
+			if len(targets) != len(tc.targets) {
+				t.Fatalf("got %d connection targets, want %d", len(targets), len(tc.targets))
+			}
+			for i, target := range targets {
+				if (endpoint{target.Host, target.Port}) != tc.targets[i] || target.TLSConfig != nil {
+					t.Errorf("target %d: got %s:%d (TLS enabled: %t), want %+v without TLS", i, target.Host, target.Port, target.TLSConfig != nil, tc.targets[i])
+				}
+			}
+		})
+	}
+}
+
+func TestParsePostgresConfigNoTLSOverridesServiceTLSBeforeParse(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pg_service.conf")
+	t.Setenv("PGSERVICEFILE", path)
+	t.Setenv("PGSERVICE", "fixture")
+	t.Setenv("PGSSLROOTCERT", "")
+	if err := os.WriteFile(path, []byte(`[fixture]
+host=db.example
+port=5433
+user=operator
+sslmode=verify-full
+sslrootcert=/missing-ca
+sslnegotiation=direct
+channel_binding=require
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dsn := "dbname=filecloud"
+	config, err := parsePostgresConfig(dsn, false, MetadataOptions{PostgresNoTLS: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.Host != "db.example" || config.Port != 5433 || config.User != "operator" || config.TLSConfig != nil || config.SSLNegotiation != "" || config.ChannelBinding != "require" {
+		t.Fatal("explicit no-TLS did not preserve service target/authentication or disable TLS")
+	}
+	if _, err := parsePostgresConfig(dsn, false, MetadataOptions{}); !errors.Is(err, errPostgresConfig) {
+		t.Fatalf("default should still require the service's CA file: %v", err)
 	}
 }
 
@@ -49,15 +158,23 @@ func TestLoadPostgresConfigRedactsDSNErrors(t *testing.T) {
 	t.Setenv(_postgresDSNFile, secret)
 	assertRedacted := func(want string) {
 		t.Helper()
-		if _, err := loadPostgresConfig(false); err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "canary") {
-			t.Fatalf("load PostgreSQL configuration: %v, want %q without credentials", err, want)
+		for _, noTLS := range []bool{false, true} {
+			if _, err := loadPostgresConfig(false, MetadataOptions{PostgresNoTLS: noTLS}); err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "canary") {
+				t.Fatalf("load PostgreSQL configuration (no TLS: %t): %v, want %q without credentials", noTLS, err, want)
+			}
 		}
 	}
 	assertRedacted("readable regular file")
-	if err := os.WriteFile(secret, []byte("postgres://user:password-canary@[:invalid-url"), 0o600); err != nil {
-		t.Fatal(err)
+	for _, dsn := range []string{
+		"postgres://user:password-canary@[:invalid-url",
+		"host=postgres.example\npassword='secret-canary",
+		"host=postgres.example port=port-canary password=secret-canary",
+	} {
+		if err := os.WriteFile(secret, []byte(dsn), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		assertRedacted("invalid PostgreSQL connection configuration")
 	}
-	assertRedacted("invalid PostgreSQL connection configuration")
 	if runtime.GOOS != "windows" {
 		if err := os.Chmod(secret, 0o644); err != nil {
 			t.Fatal(err)

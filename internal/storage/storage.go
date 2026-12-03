@@ -160,7 +160,11 @@ func Init(ctx context.Context, dataDir string) error {
 // InitWithBackend initializes or migrates the selected backend. An empty backend
 // reuses the existing layout, or selects SQLite for a new data directory.
 func InitWithBackend(ctx context.Context, dataDir, backend string) error {
-	opened, err := openMetadata(ctx, dataDir, metadataInit, backend, metadataMigrations())
+	return InitWithOptions(ctx, dataDir, backend, MetadataOptions{})
+}
+
+func InitWithOptions(ctx context.Context, dataDir, backend string, options MetadataOptions) error {
+	opened, err := openMetadata(ctx, dataDir, metadataInit, backend, metadataMigrations(), options)
 	if err != nil {
 		return err
 	}
@@ -169,16 +173,24 @@ func InitWithBackend(ctx context.Context, dataDir, backend string) error {
 
 // OpenForServe migrates an initialized data directory and retains its lock.
 func OpenForServe(ctx context.Context, dataDir string) (*Store, error) {
-	return openForServe(ctx, dataDir, metadataMigrations())
+	return OpenForServeWithOptions(ctx, dataDir, MetadataOptions{})
+}
+
+func OpenForServeWithOptions(ctx context.Context, dataDir string, options MetadataOptions) (*Store, error) {
+	return openForServe(ctx, dataDir, metadataMigrations(), options)
 }
 
 // OpenForAdmin opens an initialized data directory for local user management.
 func OpenForAdmin(ctx context.Context, dataDir string) (*Store, error) {
-	return openForServe(ctx, dataDir, metadataMigrations())
+	return OpenForAdminWithOptions(ctx, dataDir, MetadataOptions{})
 }
 
-func openForServe(ctx context.Context, dataDir string, migrations []migration) (*Store, error) {
-	opened, err := openMetadata(ctx, dataDir, metadataServe, "", migrations)
+func OpenForAdminWithOptions(ctx context.Context, dataDir string, options MetadataOptions) (*Store, error) {
+	return openForServe(ctx, dataDir, metadataMigrations(), options)
+}
+
+func openForServe(ctx context.Context, dataDir string, migrations []migration, options MetadataOptions) (*Store, error) {
+	opened, err := openMetadata(ctx, dataDir, metadataServe, "", migrations, options)
 	if err != nil {
 		return nil, err
 	}

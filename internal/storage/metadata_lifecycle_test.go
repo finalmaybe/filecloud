@@ -74,7 +74,7 @@ func TestMetadataLifecycleSQLiteMaintenanceDoesNotMigrate(t *testing.T) {
 	ctx := t.Context()
 	dataDir := t.TempDir()
 	migrations := metadataMigrations()
-	opened, err := openMetadata(ctx, dataDir, metadataInit, _metadataSQLite, migrations[:len(migrations)-1])
+	opened, err := openMetadata(ctx, dataDir, metadataInit, _metadataSQLite, migrations[:len(migrations)-1], MetadataOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

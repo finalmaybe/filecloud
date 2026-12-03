@@ -56,7 +56,11 @@ type GarbageCollectionReport struct {
 
 // OpenGarbageCollector acquires the exclusive data-directory lock before opening metadata or objects.
 func OpenGarbageCollector(ctx context.Context, dataDir string) (*GarbageCollector, error) {
-	opened, err := openMetadata(ctx, dataDir, metadataGC, "", metadataMigrations())
+	return OpenGarbageCollectorWithOptions(ctx, dataDir, MetadataOptions{})
+}
+
+func OpenGarbageCollectorWithOptions(ctx context.Context, dataDir string, options MetadataOptions) (*GarbageCollector, error) {
+	opened, err := openMetadata(ctx, dataDir, metadataGC, "", metadataMigrations(), options)
 	if err != nil {
 		return nil, err
 	}

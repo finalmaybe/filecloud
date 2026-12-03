@@ -18,10 +18,14 @@ const (
 // PostgreSQL database, retaining its SQLite file and reusing its content objects.
 // A dry run returns per-table counts without changing either backend or layout.
 func MigrateSQLiteToPostgres(ctx context.Context, dataDir string, dryRun bool) (map[string]int64, error) {
-	return migrateSQLiteToPostgres(ctx, dataDir, dryRun, (*sql.Tx).Commit)
+	return MigrateSQLiteToPostgresWithOptions(ctx, dataDir, dryRun, MetadataOptions{})
 }
 
-func migrateSQLiteToPostgres(ctx context.Context, dataDir string, dryRun bool, commit func(*sql.Tx) error) (_ map[string]int64, retErr error) {
+func MigrateSQLiteToPostgresWithOptions(ctx context.Context, dataDir string, dryRun bool, options MetadataOptions) (map[string]int64, error) {
+	return migrateSQLiteToPostgres(ctx, dataDir, dryRun, options, (*sql.Tx).Commit)
+}
+
+func migrateSQLiteToPostgres(ctx context.Context, dataDir string, dryRun bool, options MetadataOptions, commit func(*sql.Tx) error) (_ map[string]int64, retErr error) {
 	// SQLite file URIs require an absolute path when supplied with query parameters.
 	dataDir, err := filepath.Abs(dataDir)
 	if err != nil {
@@ -76,7 +80,7 @@ func migrateSQLiteToPostgres(ctx context.Context, dataDir string, dryRun bool, c
 		return nil, err
 	}
 
-	config, err := loadPostgresConfig(dryRun)
+	config, err := loadPostgresConfig(dryRun, options)
 	if err != nil {
 		return nil, err
 	}

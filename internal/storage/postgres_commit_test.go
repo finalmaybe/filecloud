@@ -57,7 +57,7 @@ func TestPostgresPublicationWithLostCommitAcknowledgement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := loadPostgresConfig(false)
+	cfg, err := loadPostgresConfig(false, MetadataOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

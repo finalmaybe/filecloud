@@ -14,6 +14,11 @@ const (
 	_metadataPostgres = "postgres"
 )
 
+// MetadataOptions applies only to the current metadata operation, not the backend marker.
+type MetadataOptions struct {
+	PostgresNoTLS bool // Use unencrypted TCP for PostgreSQL instead of verified TLS.
+}
+
 type metadataOpenMode int
 
 const (
@@ -30,7 +35,7 @@ type metadataHandle struct {
 	ownership *postgresOwnership
 }
 
-func openMetadata(ctx context.Context, dataDir string, mode metadataOpenMode, requested string, migrations []migration) (_ metadataHandle, retErr error) {
+func openMetadata(ctx context.Context, dataDir string, mode metadataOpenMode, requested string, migrations []migration, options MetadataOptions) (_ metadataHandle, retErr error) {
 	if requested != "" && requested != _metadataSQLite && requested != _metadataPostgres {
 		return metadataHandle{}, errors.New("invalid metadata backend: expected sqlite or postgres")
 	}
@@ -92,7 +97,7 @@ func openMetadata(ctx context.Context, dataDir string, mode metadataOpenMode, re
 	}
 
 	if opened.backend == _metadataPostgres {
-		config, err := loadPostgresConfig(mode == metadataIntegrity)
+		config, err := loadPostgresConfig(mode == metadataIntegrity, options)
 		if err != nil {
 			return metadataHandle{}, err
 		}

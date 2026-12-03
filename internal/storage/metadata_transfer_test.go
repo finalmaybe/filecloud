@@ -127,7 +127,7 @@ func TestPostgresMetadataTransferPreflightProtectsTarget(t *testing.T) {
 	dataDir := newMetadataTransferTestSource(t)
 	before := readMetadataTransferFile(t, filepath.Join(dataDir, _databaseName))
 
-	locked, err := loadPostgresConfig(false)
+	locked, err := loadPostgresConfig(false, MetadataOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,7 +237,7 @@ func TestPostgresMetadataTransferLostCommitAckCannotActivateStaleTarget(t *testi
 	pg := newMetadataTransferTestTarget(t)
 	dataDir := newMetadataTransferTestSource(t)
 	before := readMetadataTransferFile(t, filepath.Join(dataDir, _databaseName))
-	_, err := migrateSQLiteToPostgres(t.Context(), dataDir, false, func(tx *sql.Tx) error {
+	_, err := migrateSQLiteToPostgres(t.Context(), dataDir, false, MetadataOptions{}, func(tx *sql.Tx) error {
 		return lostAckTx{tx}.Commit()
 	})
 	requirePostgresSchemaError(t, err, "commit not confirmed; SQLite remains active")
@@ -269,7 +269,7 @@ func TestPostgresMetadataTransferInterruptedActivationCanRevertToSQLite(t *testi
 	dataDir := newMetadataTransferTestSource(t)
 	before := readMetadataTransferFile(t, filepath.Join(dataDir, _databaseName))
 	blocked := filepath.Join(dataDir, _metadataMarkerTemp)
-	_, err := migrateSQLiteToPostgres(t.Context(), dataDir, false, func(tx *sql.Tx) error {
+	_, err := migrateSQLiteToPostgres(t.Context(), dataDir, false, MetadataOptions{}, func(tx *sql.Tx) error {
 		if err := tx.Commit(); err != nil {
 			return err
 		}

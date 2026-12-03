@@ -83,18 +83,25 @@ func Run(ctx context.Context, program string, args []string, stdin io.Reader, st
 	}
 }
 
+func registerMetadataOptions(flags *flag.FlagSet) *storage.MetadataOptions {
+	options := new(storage.MetadataOptions)
+	flags.BoolVar(&options.PostgresNoTLS, "postgres-no-tls", false, "Disable TLS for all PostgreSQL TCP connections for this command only (trusted networks only)")
+	return options
+}
+
 func runInit(ctx context.Context, program string, args []string, stderr io.Writer) error {
 	flags := flag.NewFlagSet("init", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	dataDir := flags.String("data-dir", "", "Filecloud data directory")
 	backend := flags.String("metadata-backend", "", "Metadata backend for a new instance: sqlite (default) or postgres")
+	metadata := registerMetadataOptions(flags)
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if *dataDir == "" || flags.NArg() != 0 {
-		return fmt.Errorf("usage: %s init --data-dir path [--metadata-backend sqlite|postgres]", program)
+		return fmt.Errorf("usage: %s init --data-dir path [--metadata-backend sqlite|postgres] [--postgres-no-tls]", program)
 	}
-	return storage.InitWithBackend(ctx, *dataDir, *backend)
+	return storage.InitWithOptions(ctx, *dataDir, *backend, *metadata)
 }
 
 func runServe(ctx context.Context, program string, args []string, stdout, stderr io.Writer, build BuildInfo) error {
@@ -134,11 +141,12 @@ func runServe(ctx context.Context, program string, args []string, stdout, stderr
 	historyGlobalCapacity := flags.Int("history-global-capacity", historyDefaults.GlobalConcurrency, "Override saved global shared read capacity for this start")
 	historyUserCapacity := flags.Int("history-user-capacity", historyDefaults.UserConcurrency, "Override saved per-user shared read capacity for this start")
 	historyReadTimeout := flags.Duration("history-read-timeout", historyDefaults.RequestTimeout, "Maximum time for one history traversal")
+	metadata := registerMetadataOptions(flags)
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if *dataDir == "" || flags.NArg() != 0 {
-		return fmt.Errorf("usage: %s serve --data-dir path [--listen address] [--site-url URL] [--kdf-global-capacity n] [--kdf-source-ip-capacity n] [--kdf-username-capacity n]", program)
+		return fmt.Errorf("usage: %s serve --data-dir path [--postgres-no-tls] [--listen address] [--site-url URL] [--kdf-global-capacity n] [--kdf-source-ip-capacity n] [--kdf-username-capacity n]", program)
 	}
 	if *globalKDFCapacity < 1 || *sourceIPKDFCapacity < 1 || *usernameKDFCapacity < 1 {
 		return errors.New("kdf concurrency limits must be positive")
@@ -199,7 +207,7 @@ func runServe(ctx context.Context, program string, args []string, stdout, stderr
 		GlobalKDFLimit:   *globalKDFCapacity,
 		SourceIPKDFLimit: *sourceIPKDFCapacity,
 		UsernameKDFLimit: *usernameKDFCapacity,
-	}, uploadConfig, headConfig, historyConfig)
+	}, uploadConfig, headConfig, historyConfig, *metadata)
 }
 
 func runGarbageCollection(ctx context.Context, program string, args []string, stdout, stderr io.Writer) (retErr error) {
@@ -208,16 +216,17 @@ func runGarbageCollection(ctx context.Context, program string, args []string, st
 	dataDir := flags.String("data-dir", "", "Filecloud data directory")
 	dryRun := flags.Bool("dry-run", false, "Report candidates without deleting objects")
 	gracePeriod := flags.Duration("grace-period", storage.MinimumGarbageCollectionGracePeriod, "Minimum age of unpublished objects eligible for deletion")
+	metadata := registerMetadataOptions(flags)
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if *dataDir == "" || flags.NArg() != 0 {
-		return fmt.Errorf("usage: %s gc --data-dir path [--dry-run] [--grace-period duration]", program)
+		return fmt.Errorf("usage: %s gc --data-dir path [--dry-run] [--grace-period duration] [--postgres-no-tls]", program)
 	}
 	if *gracePeriod < storage.MinimumGarbageCollectionGracePeriod {
 		return fmt.Errorf("gc grace period must be at least %s", storage.MinimumGarbageCollectionGracePeriod)
 	}
-	collector, err := storage.OpenGarbageCollector(ctx, *dataDir)
+	collector, err := storage.OpenGarbageCollectorWithOptions(ctx, *dataDir, *metadata)
 	if err != nil {
 		return err
 	}
@@ -237,19 +246,21 @@ func runGarbageCollection(ctx context.Context, program string, args []string, st
 }
 
 func runIntegrity(ctx context.Context, program string, args []string, stdout, stderr io.Writer) (retErr error) {
+	usage := fmt.Sprintf("usage: %s integrity check --data-dir path [--postgres-no-tls]", program)
 	if len(args) == 0 || args[0] != "check" {
-		return fmt.Errorf("usage: %s integrity check --data-dir path", program)
+		return errors.New(usage)
 	}
 	flags := flag.NewFlagSet("integrity check", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	dataDir := flags.String("data-dir", "", "Filecloud data directory")
+	metadata := registerMetadataOptions(flags)
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
 	if *dataDir == "" || flags.NArg() != 0 {
-		return fmt.Errorf("usage: %s integrity check --data-dir path", program)
+		return errors.New(usage)
 	}
-	checker, err := storage.OpenIntegrityChecker(ctx, *dataDir)
+	checker, err := storage.OpenIntegrityCheckerWithOptions(ctx, *dataDir, *metadata)
 	if err != nil {
 		return err
 	}
@@ -276,7 +287,7 @@ func runIntegrity(ctx context.Context, program string, args []string, stdout, st
 
 func runUser(ctx context.Context, program string, args []string, stdin io.Reader, stdout, stderr io.Writer) (retErr error) {
 	if len(args) == 0 || (args[0] != "add" && args[0] != "reset-password" && args[0] != "reset-totp") {
-		return fmt.Errorf("usage: %s user <add|reset-password|reset-totp> --data-dir path --username name [--password-stdin]", program)
+		return fmt.Errorf("usage: %s user <add|reset-password|reset-totp> --data-dir path --username name [--password-stdin] [--postgres-no-tls]", program)
 	}
 	operation := args[0]
 	flags := flag.NewFlagSet("user "+operation, flag.ContinueOnError)
@@ -289,6 +300,8 @@ func runUser(ctx context.Context, program string, args []string, stdin io.Reader
 		flags.BoolVar(&passwordStdin, "password-stdin", false, "Read the new password (6–18 characters) from standard input")
 		usage += " --password-stdin"
 	}
+	usage += " [--postgres-no-tls]"
+	metadata := registerMetadataOptions(flags)
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -314,7 +327,7 @@ func runUser(ctx context.Context, program string, args []string, stdin io.Reader
 			return err
 		}
 	}
-	store, err := storage.OpenForAdmin(ctx, *dataDir)
+	store, err := storage.OpenForAdminWithOptions(ctx, *dataDir, *metadata)
 	if err != nil {
 		return err
 	}
@@ -407,8 +420,8 @@ func (t *requestTracker) wait() {
 	<-t.allDone
 }
 
-func serve(ctx context.Context, schedule gcSchedule, confirmHistory string, defaults storage.Retention, dataDir, address string, stdout, stderr io.Writer, origin *auth.BrowserOrigin, webConfig webconsole.Config, authConfig auth.HandlerConfig, uploadConfig storage.UploadConfig, headConfig libraryapi.HeadValidationConfig, historyConfig libraryapi.HistoryConfig) (retErr error) {
-	store, err := storage.OpenForServe(ctx, dataDir)
+func serve(ctx context.Context, schedule gcSchedule, confirmHistory string, defaults storage.Retention, dataDir, address string, stdout, stderr io.Writer, origin *auth.BrowserOrigin, webConfig webconsole.Config, authConfig auth.HandlerConfig, uploadConfig storage.UploadConfig, headConfig libraryapi.HeadValidationConfig, historyConfig libraryapi.HistoryConfig, metadata storage.MetadataOptions) (retErr error) {
+	store, err := storage.OpenForServeWithOptions(ctx, dataDir, metadata)
 	if err != nil {
 		return err
 	}

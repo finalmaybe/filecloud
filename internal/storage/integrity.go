@@ -48,7 +48,11 @@ type IntegrityReport struct {
 
 // OpenIntegrityChecker acquires the exclusive data-directory lock before opening metadata or objects.
 func OpenIntegrityChecker(ctx context.Context, dataDir string) (*IntegrityChecker, error) {
-	opened, err := openMetadata(ctx, dataDir, metadataIntegrity, "", metadataMigrations())
+	return OpenIntegrityCheckerWithOptions(ctx, dataDir, MetadataOptions{})
+}
+
+func OpenIntegrityCheckerWithOptions(ctx context.Context, dataDir string, options MetadataOptions) (*IntegrityChecker, error) {
+	opened, err := openMetadata(ctx, dataDir, metadataIntegrity, "", metadataMigrations(), options)
 	if err != nil {
 		return nil, err
 	}

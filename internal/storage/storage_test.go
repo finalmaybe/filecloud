@@ -479,7 +479,7 @@ func TestOpenForServeAppliesPendingMigration(t *testing.T) {
 		version:    len(metadataMigrations()) + 1,
 		statements: []string{"CREATE TABLE migrated_on_serve (id INTEGER PRIMARY KEY)"},
 	})
-	store, err := openForServe(ctx, dataDir, migrations)
+	store, err := openForServe(ctx, dataDir, migrations, MetadataOptions{})
 	if err != nil {
 		t.Fatalf("OpenForServe: %v", err)
 	}
@@ -521,7 +521,7 @@ func TestOpenForServeRejectsConflictBeforeMigration(t *testing.T) {
 		version:    3,
 		statements: []string{"CREATE TABLE must_not_exist (id INTEGER PRIMARY KEY)"},
 	})
-	_, err = openForServe(ctx, dataDir, migrations)
+	_, err = openForServe(ctx, dataDir, migrations, MetadataOptions{})
 	if err == nil || !strings.Contains(err.Error(), "locked by another process") {
 		t.Fatalf("second OpenForServe error = %v, want lock conflict", err)
 	}

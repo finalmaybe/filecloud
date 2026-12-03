@@ -22,9 +22,15 @@ jobs:
           set -euo pipefail
           export FILECLOUD_TEST_POSTGRES_SOCKET="$RUNNER_TEMP/fc-pg"
           mkdir -p "$FILECLOUD_TEST_POSTGRES_SOCKET"
-          cid=$(docker run -d --network none -e POSTGRES_HOST_AUTH_METHOD=trust \
-            -v "$FILECLOUD_TEST_POSTGRES_SOCKET:/var/run/postgresql" postgres:16-alpine -c listen_addresses='')
+          POSTGRES_PASSWORD=$(openssl rand -hex 32)
+          export POSTGRES_PASSWORD
+          cid=$(docker run -d -p 127.0.0.1::5432 -e POSTGRES_PASSWORD \
+            -v "$FILECLOUD_TEST_POSTGRES_SOCKET:/var/run/postgresql" postgres:16-alpine -c ssl=off)
           trap 'docker rm -fv "$cid" >/dev/null' EXIT
+          export PGPASSWORD="$POSTGRES_PASSWORD"
+          unset POSTGRES_PASSWORD
+          FILECLOUD_TEST_POSTGRES_TCP=$(docker port "$cid" 5432/tcp)
+          export FILECLOUD_TEST_POSTGRES_TCP
           # During initdb the image runs a temporary postmaster before exec'ing its final server.
           for _ in {1..60}; do
             if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = postgres && pg_isready -U postgres'; then break; fi

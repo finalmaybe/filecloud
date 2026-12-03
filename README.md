@@ -58,6 +58,8 @@ CGO_ENABLED=0 go build -trimpath -o filecloud-server ./cmd/filecloud-server
 
 源码构建的版本号为 `dev`。正式发布包会显示 tag、commit 和构建日期。
 
+使用 PostgreSQL 元数据时，TCP 默认要求 `sslmode=verify-full` 和可信 CA，不会降级到明文。仅在确认数据库位于本机或受信任的隔离网络、且确需明文 TCP 时，在使用 PostgreSQL 的每条命令上显式添加 `--postgres-no-tls`，例如 `filecloud-server init --data-dir "$DATA_DIR" --metadata-backend postgres --postgres-no-tls`。无需改 DSN，详见[运维指南](./docs/operations/deployment-and-client.md#可选用-postgresql-16-初始化新服务端)。
+
 ## 本机快速体验
 
 下面的流程适用于 Bash 或 zsh，需要 `curl`、`jq` 和 `uuidgen`。它会在回环地址启动服务，创建一个空资料库，绑定本地工作目录并完成第一次同步。已有账号的 Windows 用户可按 [PowerShell 客户端快速体验](./docs/operations/deployment-and-client.md#windows-客户端快速体验)完成首次同步。生产服务端见 [Linux 部署](./docs/operations/deployment-and-client.md#4-linux-生产部署)。

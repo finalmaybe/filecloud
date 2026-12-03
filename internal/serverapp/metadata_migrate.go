@@ -20,7 +20,7 @@ type metadataMigrateReport struct {
 }
 
 func runMetadataMigrate(ctx context.Context, program string, args []string, stdout io.Writer) error {
-	usage := fmt.Sprintf("usage: %s metadata migrate --data-dir PATH --to postgres [--dry-run]", program)
+	usage := fmt.Sprintf("usage: %s metadata migrate --data-dir PATH --to postgres [--dry-run] [--postgres-no-tls]", program)
 	if len(args) == 0 || args[0] != "migrate" {
 		return errors.New(usage)
 	}
@@ -31,6 +31,7 @@ func runMetadataMigrate(ctx context.Context, program string, args []string, stdo
 	dataDir := flags.String("data-dir", "", "Filecloud data directory")
 	to := flags.String("to", "", "Destination metadata backend")
 	dryRun := flags.Bool("dry-run", false, "Check the source and destination without changing either")
+	metadata := registerMetadataOptions(flags)
 	if err := flags.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			_, err := fmt.Fprintln(stdout, usage)
@@ -41,7 +42,7 @@ func runMetadataMigrate(ctx context.Context, program string, args []string, stdo
 	if *dataDir == "" || *to != "postgres" || flags.NArg() != 0 {
 		return errors.New(usage)
 	}
-	counts, err := storage.MigrateSQLiteToPostgres(ctx, *dataDir, *dryRun)
+	counts, err := storage.MigrateSQLiteToPostgresWithOptions(ctx, *dataDir, *dryRun, *metadata)
 	if err != nil {
 		return err
 	}
