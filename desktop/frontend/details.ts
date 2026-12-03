@@ -139,7 +139,10 @@ function retention(
     idle = bound && !l.Running && l.Pending === "none";
   const binding = section(
     "资料库同步",
-    line("本机位置", l.Worktree || "尚未连接"),
+    line(
+      "本机位置",
+      l.Worktree ? n("span", "selectable", l.Worktree) : "尚未连接",
+    ),
   );
   const actions = box("actions");
   if (bound) {

@@ -303,7 +303,7 @@ export function files(
             cover,
             n("h2", "", e.Name),
             sub(kind.label + " · " + bytes(e.Size)),
-            box("metadata", icon("folder"), path.split("/").join(" / ")),
+            box("metadata", icon("folder"), n("span", "selectable", path)),
             box("metadata", icon("history"), "修改于 " + date(e.ModifiedAt)),
           );
           if (folder) {
@@ -456,7 +456,7 @@ function fileHistory(
                   "恢复此版本？",
                   [
                     sub(l.Name),
-                    n("strong", "", path),
+                    n("strong", "selectable", path),
                     sub("版本时间：" + label),
                     sub("仅恢复当前同路径文件；其他文件保持不变。"),
                   ],
@@ -473,7 +473,7 @@ function fileHistory(
                   await dialog(
                     "文件版本已变化",
                     [
-                      sub(path),
+                      n("p", "sub selectable", path),
                       sub("请重新读取当前版本，再选择要恢复的历史记录。"),
                     ],
                     "重新读取",

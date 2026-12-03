@@ -143,7 +143,7 @@ export function showPreview(items: PreviewItem[], start = 0) {
       }
     } catch (e) {
       if (d.open && request === current)
-        stage.replaceChildren(sub(errorText(e)));
+        stage.replaceChildren(n("p", "sub selectable", errorText(e)));
     }
   };
   d.append(box("viewer-bar", close, title, tools), stage, footer);

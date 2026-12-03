@@ -287,9 +287,11 @@ export async function bindLibrary(l: LibraryView) {
   const pick = btn("选择本地文件夹", async () => {
     resetCheck();
     pickedPath = "";
+    location.classList.remove("selectable");
     location.textContent = "尚未选择";
     pickedPath = await api.PickDirectory(l.ID);
     if (!pickedPath) return;
+    location.classList.add("selectable");
     location.textContent = pickedPath;
     await checkFolder();
   });
@@ -340,7 +342,8 @@ export async function bindLibrary(l: LibraryView) {
             "",
             n("summary", "", `${label} · ${group.Count} 项`),
           );
-          for (const name of group.Paths || []) rows.append(sub(name));
+          for (const name of group.Paths || [])
+            rows.append(n("p", "sub selectable", name));
           if (group.Count > (group.Paths?.length || 0))
             rows.append(sub("仅显示前 50 项。"));
           checks.append(rows);
@@ -418,7 +421,11 @@ export async function unbind(l: LibraryView) {
         box(
           "inspector-head",
           icon("folder", "blue"),
-          box("", n("strong", "", l.Name), sub(l.Worktree)),
+          box(
+            "",
+            n("strong", "", l.Name),
+            n("p", "sub selectable", l.Worktree),
+          ),
         ),
         n("p", "", "本地文件和服务器中的资料库都会保留。"),
         sub("有未完成操作时，需要先完成当前任务。"),
@@ -448,7 +455,11 @@ export async function reviewDelete(l: LibraryView) {
         box(
           "inspector-head",
           icon("folder", "blue"),
-          box("", n("strong", "", l.Name), sub(v.Worktree)),
+          box(
+            "",
+            n("strong", "", l.Name),
+            n("p", "sub selectable", v.Worktree),
+          ),
         ),
         box(
           "group",
@@ -558,9 +569,12 @@ export async function reviewRestore(l: LibraryView, commit = "", path = "") {
       const ok = await dialog(
         "预览恢复结果",
         [
-          line("恢复位置", l.Name + " / " + v.SourcePath),
-          line("历史版本", v.SourceCommit.slice(0, 12)),
-          line("本机文件夹", v.Worktree),
+          line(
+            "恢复位置",
+            n("span", "selectable", l.Name + " / " + v.SourcePath),
+          ),
+          line("历史版本", n("span", "selectable", v.SourceCommit.slice(0, 12))),
+          line("本机文件夹", n("span", "selectable", v.Worktree)),
           box(
             "metadata",
             icon("check", "green"),
@@ -599,7 +613,7 @@ export async function reviewRestore(l: LibraryView, commit = "", path = "") {
           stale ? "预览已失效" : "需要先同步",
           [
             line("资料库", l.Name),
-            line("恢复位置", path || "原位置"),
+            line("恢复位置", path ? n("span", "selectable", path) : "原位置"),
             sub(
               "先同步本地、基线与远端，然后重新预览。新的候选需要再次输入确认码。",
             ),

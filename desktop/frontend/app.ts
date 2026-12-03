@@ -485,7 +485,11 @@ function libraryPage() {
               : summary(l),
         ),
       ),
-      n("span", "local-path", l.Worktree || "尚未连接到本机"),
+      n(
+        "span",
+        "local-path",
+        l.Worktree ? n("span", "selectable", l.Worktree) : "尚未连接到本机",
+      ),
       box(
         "row-state",
         status(l),
@@ -635,7 +639,11 @@ function activities() {
             box(
               "task",
               icon("shield", "blue"),
-              box("grow", n("strong", "", "已保留两个版本"), sub(p.Target)),
+              box(
+                "grow",
+                n("strong", "", "已保留两个版本"),
+                n("p", "sub selectable", p.Target),
+              ),
               btn("对照内容", () => {
                 selected = l.ID;
                 conflictTarget = p.Target;

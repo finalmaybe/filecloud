@@ -155,7 +155,7 @@ export function trash(
           icon(kind.icon, kind.color),
           box("", n("strong", "", leaf), ...(ver ? [sub("历史版本")] : [])),
         ),
-        n("span", "", parent === "." ? l.Name : parent),
+        n("span", "", n("span", "selectable", parent === "." ? l.Name : parent)),
         n("span", "", date(e.DeletedAt)),
         expires,
       );
@@ -238,7 +238,7 @@ export function trash(
             icon(kind.icon, kind.color),
             n("strong", "", leaf),
           ),
-          line("原位置", l.Name + " / " + e.Path),
+          line("原位置", n("span", "selectable", l.Name + " / " + e.Path)),
           line("删除时间", date(e.DeletedAt)),
           line("到期时间", date(e.ExpiresAt)),
         );

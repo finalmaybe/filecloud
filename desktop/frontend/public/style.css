@@ -27,6 +27,23 @@
 }
 body {
   margin: 0;
+  -webkit-user-select: none;
+  user-select: none;
+}
+/* Opt in on editable controls and copyable content, not on whole panes. */
+input,
+textarea,
+:read-write,
+.selectable,
+.event-path,
+#notice > span,
+.feedback,
+.preview .text-content,
+.office-word,
+.office-grid,
+.compare .diff {
+  -webkit-user-select: text;
+  user-select: text;
 }
 button,
 input,
@@ -1454,7 +1471,6 @@ dialog.wide {
   width: auto;
   max-height: none;
   touch-action: none;
-  user-select: none;
 }
 .viewer-image.pannable > img {
   cursor: grab;
@@ -1487,7 +1503,6 @@ dialog.wide {
 .preview .line-numbers {
   color: var(--sub);
   border-right: 1px solid var(--line);
-  user-select: none;
   text-align: right;
 }
 .preview .text-content {

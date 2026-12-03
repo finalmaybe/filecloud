@@ -121,7 +121,9 @@ async function selectContent(library: LibraryView, scope: Selection) {
       heading.append(
         btn("返回上一级", () => browse(parentPath(dir)), "bare", "back", true),
       );
-    heading.append(n("strong", "", dir === "." ? "资料库根目录" : dir));
+    heading.append(
+      dir === "." ? n("strong", "", "资料库根目录") : n("strong", "selectable", dir),
+    );
     browser.replaceChildren(heading, list, footer);
     list.setAttribute("aria-label", "可选择的文件和文件夹");
     footer.setAttribute("aria-live", "polite");
@@ -162,7 +164,7 @@ async function selectContent(library: LibraryView, scope: Selection) {
         if (nextOffset && list.lastElementChild) observer.observe(list.lastElementChild);
       } catch (e) {
         footer.replaceChildren(
-          sub(errorText(e)),
+          n("p", "sub selectable", errorText(e)),
           btn("重试", () => page(offset)),
         );
       }
@@ -184,7 +186,7 @@ async function selectContent(library: LibraryView, scope: Selection) {
   function showRules() {
     rulesList.replaceChildren(
       ...Array.from(paths, ([name, included]) =>
-        line(included ? "同步" : "跳过", name),
+        line(included ? "同步" : "跳过", n("span", "selectable", name)),
       ),
     );
   }

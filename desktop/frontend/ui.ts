@@ -4,6 +4,36 @@ export type * from "./bindings/github.com/mingming-cn/filecloud/desktop/models.j
 import type { LibraryView } from "./bindings/github.com/mingming-cn/filecloud/desktop/models.js";
 import { fileExtension, fileIcon } from "/file-icon.js";
 import { Clipboard } from "/wails/runtime.js";
+
+// WebKit can start selecting a copyable path crossed by a drag from blank chrome.
+let blockPointerSelection = false;
+document.addEventListener(
+  "pointerdown",
+  (e) => {
+    if (e.button !== 0 || !(e.target instanceof Element)) return;
+    blockPointerSelection = false;
+    for (let el: Element | null = e.target; el; el = el.parentElement) {
+      const style = getComputedStyle(el);
+      const selection =
+        style.getPropertyValue("user-select") ||
+        style.getPropertyValue("-webkit-user-select");
+      if (!selection || selection === "auto") continue;
+      blockPointerSelection = selection === "none";
+      break;
+    }
+  },
+  true,
+);
+const endPointerSelection = () => {
+  blockPointerSelection = false;
+};
+document.addEventListener("pointerup", endPointerSelection, true);
+document.addEventListener("pointercancel", endPointerSelection, true);
+window.addEventListener("blur", endPointerSelection);
+document.addEventListener("selectstart", (e) => {
+  if (blockPointerSelection) e.preventDefault();
+});
+
 const paths = {
   folder:
     "M2.5 7V5a1.5 1.5 0 0 1 1.5-1.5h5l2.5 2.7H20a1.5 1.5 0 0 1 1.5 1.5V19a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 19V7Zm.2 1.7h18.5",
@@ -84,8 +114,17 @@ export const line = (title: string, ...right: (Node | string)[]) =>
   box("line", n("span", "", title), box("value", ...right));
 export const section = (name: string, ...children: HTMLElement[]) =>
   n("section", "section", n("h3", "", name), ...children);
-export const empty = (title: string, desc: string, ic: Icon = "folder") =>
-  box("empty", icon(ic), n("strong", "", title), sub(desc));
+export const empty = (
+  title: string,
+  desc: string | HTMLElement,
+  ic: Icon = "folder",
+) =>
+  box(
+    "empty",
+    icon(ic),
+    n("strong", "", title),
+    typeof desc === "string" ? sub(desc) : desc,
+  );
 export function date(s: string) {
   if (!s) return "暂无记录";
   const d = new Date(s),
@@ -469,7 +508,7 @@ export function load(host: HTMLElement, work: () => Promise<void>) {
   host.replaceChildren(sub("正在读取…"));
   void work().catch((e) =>
     host.replaceChildren(
-      empty("暂时无法读取", errorText(e), "info"),
+      empty("暂时无法读取", n("p", "sub selectable", errorText(e)), "info"),
       btn("重试", () => load(host, work)),
     ),
   );
