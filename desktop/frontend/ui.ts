@@ -225,6 +225,8 @@ const labels: Record<string, string> = {
   unsupported_fs:
     "不支持此文件系统。请选择本机 ext4、APFS 或固定 NTFS 文件夹。",
   status_unavailable: "本机状态不可读，请检查工作目录。",
+  worktree_overlap: "这个文件夹与另一个同步目录重叠。请选择互不包含的文件夹；已有重叠绑定请先解除其中一个。",
+  directory_missing: "云端目录或快照已不存在，请重新打开文件列表。",
   worktree_replaced: "此路径已换成另一个文件夹，自动同步已停止。",
   worktree_missing: "找不到原来的同步文件夹，自动同步已停止。",
   sync: "等待继续同步",

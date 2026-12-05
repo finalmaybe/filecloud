@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -134,6 +135,32 @@ func TestRunLogsOneLifecyclePairWithoutSensitivePaths(t *testing.T) {
 	}
 	if strings.Contains(logs.String(), sensitivePath) || strings.Contains(logs.String(), "metadata.db") {
 		t.Fatalf("logs exposed internal path: %q", logs.String())
+	}
+}
+
+func TestServeListenFailurePreservesRetention(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	if err := storage.Init(ctx, dir); err != nil {
+		t.Fatal(err)
+	}
+	occupied, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer occupied.Close()
+	err = Run(ctx, "filecloud-server", []string{"serve", "--data-dir", dir, "--listen", occupied.Addr().String(), "--trash-days", "7"}, nil, io.Discard, io.Discard, BuildInfo{})
+	if err == nil || !strings.Contains(err.Error(), "listen") {
+		t.Fatalf("serve: %v", err)
+	}
+	s, err := storage.OpenForServe(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	defaults, err := s.Defaults(ctx)
+	if err != nil || defaults.TrashDays != 30 {
+		t.Fatalf("saved defaults: %+v, %v", defaults, err)
 	}
 }
 

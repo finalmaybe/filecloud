@@ -228,15 +228,18 @@ const sizes = new Map<
   string,
   { stamp: string; value: Promise<LibraryStats> }
 >();
+function lastChange(v: View, id: string) {
+  return [...(v.Activity || [])].reverse().find((a) => a.LibraryID === id && a.Kind === "completed")?.Time || "";
+}
 function stats(l: LibraryView) {
-  const stamp =
-    [...(view.Activity || [])]
-      .reverse()
-      .find((a) => a.LibraryID === l.ID && a.Kind === "completed")?.Time || "";
+  const stamp = lastChange(view, l.ID);
   let cached = sizes.get(l.ID);
   if (!cached || cached.stamp !== stamp) {
     cached = { stamp, value: api.LibraryStats(l.ID) };
     sizes.set(l.ID, cached);
+    void cached.value.catch(() => {
+      if (sizes.get(l.ID) === cached) sizes.delete(l.ID);
+    });
   }
   return cached.value;
 }
@@ -666,11 +669,9 @@ function activities() {
             ),
           );
     }
+  } else {
+    pane.append(section("最近活动", recent(200, true)));
   }
-  if (!issues)
-    pane.append(
-      section("最近活动", recent(activityTab === "进行中" ? 4 : 200, true)),
-    );
   main.replaceChildren(pane);
 }
 async function editIgnoreRules() {
@@ -1132,6 +1133,7 @@ async function update(force = false, onSnapshot?: (next: View) => void) {
       document.activeElement?.matches("input,select"))
   )
     return;
+  const filesChanged = page === "detail" && view && lastChange(next, selected) !== lastChange(view, selected);
   view = next;
   onSnapshot?.(next);
   if (!next.SignedIn) {
@@ -1170,6 +1172,7 @@ async function update(force = false, onSnapshot?: (next: View) => void) {
       match?.focus({ preventScroll: true });
     }
   } else if (!sidebar.hidden) {
+    if (filesChanged) main.querySelector(".detail-host")?.dispatchEvent(new Event("library-synced"));
     drawSidebar();
     updateSessionWarning();
   }

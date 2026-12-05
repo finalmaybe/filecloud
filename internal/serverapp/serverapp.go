@@ -459,11 +459,6 @@ func serve(ctx context.Context, schedule gcSchedule, confirmHistory string, defa
 			return fmt.Errorf("global history preview: %d expired snapshots (%s to %s UTC), %d restored records, %d reclaimable block bytes; rerun with --confirm-history-preview %s", p.Count, p.First, p.Last, p.RestoredRecords, p.Bytes, p.Token)
 		}
 	}
-	if defaults != previous {
-		if err := store.SetDefaults(ctx, defaults, time.Now()); err != nil {
-			return err
-		}
-	}
 	savedHistory, err := store.HistoryConcurrency(ctx)
 	if err != nil {
 		return fmt.Errorf("read saved history concurrency: %w", err)
@@ -529,6 +524,11 @@ func serve(ctx context.Context, schedule gcSchedule, confirmHistory string, defa
 		BaseContext:       func(net.Listener) context.Context { return requestCtx },
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       _requestReadPeriod,
+	}
+	if defaults != previous {
+		if err := store.SetDefaults(ctx, defaults, time.Now()); err != nil {
+			return errors.Join(err, listener.Close())
+		}
 	}
 	if _, err := fmt.Fprintf(stdout, "listening on %s\n", listener.Addr()); err != nil {
 		return errors.Join(fmt.Errorf("write listen address: %w", err), listener.Close())

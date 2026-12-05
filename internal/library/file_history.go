@@ -101,7 +101,7 @@ func (c *Catalog) FileHistory(ctx context.Context, owner, lib, anchor, filePath,
 		return result, err
 	}
 	if expired {
-		return result, storage.ErrLibraryNotFound
+		return result, ErrSnapshotExpired
 	}
 	pathHash := object.ID([]byte(filePath))
 	token := historyPageToken{AnchorCommitID: anchor, NextCommitID: anchor, FilePathHash: pathHash}

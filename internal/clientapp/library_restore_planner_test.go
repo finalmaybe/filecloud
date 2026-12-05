@@ -837,4 +837,16 @@ func TestRestorePlannerCreatesMissingParentChainForSelectedPath(t *testing.T) {
 		plan.paths[1].path != "docs/target.txt" {
 		t.Fatalf("missing parent paths=%+v", plan.paths)
 	}
+	blocked, id, err := canonicalDirectory("", []scanEntry{{name: "docs", kind: "File", id: fileID, modified: "2026-07-01T00:00:00Z"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	loader.objects["directories/"+id] = blocked
+	plan, err = planRestoreOverlay(restorePlanInput{CurrentRoot: id, SourceRoot: sourceRootID, SourcePath: "docs/target.txt", Load: loader.loadRestoreObject})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.createdCount != 1 || plan.typeReplacementCount != 1 || len(plan.paths) != 2 || plan.paths[1].path != "docs/target.txt" {
+		t.Fatalf("ancestor replacement restored paths outside the selection: %+v", plan)
+	}
 }

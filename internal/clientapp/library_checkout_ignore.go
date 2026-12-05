@@ -265,8 +265,8 @@ func adoptRetainedCheckoutDirectory(ctx context.Context, db *sql.DB, options bin
 	return nil
 }
 
-func verifyCheckoutView(options bindOptions, targetRoot string, targets []checkoutPath) (worktreeSnapshot, error) {
-	snapshot, err := scanWorktreeWithConfig(options.worktreeRoot, options.scanConfig)
+func verifyCheckoutView(ctx context.Context, options bindOptions, targetRoot string, targets []checkoutPath) (worktreeSnapshot, error) {
+	snapshot, err := scanWorktreeContext(ctx, options.worktreeRoot, options.scanConfig)
 	if err != nil {
 		return snapshot, err
 	}
@@ -384,5 +384,5 @@ func scanForInitialIgnorePlan(ctx context.Context, db *sql.DB, options bindOptio
 	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM checkout_ignore_plans WHERE worktree=?)`, options.worktree).Scan(&exists); err != nil || exists {
 		return worktreeSnapshot{}, err
 	}
-	return scanWorktreeWithConfig(options.worktreeRoot, options.scanConfig)
+	return scanWorktreeContext(ctx, options.worktreeRoot, options.scanConfig)
 }

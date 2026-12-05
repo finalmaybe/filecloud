@@ -2,13 +2,57 @@ package clientapp
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mingming-cn/filecloud/internal/object"
 )
+
+func TestScanRejectsOversizedSparseFileBeforeReading(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("uses a Linux sparse file")
+	}
+	root, path := newScannerTestRoot(t, map[string]string{"large": ""})
+	if err := os.Truncate(path("large"), object.MaxFileSize+1); err != nil {
+		t.Skipf("sparse file not supported: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	_, err := scanWorktreeContext(ctx, root, worktreeScanConfig{})
+	if !errors.Is(err, object.ErrPayloadTooLarge) {
+		t.Fatalf("oversized file: %v", err)
+	}
+}
+
+func TestScanStopsBetweenFileReads(t *testing.T) {
+	root, _ := newScannerTestRoot(t, map[string]string{"note": "note"})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	_, err := scanWorktreeContext(ctx, root, worktreeScanConfig{fault: func(event scanFault) error {
+		if event.phase == "after-file-read-1" {
+			cancel()
+		}
+		return nil
+	}})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled scan: %v", err)
+	}
+}
+
+func TestScanSupplementaryPrivateUseFilename(t *testing.T) {
+	name := "note\U000f0001.txt"
+	root, _ := newScannerTestRoot(t, map[string]string{name: "note"})
+	snapshot, err := scanWorktree(root)
+	if err != nil || len(snapshot.paths) != 1 || snapshot.paths[0].path != name {
+		t.Fatalf("scan of %q: %v", name, err)
+	}
+}
 
 func TestScanRegularFileRetriesConcurrentRewrite(t *testing.T) {
 	root, path := newScannerTestRoot(t, map[string]string{"file": "before"})

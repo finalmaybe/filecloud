@@ -237,6 +237,11 @@ func _budgetedRemoteCommit(ctx context.Context, options bindOptions, id string, 
 
 func _remoteCommitDescendsFrom(ctx context.Context, options bindOptions, head, ancestor, owner string,
 	budget *_replayBudget) (bool, error) {
+	return remoteHistoryContains(ctx, options, head, ancestor, "", owner, budget)
+}
+
+// A candidate based on boundary cannot already exist in boundary's ancestry.
+func remoteHistoryContains(ctx context.Context, options bindOptions, head, ancestor, boundary, owner string, budget *_replayBudget) (bool, error) {
 	pending := []string{head}
 	seen := make(map[string]bool)
 	for len(pending) != 0 {
@@ -245,7 +250,7 @@ func _remoteCommitDescendsFrom(ctx context.Context, options bindOptions, head, a
 		if id == ancestor {
 			return true, nil
 		}
-		if seen[id] {
+		if id == boundary || seen[id] {
 			continue
 		}
 		seen[id] = true
@@ -468,7 +473,7 @@ func continueSyncCheckout(ctx context.Context, db *sql.DB, options bindOptions, 
 		return errors.Join(fmt.Errorf("captured local content changed during remote apply: %w", err), rollbackApplyingCheckout(ctx, db, options, config))
 	}
 	verify := func(options bindOptions) (worktreeSnapshot, error) {
-		snapshot, err := verifyCheckoutView(options, pending.TargetRoot, paths)
+		snapshot, err := verifyCheckoutView(ctx, options, pending.TargetRoot, paths)
 		if err == nil && installed.path != "" {
 			err = verifyFileReplacementIdentities(snapshot, options.retainedDirs, installed)
 		}

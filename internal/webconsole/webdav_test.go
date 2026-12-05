@@ -203,6 +203,10 @@ func TestDAVListsCompleteDirectoryAndPreservesInterruptedFile(t *testing.T) {
 	if err := xml.Unmarshal(w.Body.Bytes(), &multi); err != nil || len(multi.Rows) != 52 || !strings.Contains(w.Body.String(), "404 Not Found") {
 		t.Fatal("incomplete property response")
 	}
+	w = d.call(207, "PROPFIND", "doc-00", `<propfind xmlns="DAV:"><allprop/><include><displayname/><unknown/></include></propfind>`, "Depth", "0")
+	if strings.Count(w.Body.String(), "</displayname>") != 1 || !strings.Contains(w.Body.String(), "unknown") || !strings.Contains(w.Body.String(), "404 Not Found") {
+		t.Fatal("allprop/include did not merge explicit properties")
+	}
 	d.call(403, "PROPFIND", "", "", "Depth", "infinity")
 	d.call(400, "PUT", "a%2Fb", "x")
 	content := strings.Repeat("x", object.MaxBlockSize) + "end"

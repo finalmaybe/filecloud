@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -62,10 +63,16 @@ type LibraryStats struct {
 	Published   bool
 }
 
-var desktopHTTP = &http.Client{Timeout: 2 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+const desktopRequestTimeout = 2 * time.Minute
+
+var desktopHTTP = &http.Client{Timeout: desktopRequestTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 // Only named library operations reach this bridge. Credentials never enter the webview or browser URL.
 func (s *Workspace) catalogRequest(id, endpoint string, q url.Values, body any) (*http.Response, error) {
+	return s.doCatalogRequest(context.Background(), desktopHTTP, id, endpoint, q, body)
+}
+
+func (s *Workspace) doCatalogRequest(ctx context.Context, client *http.Client, id, endpoint string, q url.Values, body any) (*http.Response, error) {
 	p := s.catalogAccess(body != nil)
 	_, known := p.known[id]
 	if !known || p.token == "" || s.closed.Load() {
@@ -85,7 +92,7 @@ func (s *Workspace) catalogRequest(id, endpoint string, q url.Values, body any) 
 			return nil, err
 		}
 	}
-	req, err := http.NewRequest(method, target.String(), &buf)
+	req, err := http.NewRequestWithContext(ctx, method, target.String(), &buf)
 	if err != nil {
 		return nil, errSession
 	}
@@ -93,7 +100,7 @@ func (s *Workspace) catalogRequest(id, endpoint string, q url.Values, body any) 
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	res, err := desktopHTTP.Do(req)
+	res, err := client.Do(req)
 	if err != nil {
 		return nil, commandError("offline")
 	}
@@ -120,6 +127,9 @@ func (s *Workspace) catalogRequest(id, endpoint string, q url.Values, body any) 
 		}
 		if res.StatusCode == 405 || !strings.Contains(res.Header.Get("Content-Type"), "application/json") {
 			return nil, errors.New("当前服务端未提供此接口。请更新 filecloud-server 并重启服务后重试。")
+		}
+		if endpoint == "files" {
+			return nil, commandError("directory_missing")
 		}
 		if endpoint == "trash/restore" {
 			return nil, errors.New("部分条目已不在回收站，本次未恢复。请重新打开回收站。")
@@ -321,12 +331,32 @@ func readPreview(r io.Reader, name string, size int64) (Preview, error) {
 	}
 	return Preview{Media: "text/plain", Content: string(data), Notice: notice}, nil
 }
+
+// Downloads have an idle deadline, not a total time budget for the whole file.
+type downloadReader struct {
+	body io.Reader
+	idle *time.Timer
+}
+
+func (r downloadReader) Read(p []byte) (int, error) {
+	n, err := r.body.Read(p)
+	if n > 0 {
+		r.idle.Reset(desktopRequestTimeout)
+	}
+	return n, err
+}
+
 func (s *Workspace) DownloadFile(id, commit, file string) error {
 	dest, err := s.saveFile(filepath.Base(filepath.FromSlash(file)))
 	if err != nil || dest == "" {
 		return err
 	}
-	res, err := s.catalogRequest(id, "content", url.Values{"CommitId": {commit}, "Path": {file}}, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	idle := time.AfterFunc(desktopRequestTimeout, cancel)
+	defer idle.Stop()
+	client := &http.Client{Transport: desktopHTTP.Transport, CheckRedirect: desktopHTTP.CheckRedirect}
+	res, err := s.doCatalogRequest(ctx, client, id, "content", url.Values{"CommitId": {commit}, "Path": {file}}, nil)
 	if err != nil {
 		return err
 	}
@@ -336,7 +366,7 @@ func (s *Workspace) DownloadFile(id, commit, file string) error {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	_, err = io.Copy(tmp, res.Body)
+	_, err = io.Copy(tmp, downloadReader{res.Body, idle})
 	if err = errors.Join(err, tmp.Close()); err != nil {
 		return errors.New("下载未完成，原文件已保留。")
 	}

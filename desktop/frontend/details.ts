@@ -12,6 +12,7 @@ import {
   field,
   dialog,
   tell,
+  errorText,
   load,
   type LibraryView,
   type View,
@@ -37,10 +38,24 @@ export function libraryDetail(
 ) {
   const root = box("detail-host");
   let filePage: HTMLElement | undefined;
+  let refreshFiles: (() => Promise<void>) | undefined;
+  let filesStale = false;
+  const refresh = () => {
+    filesStale = false;
+    void refreshFiles?.().catch((err) => {
+      filesStale = true;
+      tell(errorText(err));
+    });
+  };
+  root.addEventListener("library-synced", () => {
+    if (filePage?.isConnected) refresh();
+    else filesStale = true;
+  });
   const select = (tab: string) => {
     remember(tab);
     if (tab === "文件" && filePage) {
       root.replaceChildren(filePage);
+      if (filesStale) refresh();
       return;
     }
     const main = n("section", "pane"),
@@ -71,7 +86,8 @@ export function libraryDetail(
     root.replaceChildren(page);
     if (tab === "文件") {
       filePage = page;
-      files(l, inside, side, bar, back);
+      filesStale = false;
+      refreshFiles = files(l, inside, side, bar, back);
     } else if (tab === "版本历史")
       history(l, inside, view.DeviceName, () => {
         filePage = undefined;

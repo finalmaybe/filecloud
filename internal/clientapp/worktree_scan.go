@@ -1,7 +1,7 @@
 package clientapp
 
 import (
-	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -106,6 +106,7 @@ type scannedPathState struct {
 }
 
 type scanSession struct {
+	ctx         context.Context
 	blockBuffer []byte
 	config      worktreeScanConfig
 	filter      syncPathFilter
@@ -126,6 +127,13 @@ func scanWorktreeIgnoring(root *openedWorktree, ignoredRootNames map[string]bool
 }
 
 func scanWorktreeWithConfig(root *openedWorktree, config worktreeScanConfig) (worktreeSnapshot, error) {
+	return scanWorktreeContext(context.Background(), root, config)
+}
+
+func scanWorktreeContext(ctx context.Context, root *openedWorktree, config worktreeScanConfig) (worktreeSnapshot, error) {
+	if err := ctx.Err(); err != nil {
+		return worktreeSnapshot{}, err
+	}
 	if err := root.validateIdentity(); err != nil {
 		return worktreeSnapshot{}, err
 	}
@@ -135,6 +143,7 @@ func scanWorktreeWithConfig(root *openedWorktree, config worktreeScanConfig) (wo
 	}
 	defer directory.Close()
 	session := scanSession{
+		ctx:      ctx,
 		config:   config,
 		filter:   newSyncPathFilter(config.ignore),
 		snapshot: worktreeSnapshot{blocks: make(map[string]blockSource)},
@@ -257,6 +266,9 @@ func (session *scanSession) enumerateDirectory(directory *os.File, relative stri
 	}
 	result := make([]listedEntry, 0, len(entries))
 	for _, name := range entries {
+		if err := session.ctx.Err(); err != nil {
+			return nil, err
+		}
 		if relative == "" && session.config.ignoredRootNames[name] {
 			continue
 		}
@@ -358,6 +370,9 @@ func (session *scanSession) scanRegularFile(file *os.File, path string) (string,
 		if err != nil {
 			return "", fmt.Errorf("inspect worktree file %q: %w", path, err)
 		}
+		if before.size > object.MaxFileSize {
+			return "", fmt.Errorf("file %q exceeds maximum size: %w", path, object.ErrPayloadTooLarge)
+		}
 		first, _, err := session.readFileBlocks(file, false)
 		if err != nil {
 			return "", fmt.Errorf("read worktree file %q: %w", path, err)
@@ -412,12 +427,18 @@ func (session *scanSession) readFileBlocks(file *os.File, keepSources bool) ([]s
 	}
 	buffer := session.blockBuffer
 	for offset := int64(0); ; offset += object.MaxBlockSize {
+		if err := session.ctx.Err(); err != nil {
+			return nil, nil, err
+		}
 		count, err := io.ReadFull(file, buffer)
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) {
 			return nil, nil, err
+		}
+		if offset+int64(count) > object.MaxFileSize {
+			return nil, nil, object.ErrPayloadTooLarge
 		}
 		blocks = append(blocks, object.ID(buffer[:count]))
 		if keepSources {
@@ -459,6 +480,9 @@ func (session *scanSession) validateDirectory(directory *os.File, relative strin
 		return &unstableWorktreeError{relative, "directory entries changed before final validation"}
 	}
 	for _, entry := range actual {
+		if err := session.ctx.Err(); err != nil {
+			return err
+		}
 		path := joinScanPath(relative, entry.name)
 		if err := session.runFault("before-open", path, 1); err != nil {
 			return fmt.Errorf("open worktree path %q during final validation: %w", path, err)
@@ -593,16 +617,11 @@ func canonicalFile(path string, size int64, blocks []string) ([]byte, string, er
 }
 
 func canonicalDirectory(relative string, values []scanEntry) ([]byte, string, error) {
-	var input bytes.Buffer
-	input.WriteString(`{"Entries":[`)
-	for index, entry := range values {
-		if index > 0 {
-			input.WriteByte(',')
-		}
-		fmt.Fprintf(&input, `{"Id":%q,"ModifiedAt":%q,"Name":%q,"Type":%q}`, entry.id, entry.modified, entry.name, entry.kind)
+	dir := object.Directory{Entries: make([]object.DirectoryEntry, len(values))}
+	for i, entry := range values {
+		dir.Entries[i] = object.DirectoryEntry{Name: entry.name, Type: entry.kind, ID: entry.id, ModifiedAt: entry.modified}
 	}
-	input.WriteString(`],"Type":"Directory","Version":1}`)
-	data, id, err := object.Canonicalize("directories", input.Bytes())
+	data, id, err := object.Canonicalize("directories", dir.Bytes())
 	if err != nil {
 		return nil, "", fmt.Errorf("invalid worktree directory %q: %w", relative, err)
 	}
@@ -631,14 +650,14 @@ func openScannableAt(directory *os.File, name, path string) (*os.File, os.FileIn
 }
 
 func scanRegularFile(file *os.File, path string, _ os.FileInfo, snapshot *worktreeSnapshot) (string, error) {
-	session := scanSession{snapshot: *snapshot, paths: make(map[string]scannedPathState)}
+	session := scanSession{ctx: context.Background(), snapshot: *snapshot, paths: make(map[string]scannedPathState)}
 	id, err := session.scanRegularFile(file, path)
 	*snapshot = session.snapshot
 	return id, err
 }
 
 func scanDirectory(directory *os.File, relative string, snapshot *worktreeSnapshot) (string, error) {
-	session := scanSession{snapshot: *snapshot, paths: make(map[string]scannedPathState),
+	session := scanSession{ctx: context.Background(), snapshot: *snapshot, paths: make(map[string]scannedPathState),
 		directories: make(map[string][]listedEntry), warned: make(map[string]bool)}
 	id, err := session.scanDirectory(directory, relative)
 	*snapshot = session.snapshot

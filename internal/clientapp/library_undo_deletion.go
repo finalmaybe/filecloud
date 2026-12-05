@@ -130,17 +130,24 @@ func (s *_lockedBoundWorktreeSession) undoDeletion(ctx context.Context, options 
 	if err := recoverFSActions(ctx, s.db, options.worktree, s.root, s.config.fsActionFault); err != nil {
 		return err
 	}
-	var createdDirs []checkoutPath
+	touchedDirs := make(map[string]bool)
 	for _, target := range targets {
-		createdDir, err := s.restoreDeletionPath(ctx, options, target)
+		installed, err := s.restoreDeletionPath(ctx, options, target)
 		if err != nil {
 			return fmt.Errorf("restore %q: %w", target.path, err)
 		}
-		if createdDir {
-			createdDirs = append(createdDirs, target)
+		if installed {
+			parent, _ := splitFSActionPath(target.path)
+			touchedDirs[parent] = true
+			if target.kind == "Directory" {
+				touchedDirs[target.path] = true
+			}
 		}
 	}
-	for _, dir := range slices.Backward(createdDirs) {
+	for _, dir := range slices.Backward(targets) {
+		if !touchedDirs[dir.path] {
+			continue
+		}
 		if err := setCheckoutMtime(ctx, s.db, options, dir, s.config); err != nil {
 			return err
 		}
@@ -306,7 +313,7 @@ func (s *_lockedBoundWorktreeSession) restoreDeletionPath(ctx context.Context, o
 			}
 			completed, err := checkoutPathCompleted(ctx, s.db, options.worktree, v.path)
 			if err != nil || completed {
-				return false, err
+				return completed, err
 			}
 			if uint64(stat.Dev) != dev || stat.Ino != ino {
 				return false, errUndoOccupied
@@ -318,5 +325,5 @@ func (s *_lockedBoundWorktreeSession) restoreDeletionPath(ctx context.Context, o
 	if v.kind == "Directory" {
 		return true, installCheckoutDirectory(ctx, s.db, options, v, s.config)
 	}
-	return false, installCheckoutFile(ctx, s.db, options, v, s.config, nil)
+	return true, installCheckoutFile(ctx, s.db, options, v, s.config, nil)
 }

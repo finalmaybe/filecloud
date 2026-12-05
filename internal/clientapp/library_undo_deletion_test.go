@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestUndoDeletionDoesNotReplaceOccupiedPath(t *testing.T) {
@@ -46,6 +47,43 @@ func TestUndoDeletionDoesNotReplaceOccupiedPath(t *testing.T) {
 	}
 	if got := readTestBinding(t, s.clientDir, s.worktree); got.SyncBase != s.binding.SyncBase {
 		t.Fatal("unmodified restored file generated a new publication")
+	}
+}
+
+func TestUndoDeletionRestoresParentTimeWithoutPublishing(t *testing.T) {
+	s := newImportedBinding(t)
+	parent := filepath.Join(s.worktree, "folder")
+	if err := os.Mkdir(parent, 0700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(parent, "note")
+	if err := os.WriteFile(file, []byte("note"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	stamp := time.Unix(1600000000, 0)
+	if err := os.Chtimes(parent, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	if err := syncTestWorktree(t, s.clientDir, s.worktree); err != nil {
+		t.Fatal(err)
+	}
+	head := restoreTestHead(t, s)
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	var pending *deleteConfirmationRequiredError
+	if err := syncTestWorktree(t, s.clientDir, s.worktree); !errors.As(err, &pending) {
+		t.Fatal(err)
+	}
+	args := []string{"library", "undo-deletion", "--client-dir", s.clientDir, "--worktree", s.worktree, "--candidate", pending.candidate[:12]}
+	if err := runTest(t.Context(), args, nil, io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if err := syncTestWorktree(t, s.clientDir, s.worktree); err != nil {
+		t.Fatal(err)
+	}
+	if restoreTestHead(t, s) != head {
+		t.Fatal("undo changed the snapshot of the containing directory")
 	}
 }
 

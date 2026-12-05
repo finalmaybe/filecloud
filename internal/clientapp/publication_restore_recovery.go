@@ -68,7 +68,7 @@ func (r _restorePublicationRound) classifyHead(ctx context.Context, head remoteH
 	case pending.CandidateCommit:
 		return _restoreHeadCandidate, nil
 	}
-	published, err := _remoteCommitDescendsFrom(ctx, r.options, *head.CommitID, pending.CandidateCommit, r.binding.UserID, r.budget)
+	published, err := remoteHistoryContains(ctx, r.options, *head.CommitID, pending.CandidateCommit, pending.ExpectedHead, r.binding.UserID, r.budget)
 	if err != nil {
 		return 0, err
 	}

@@ -312,7 +312,15 @@ func savePendingCheckout(ctx context.Context, db *sql.DB, value pendingCheckout)
 	if _, err := _decodeConflictPromotions(value.ConflictPromotions); err != nil {
 		return fmt.Errorf("save pending checkout conflict provenance: %w", err)
 	}
-	_, err := db.ExecContext(ctx, `INSERT INTO pending_checkouts(server_url, library_id, worktree, user_id, device_id,
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := checkWorktreeOverlap(ctx, tx, value.Worktree); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO pending_checkouts(server_url, library_id, worktree, user_id, device_id,
 		target_commit, target_root, head_etag, apply_state, conflict_promotions, rollback_root_mtime_ns, rollback_root_mtime_valid)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, value.ServerURL, value.LibraryID, value.Worktree, value.UserID, value.DeviceID,
 		value.TargetCommit, value.TargetRoot, value.HeadETag, state, value.ConflictPromotions,
@@ -320,7 +328,7 @@ func savePendingCheckout(ctx context.Context, db *sql.DB, value pendingCheckout)
 	if err != nil {
 		return fmt.Errorf("save pending checkout: %w", err)
 	}
-	return nil
+	return tx.Commit()
 }
 
 func runInitialCheckout(ctx context.Context, db *sql.DB, options bindOptions, owner string, pending *pendingCheckout, stdout io.Writer, config libraryClientConfig) error {
@@ -371,7 +379,7 @@ func runInitialCheckout(ctx context.Context, db *sql.DB, options bindOptions, ow
 	if err := materializeCheckout(ctx, db, options, paths, config); err != nil {
 		return err
 	}
-	if _, err := verifyCheckoutView(options, pending.TargetRoot, paths); err != nil {
+	if _, err := verifyCheckoutView(ctx, options, pending.TargetRoot, paths); err != nil {
 		return fmt.Errorf("verify checked out tree: %w", err)
 	}
 	if config.beforeFinalize != nil {
@@ -379,7 +387,7 @@ func runInitialCheckout(ctx context.Context, db *sql.DB, options bindOptions, ow
 			return fmt.Errorf("finalize checkout: %w", err)
 		}
 	}
-	if _, err := verifyCheckoutView(options, pending.TargetRoot, paths); err != nil {
+	if _, err := verifyCheckoutView(ctx, options, pending.TargetRoot, paths); err != nil {
 		return fmt.Errorf("verify checked out tree: %w", err)
 	}
 	if err := finalizeCheckout(ctx, db, options, *pending, config, omittedForIndex(omitted, options.scanConfig)); err != nil {

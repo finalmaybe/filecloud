@@ -302,11 +302,12 @@ func (planner *restorePlanner) applyPath(current, source restorePlanNode, parts 
 	if !source.present || source.kind != "Directory" {
 		return restorePlanNode{}, _errRestoreSourcePathNotFound
 	}
-	if !current.present {
-		return planner.buildMissingPath(source, parts, index, path, root)
-	}
-	if current.kind != source.kind {
-		return planner.replaceNode(current, source, path, root)
+	if !current.present || current.kind != source.kind {
+		// This is an ancestor, not the selected path. Rebuild only the branch leading to it.
+		if current.present {
+			planner.recordTypeReplacement(path)
+		}
+		return planner.buildMissingPath(source, parts, index, path)
 	}
 	currentDirectory, err := planner.loadDirectory(current.id)
 	if err != nil {
@@ -372,7 +373,7 @@ func (planner *restorePlanner) applyPath(current, source restorePlanNode, parts 
 	return result, nil
 }
 
-func (planner *restorePlanner) buildMissingPath(source restorePlanNode, parts []string, index int, path string, root bool) (restorePlanNode, error) {
+func (planner *restorePlanner) buildMissingPath(source restorePlanNode, parts []string, index int, path string) (restorePlanNode, error) {
 	if !source.present || source.kind != "Directory" {
 		return restorePlanNode{}, _errRestoreSourcePathNotFound
 	}
@@ -398,7 +399,7 @@ func (planner *restorePlanner) buildMissingPath(source restorePlanNode, parts []
 			id: sourceEntry.ID, mtime: sourceEntry.ModifiedAt}, childPath, false)
 	} else {
 		child, err = planner.buildMissingPath(restorePlanNode{present: true, kind: sourceEntry.Type,
-			id: sourceEntry.ID, mtime: sourceEntry.ModifiedAt}, parts, index+1, childPath, false)
+			id: sourceEntry.ID, mtime: sourceEntry.ModifiedAt}, parts, index+1, childPath)
 	}
 	if err != nil {
 		return restorePlanNode{}, err
@@ -412,14 +413,8 @@ func (planner *restorePlanner) buildMissingPath(source restorePlanNode, parts []
 		return restorePlanNode{}, err
 	}
 	planner.recordSynthesizedDirectory(id, data, "", source.id)
-	result := restorePlanNode{present: true, kind: "Directory", id: id, mtime: source.mtime}
-	if root {
-		result.mtime = ""
-	}
-	if !root {
-		planner.recordCreated(path)
-	}
-	return result, nil
+	planner.recordCreated(path)
+	return restorePlanNode{present: true, kind: "Directory", id: id, mtime: source.mtime}, nil
 }
 
 func (planner *restorePlanner) mergeNode(current, source restorePlanNode, path string, root bool) (restorePlanNode, error) {

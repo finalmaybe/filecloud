@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/mingming-cn/filecloud/internal/cliconfig"
+	"golang.org/x/text/unicode/norm"
 )
 
 const _maximumLibraryPageSize = 500
@@ -193,7 +194,7 @@ func validateLibraryCommandEnvelope(data []byte, expectedID, expectedName string
 		return errors.New("missing success envelope")
 	}
 	if envelope.Library.LibraryID != expectedID || envelope.Library.Name == "" || envelope.Library.ETag == "" ||
-		(expectedName != "" && envelope.Library.Name != expectedName) {
+		(expectedName != "" && envelope.Library.Name != norm.NFC.String(expectedName)) {
 		return errors.New("invalid library payload")
 	}
 	return nil

@@ -113,22 +113,46 @@ func (q *request) propfind(w http.ResponseWriter) error {
 	}
 	mode := "allprop"
 	var requested []element
+	var included map[xml.Name]bool
 	if body.XMLName.Local != "" {
-		if !body.named("propfind") || len(body.Children) != 1 {
+		if !body.named("propfind") || len(body.Children) < 1 || len(body.Children) > 2 {
 			return failure(400)
 		}
 		selector := body.Children[0]
+		if len(body.Children) == 2 {
+			include := body.Children[1]
+			if selector.named("include") {
+				selector, include = include, selector
+			}
+			if !selector.named("allprop") || !include.named("include") {
+				return failure(400)
+			}
+			included = make(map[xml.Name]bool)
+			for _, prop := range include.Children {
+				if !included[prop.XMLName] {
+					requested = append(requested, prop)
+					included[prop.XMLName] = true
+				}
+			}
+		}
 		switch {
 		case selector.named("prop"), selector.named("allprop"), selector.named("propname"):
 			mode = selector.XMLName.Local
-			requested = selector.Children
+			if mode == "prop" {
+				requested = selector.Children
+			} else if len(selector.Children) != 0 {
+				return failure(400)
+			}
 		default:
 			return failure(400)
 		}
 	}
 	if mode != "prop" {
 		for _, n := range propertyNames {
-			requested = append(requested, dav(n, ""))
+			prop := dav(n, "")
+			if !included[prop.XMLName] {
+				requested = append(requested, prop)
+			}
 		}
 	}
 	if len(requested) > 64 {
@@ -164,7 +188,7 @@ func (q *request) propfind(w http.ResponseWriter) error {
 		return err
 	}
 	emit := func(p string, e object.DirectoryEntry) error {
-		row, err := q.properties(p, e, mode, requested)
+		row, err := q.properties(p, e, mode, requested, included)
 		if err != nil {
 			return err
 		}
@@ -215,7 +239,7 @@ func (q *request) propfind(w http.ResponseWriter) error {
 	_, _ = out.WriteTo(w)
 	return nil
 }
-func (q *request) properties(p string, e object.DirectoryEntry, mode string, requested []element) (element, error) {
+func (q *request) properties(p string, e object.DirectoryEntry, mode string, requested []element, included map[xml.Name]bool) (element, error) {
 	var good, bad []element
 	for _, r := range requested {
 		v := element{XMLName: r.XMLName}
@@ -277,7 +301,7 @@ func (q *request) properties(p string, e object.DirectoryEntry, mode string, req
 				v.Children = nil
 			}
 			good = append(good, v)
-		} else if mode == "prop" {
+		} else if mode == "prop" || included[r.XMLName] {
 			bad = append(bad, v)
 		}
 	}

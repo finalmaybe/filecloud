@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -241,7 +242,7 @@ func runLibraryCommand(ctx context.Context, args, prefix []string, stdin io.Read
 		defer clear(options.token)
 		return bindLibrary(ctx, options, stdout, config)
 	case "check-directory":
-		return checkBindingDirectory(leafArgs, stdout, stderr, config.checkFilesystem)
+		return checkBindingDirectory(ctx, leafArgs, stdout, stderr, config.checkFilesystem)
 	case "bindings":
 		return runLibraryBindings(ctx, leafArgs, stdout, stderr)
 	case "status":
@@ -331,7 +332,7 @@ func parseLibraryBind(ctx context.Context, args []string, stdin io.Reader, stder
 			}
 		}
 	} else if *importLocal {
-		if _, err := scanWorktreeWithConfig(worktreeRoot, scanConfig); err != nil {
+		if _, err := scanWorktreeContext(ctx, worktreeRoot, scanConfig); err != nil {
 			clear(token)
 			return bindOptions{}, errors.Join(err, worktreeRoot.Close())
 		}
@@ -472,7 +473,7 @@ func bindLibrary(ctx context.Context, options bindOptions, stdout io.Writer, con
 					return fmt.Errorf("prepare Head publication: %w", err)
 				}
 			}
-			if _, err := rescanRoot(options, snapshot.root); err != nil {
+			if _, err := rescanRoot(ctx, options, snapshot.root); err != nil {
 				return err
 			}
 			_, _, initializationError = updateRemoteHead(ctx, options.base, options.libraryID, options.token, intent.ExpectedETag, intent.CandidateCommit)
@@ -507,7 +508,7 @@ func bindLibrary(ctx context.Context, options bindOptions, stdout io.Writer, con
 	if head.CommitID == nil || len(commit.Parents) != 1 || *head.CommitID != commit.Parents[0] || head.ETag != intent.ExpectedETag {
 		return errors.New("library Head changed during local import; merge is not supported yet")
 	}
-	snapshot, err = rescanRoot(options, intent.CandidateRoot)
+	snapshot, err = rescanRoot(ctx, options, intent.CandidateRoot)
 	if err != nil {
 		return err
 	}
@@ -522,7 +523,7 @@ func bindLibrary(ctx context.Context, options bindOptions, stdout io.Writer, con
 			return fmt.Errorf("prepare Head publication: %w", err)
 		}
 	}
-	if _, err := rescanRoot(options, intent.CandidateRoot); err != nil {
+	if _, err := rescanRoot(ctx, options, intent.CandidateRoot); err != nil {
 		return err
 	}
 	_, _, publishErr := updateRemoteHead(ctx, options.base, options.libraryID, options.token, intent.ExpectedETag, intent.CandidateCommit)
@@ -544,8 +545,8 @@ func canonicalEmptyDirectory() ([]byte, string, error) {
 	return data, root, nil
 }
 
-func rescanRoot(options bindOptions, expected string) (worktreeSnapshot, error) {
-	snapshot, err := scanSyncSnapshot(context.Background(), options, "")
+func rescanRoot(ctx context.Context, options bindOptions, expected string) (worktreeSnapshot, error) {
+	snapshot, err := scanSyncSnapshot(ctx, options, "")
 	if err != nil {
 		return worktreeSnapshot{}, fmt.Errorf("worktree changed during bind: %w", err)
 	}
@@ -666,7 +667,7 @@ func checkRemoteObjects(ctx context.Context, options bindOptions, references []c
 			return nil, fmt.Errorf("check remote objects: %w", err)
 		}
 		if status != http.StatusOK {
-			return nil, fmt.Errorf("check remote objects failed: server returned %s", http.StatusText(status))
+			return nil, remoteResponseError(fmt.Sprintf("check remote objects failed: server returned %s", http.StatusText(status)), status)
 		}
 		var response struct {
 			RetCode        *int
@@ -750,6 +751,9 @@ func preflightClientState(ctx context.Context, options bindOptions, owner, empty
 		if existing != nil || intent != nil {
 			return errors.New("folder already has a sync connection or pending bind")
 		}
+		if err := checkWorktreeOverlap(ctx, db, options.worktree); err != nil {
+			return err
+		}
 		var pending int
 		if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pending_checkouts WHERE worktree=? OR (server_url=? AND library_id=?))`, options.worktree, options.serverURL, options.libraryID).Scan(&pending); err != nil {
 			return err
@@ -785,7 +789,7 @@ func finalizeInitialWinner(ctx context.Context, db *sql.DB, options bindOptions,
 	if head.CommitID == nil {
 		return errors.New("library Head remained empty after initialization")
 	}
-	if _, err := rescanRoot(options, intent.CandidateRoot); err != nil {
+	if _, err := rescanRoot(ctx, options, intent.CandidateRoot); err != nil {
 		return err
 	}
 	if config.beforeFinalize != nil {
@@ -793,7 +797,7 @@ func finalizeInitialWinner(ctx context.Context, db *sql.DB, options bindOptions,
 			return fmt.Errorf("finalize binding: %w", err)
 		}
 	}
-	snapshot, err := rescanRoot(options, intent.CandidateRoot)
+	snapshot, err := rescanRoot(ctx, options, intent.CandidateRoot)
 	if err != nil {
 		return err
 	}
@@ -815,7 +819,7 @@ func finalizeImportedBinding(ctx context.Context, db *sql.DB, options bindOption
 	if err != nil || commit.Root != intent.CandidateRoot || commit.AuthorUserID != intent.UserID || commit.DeviceID != intent.DeviceID {
 		return errors.New("pending bind intent is corrupt")
 	}
-	if snapshot, err = rescanRoot(options, intent.CandidateRoot); err != nil {
+	if snapshot, err = rescanRoot(ctx, options, intent.CandidateRoot); err != nil {
 		return err
 	}
 	if config.beforeFinalize != nil {
@@ -823,7 +827,7 @@ func finalizeImportedBinding(ctx context.Context, db *sql.DB, options bindOption
 			return fmt.Errorf("finalize binding: %w", err)
 		}
 	}
-	if snapshot, err = rescanRoot(options, intent.CandidateRoot); err != nil {
+	if snapshot, err = rescanRoot(ctx, options, intent.CandidateRoot); err != nil {
 		return err
 	}
 	binding := clientBinding{ServerURL: options.serverURL, LibraryID: options.libraryID, Worktree: options.worktree,
@@ -2996,10 +3000,54 @@ func verifyBindIntent(intent bindIntent, options bindOptions, owner, emptyRoot s
 	return nil
 }
 
+// A worktree is claimed as soon as initial publication or checkout begins, not
+// just when the binding is finalized. Check under the same write transaction.
+func checkWorktreeOverlap(ctx context.Context, db clientSchemaQuerier, worktree string) error {
+	rows, err := db.QueryContext(ctx, `SELECT worktree FROM bindings UNION SELECT worktree FROM bind_intents UNION SELECT worktree FROM pending_checkouts`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var other string
+		if err := rows.Scan(&other); err != nil {
+			return err
+		}
+		if other != worktree && (worktreeContains(other, worktree) || worktreeContains(worktree, other)) {
+			return errWorktreeOverlap
+		}
+	}
+	return rows.Err()
+}
+
+var errWorktreeOverlap = errors.New("worktree overlaps another bound or pending worktree; use separate directories")
+
+func worktreeContains(parent, child string) bool {
+	if pathWithin(parent, child) {
+		return true
+	}
+	if runtime.GOOS != "darwin" {
+		return false
+	}
+	// APFS may resolve different case or Unicode spellings to the same directory.
+	p, err := os.Stat(parent)
+	if err != nil {
+		return false
+	}
+	for strings.Count(child, "/") > strings.Count(parent, "/") {
+		child = filepath.Dir(child)
+	}
+	c, err := os.Stat(child)
+	return err == nil && os.SameFile(p, c)
+}
+
 func saveBindIntent(ctx context.Context, db *sql.DB, intent bindIntent) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin bind intent transaction: %w", err)
+	}
+	if err := checkWorktreeOverlap(ctx, tx, intent.Worktree); err != nil {
+		return errors.Join(err, tx.Rollback())
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO bind_intents(server_url, library_id, worktree, user_id, device_id,
 		expected_etag, candidate_commit, candidate_root, candidate_data, import_local) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -3031,6 +3079,9 @@ func finalizeBinding(ctx context.Context, db *sql.DB, binding clientBinding, acc
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin binding transaction: %w", err)
+	}
+	if err := checkWorktreeOverlap(ctx, tx, binding.Worktree); err != nil {
+		return errors.Join(err, tx.Rollback())
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO bindings(server_url, library_id, worktree, user_id, device_id,
 		sync_base_commit, sync_base_root, head_etag, access_token) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,

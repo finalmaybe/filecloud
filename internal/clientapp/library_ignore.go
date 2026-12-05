@@ -105,7 +105,7 @@ func syncPathAncestors(paths map[string]bool) map[string]bool {
 // scanSyncSnapshot constructs a complete candidate tree, not the filtered view on disk.
 // Excluded remote entries are inherited by object ID; their bytes never come from disk.
 func scanSyncSnapshot(ctx context.Context, options bindOptions, baseRoot string) (worktreeSnapshot, error) {
-	snapshot, err := scanWorktreeWithConfig(options.worktreeRoot, options.scanConfig)
+	snapshot, err := scanWorktreeContext(ctx, options.worktreeRoot, options.scanConfig)
 	if err != nil || (!options.scanConfig.ignore.Active() && len(options.scanConfig.ignoreIndex) == 0) {
 		return snapshot, err
 	}

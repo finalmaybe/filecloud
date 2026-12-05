@@ -38,8 +38,11 @@ func (c *Catalog) registerDesktopOperations(mux *http.ServeMux) {
 
 func (c *Catalog) snapshotContent(w http.ResponseWriter, r *http.Request) {
 	owner, _ := auth.UserID(r.Context())
+	lib := r.PathValue("LibraryId")
+	done := c.core.store.UseLibrary(owner, lib)
+	defer done()
 	q := r.URL.Query()
-	file, err := c.OpenSnapshotFile(r.Context(), owner, VersionTarget{LibraryID: r.PathValue("LibraryId"), CommitID: q.Get("CommitId"), Path: q.Get("Path")})
+	file, err := c.OpenSnapshotFile(r.Context(), owner, VersionTarget{LibraryID: lib, CommitID: q.Get("CommitId"), Path: q.Get("Path")})
 	if err != nil {
 		c.core.writeBrowseError(w, err)
 		return

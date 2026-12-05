@@ -5,9 +5,12 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
+	"runtime"
+	"strings"
+
 	"github.com/mingming-cn/filecloud/internal/cliconfig"
 	"github.com/mingming-cn/filecloud/internal/object"
-	"io"
 )
 
 func runLibraryRestore(ctx context.Context, args []string, stdout, stderr io.Writer, config libraryClientConfig) error {
@@ -131,6 +134,22 @@ func writeRestoreNoOp(output io.Writer, source, path string) error {
 	return nil
 }
 
+// The printed hint targets POSIX shells or PowerShell on Windows.
+func shellPath(path string) string {
+	safe := "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/_-.:"
+	if runtime.GOOS == "windows" {
+		safe += `\`
+	}
+	if path != "" && strings.Trim(path, safe) == "" {
+		return path
+	}
+	if runtime.GOOS == "windows" {
+		// PowerShell also recognizes typographic single quotes as delimiters.
+		return "'" + strings.NewReplacer("'", "''", "‘", "'‘", "’", "'’", "‚", "'‚", "‛", "'‛").Replace(path) + "'"
+	}
+	return "'" + strings.ReplaceAll(path, "'", `'\''`) + "'"
+}
+
 func writeRestorePreview(output io.Writer, clientDir, worktree string, preview restorePreview) error {
 	if _, err := fmt.Fprintf(output, "source commit: %s\nsource path: %s\nexpected head: %s\ncandidate: %s\ncreated paths: %d\nupdated paths: %d\ntype replacements: %d\nremoved descendants by type replacement: %d\npreserved current-only paths: %d\nchanged paths:\n", preview.sourceCommit, preview.sourcePath, preview.expectedHead, preview.confirmationPrefix(), preview.createdCount, preview.updatedCount, preview.typeReplacementCount, preview.removedDescendantCount, preview.preservedCurrentOnlyCount); err != nil {
 		return fmt.Errorf("write restore preview: %w", err)
@@ -140,7 +159,7 @@ func writeRestorePreview(output io.Writer, clientDir, worktree string, preview r
 			return fmt.Errorf("write restore preview path: %w", err)
 		}
 	}
-	if _, err := fmt.Fprintf(output, "truncated: %t\nconfirm: filecloud-client library restore --client-dir %s --worktree %s --confirm %s\n", preview.truncated, clientDir, worktree, preview.confirmationPrefix()); err != nil {
+	if _, err := fmt.Fprintf(output, "truncated: %t\nconfirm: filecloud-client library restore --client-dir %s --worktree %s --confirm %s\n", preview.truncated, shellPath(clientDir), shellPath(worktree), preview.confirmationPrefix()); err != nil {
 		return fmt.Errorf("write restore confirmation: %w", err)
 	}
 	return nil

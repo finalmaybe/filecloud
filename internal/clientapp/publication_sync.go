@@ -102,15 +102,17 @@ func (r _syncPublicationRound) resume(ctx context.Context, snapshot worktreeSnap
 	if err := r.verifyPendingChain(ctx, pending); err != nil {
 		return _publicationOutcome{}, err
 	}
-	published, err := _remoteCommitDescendsFrom(ctx, r.options, *head.CommitID, pending.CandidateCommit, r.binding.UserID, r.budget)
-	if err != nil {
-		return _publicationOutcome{}, err
-	}
-	if published {
-		return r.settlePublished(ctx, snapshot, head, pending)
-	}
-	if *head.CommitID != pending.ExpectedHead && (snapshot.root == pending.CapturedRoot || !r.options.scanConfig.ignore.Active() && len(r.options.scanConfig.ignoreIndex) == 0) {
-		return r.requestReplan(pending, head), nil
+	if *head.CommitID != pending.ExpectedHead {
+		published, err := remoteHistoryContains(ctx, r.options, *head.CommitID, pending.CandidateCommit, pending.ExpectedHead, r.binding.UserID, r.budget)
+		if err != nil {
+			return _publicationOutcome{}, err
+		}
+		if published {
+			return r.settlePublished(ctx, snapshot, head, pending)
+		}
+		if snapshot.root == pending.CapturedRoot {
+			return r.requestReplan(pending, head), nil
+		}
 	}
 	if *head.CommitID == pending.ExpectedHead && head.ETag != pending.ExpectedETag {
 		if err := refreshPendingETag(ctx, r.db, r.binding.Worktree, &pending, head.ETag); err != nil {

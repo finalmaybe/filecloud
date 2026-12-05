@@ -42,6 +42,7 @@ export function files(
     detail = listPane.closest(".detail-host")!;
   let grid = false;
   let pageObserver: IntersectionObserver | undefined;
+  let refreshCurrent: () => Promise<void>;
   // The file tab is cached; stop observing only when its detail page is discarded.
   queueMicrotask(() => {
     const parent = detail.parentElement;
@@ -406,16 +407,28 @@ export function files(
         filterRows(results, term);
       }
     }
-    load(pane, async () => {
+    const firstPage = async () => {
       const d = await api.Files(l.ID, anchor, dir, 0);
       if (!isCurrentDirectory()) return;
       anchor = d.CommitId;
       pane.replaceChildren(header, results, pageEnd, pageStatus);
       appendEntries(d.Entries || [], d.NextOffset);
       observeNextPage();
-    });
+    };
+    let loading: Promise<void>;
+    load(pane, () => (loading = firstPage()));
+    refreshCurrent = async () => {
+      await loading;
+      try {
+        await refreshDirectory();
+      } catch (e) {
+        if (dir === "." || errorCode(e) !== "directory_missing") throw e;
+        if (isCurrentDirectory()) nav(".", "");
+      }
+    };
   };
   nav(".", "");
+  return () => refreshCurrent();
 }
 
 function fileHistory(

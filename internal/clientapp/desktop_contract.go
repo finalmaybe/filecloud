@@ -90,7 +90,7 @@ func checkServer(ctx context.Context, args []string, out, stderr io.Writer) erro
 	return json.NewEncoder(out).Encode(struct{}{})
 }
 
-func checkBindingDirectory(args []string, out, stderr io.Writer, checkFilesystem func(*os.File) error) error {
+func checkBindingDirectory(ctx context.Context, args []string, out, stderr io.Writer, checkFilesystem func(*os.File) error) error {
 	flags := cliconfig.NewFlagSet("library check-directory", stderr)
 	path := flags.String("worktree", "", "Local worktree directory")
 	files := registerLibrarySyncFiles(flags)
@@ -120,7 +120,7 @@ func checkBindingDirectory(args []string, out, stderr io.Writer, checkFilesystem
 		return err
 	}
 	if rules.Active() {
-		snapshot, err := scanSyncSnapshot(context.Background(), bindOptions{worktreeRoot: root, scanConfig: worktreeScanConfig{ignore: rules}}, "")
+		snapshot, err := scanSyncSnapshot(ctx, bindOptions{worktreeRoot: root, scanConfig: worktreeScanConfig{ignore: rules}}, "")
 		if err != nil {
 			return err
 		}
@@ -270,6 +270,8 @@ func syncErrorCode(err error) string {
 	var network net.Error
 	var transient *transientRemoteError
 	switch {
+	case errors.Is(err, errWorktreeOverlap):
+		return "worktree_overlap"
 	case errors.Is(err, errFSJournalRootChanged):
 		return "worktree_replaced"
 	case errors.Is(err, errBoundWorktreeMissing):

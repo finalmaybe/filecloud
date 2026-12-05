@@ -116,6 +116,19 @@ func TestReadWordBody(t *testing.T) {
 	}
 }
 
+func TestWordAlternateContentUsesFallbackOnce(t *testing.T) {
+	body := `<w:p><mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml"><mc:Choice Requires="w14"><w:r><w:t>extended</w:t></w:r></mc:Choice><mc:Fallback><w:r><w:t>portable</w:t></w:r></mc:Fallback></mc:AlternateContent><w:r><w:t> text</w:t></w:r></w:p>`
+	got := readPreview(t, Word, makeZIP(t, map[string]string{wordPart: wordXML(wordNamespace, body)}))
+	if got.Text != "portable text" {
+		t.Fatalf("alternate text = %q", got.Text)
+	}
+	body = strings.Replace(body, `Requires="w14"`, `Requires="w"`, 1)
+	got = readPreview(t, Word, makeZIP(t, map[string]string{wordPart: wordXML(wordNamespace, body)}))
+	if got.Text != "extended text" {
+		t.Fatalf("supported choice = %q", got.Text)
+	}
+}
+
 func TestReadWordEmptyAndBadBody(t *testing.T) {
 	for _, tc := range []struct{ name, xml, notice string }{
 		{"empty body", wordXML(wordNamespace, `<w:p/>`), "没有可预览的正文"},

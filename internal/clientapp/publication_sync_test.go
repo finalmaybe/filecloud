@@ -74,6 +74,9 @@ func TestPublicationLifecycleSyncConfirmsAndResumesOnlyMissingUploads(t *testing
 	}
 
 	resume := _resumePublicationRequest{round: start.round}
+	// The expected Head has not moved: confirming must not consume any ancestry budget.
+	resume.round.budget = _newReplayBudget()
+	resume.round.budget.commitLimit = 0
 	resume.round.confirmDeleteSet, resume.round.confirmDelete = true, id
 	if _, err := advanceTestPublication(t, session, resume); !errors.Is(err, _errWrongDeletePrefix) {
 		t.Fatalf("full-length confirmation: %v", err)
@@ -106,6 +109,32 @@ func TestPublicationLifecycleSyncConfirmsAndResumesOnlyMissingUploads(t *testing
 			outcome.Kind(), err, snapshotPUTs.Load(), commitPUTs.Load(), headPUTs.Load())
 	}
 	assertTestSyncPublicationFinalized(t, state, id)
+}
+
+func TestChangedWorktreeAndHeadRetireUnpublishedDeletion(t *testing.T) {
+	_, aDir, aTree, bDir, bTree, _ := newTrackedSyncPair(t, 1)
+	if err := os.Remove(filepath.Join(bTree, "tracked-000")); err != nil {
+		t.Fatal(err)
+	}
+	var old, next *deleteConfirmationRequiredError
+	if err := syncTestWorktree(t, bDir, bTree); !errors.As(err, &old) {
+		t.Fatal(err)
+	}
+	for _, path := range []string{filepath.Join(aTree, "remote.txt"), filepath.Join(bTree, "local.txt")} {
+		if err := os.WriteFile(path, []byte("new"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := syncTestWorktree(t, aDir, aTree); err != nil {
+		t.Fatal(err)
+	}
+	var stale staleSyncCandidate
+	if err := syncTestWorktree(t, bDir, bTree); !errors.As(err, &stale) {
+		t.Fatalf("stale candidate: %v", err)
+	}
+	if err := syncTestWorktree(t, bDir, bTree); !errors.As(err, &next) || next.candidate == old.candidate {
+		t.Fatalf("expected a new confirmation: %v", err)
+	}
 }
 
 func TestPublicationLifecycleSyncReconcilesCASWithAuthoritativeHead(t *testing.T) {

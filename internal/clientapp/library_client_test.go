@@ -867,6 +867,40 @@ func TestWritableClientTransactionsReserveWriteLockAtBegin(t *testing.T) {
 	}
 }
 
+func TestLibraryBindRejectsOverlappingWorktrees(t *testing.T) {
+	for _, childFirst := range []bool{false, true} {
+		t.Run(fmt.Sprintf("childFirst=%t", childFirst), func(t *testing.T) {
+			env := newLibraryCLIEnvironment(t, libraryapi.Config{})
+			const second = "22222222-3333-4444-8555-666666666666"
+			if _, _, err := env.store.CreateLibrary(t.Context(), storage.Library{ID: second, OwnerUserID: testClientUserID, Name: "Second"}, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			dir, parent := newClientPaths(t)
+			child := filepath.Join(parent, "child")
+			if err := os.Mkdir(child, 0700); err != nil {
+				t.Fatal(err)
+			}
+			first, next := parent, child
+			if childFirst {
+				first, next = child, parent
+			}
+			bind := func(id, worktree string) error {
+				return runTest(t.Context(), append(bindArgs(dir, env.server.URL, id, worktree, testClientDeviceID), "--import-local"), strings.NewReader(env.token+"\n"), io.Discard, io.Discard)
+			}
+			if err := bind(testClientLibraryID, first); err != nil {
+				t.Fatal(err)
+			}
+			if err := bind(second, next); err == nil || !strings.Contains(err.Error(), "overlap") {
+				t.Fatalf("second bind: %v", err)
+			}
+			lib, err := env.store.GetLibrary(t.Context(), testClientUserID, second)
+			if err != nil || lib.HeadCommitID != nil {
+				t.Fatalf("overlapping bind changed Head: %v, %v", lib.HeadCommitID, err)
+			}
+		})
+	}
+}
+
 func TestLibraryBindUnrelatedBindingsRunInParallel(t *testing.T) {
 	environment := newLibraryCLIEnvironment(t, libraryapi.Config{})
 	otherLibraryID := "22222222-3333-4444-8555-666666666666"

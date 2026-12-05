@@ -3,12 +3,70 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
+
+type downloadTransport func(*http.Request) (*http.Response, error)
+
+func (f downloadTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestDownloadTimesOutOnlyWhenIdle(t *testing.T) {
+	for _, stall := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stall=%t", stall), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				dest := filepath.Join(t.TempDir(), "saved.txt")
+				must(t, os.WriteFile(dest, []byte("original"), 0600))
+				s := &Workspace{active: account{Server: "https://example.invalid", UserID: "owner"}, token: "test", data: profile{Names: map[string]string{"lib": "Library"}}, saveFile: func(string) (string, error) { return dest, nil }}
+				s.publish()
+				previous := desktopHTTP
+				defer func() { desktopHTTP = previous }()
+				desktopHTTP = &http.Client{Timeout: desktopRequestTimeout, Transport: downloadTransport(func(req *http.Request) (*http.Response, error) {
+					r, w := io.Pipe()
+					go func() {
+						defer w.Close()
+						for i := range 4 {
+							delay := desktopRequestTimeout / 2
+							if stall && i == 2 {
+								delay = desktopRequestTimeout * 2
+							}
+							select {
+							case <-req.Context().Done():
+								_ = w.CloseWithError(req.Context().Err())
+								return
+							case <-time.After(delay):
+							}
+							if _, err := io.WriteString(w, "x"); err != nil {
+								return
+							}
+						}
+					}()
+					return &http.Response{StatusCode: 200, Body: r, Header: make(http.Header)}, nil
+				})}
+				err := s.DownloadFile("lib", "head", "note.txt")
+				if (err != nil) != stall {
+					t.Fatalf("download: %v", err)
+				}
+				got, err := os.ReadFile(dest)
+				must(t, err)
+				want := "xxxx"
+				if stall {
+					want = "original"
+				}
+				if string(got) != want {
+					t.Fatalf("destination = %q, want %q", got, want)
+				}
+			})
+		})
+	}
+}
 
 func TestCatalogReadsDuringSync(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

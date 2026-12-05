@@ -212,6 +212,9 @@ func openLockedBoundWorktreeSession(ctx context.Context, clientDir, worktree str
 	if err := initializeClientSchema(ctx, db); err != nil {
 		return nil, err
 	}
+	if err := checkWorktreeOverlap(ctx, db, canonicalWorktree); err != nil {
+		return nil, err
+	}
 	binding, token, err := readLockedSessionBinding(ctx, db, canonicalWorktree)
 	if err != nil {
 		return nil, err

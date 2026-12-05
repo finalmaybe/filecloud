@@ -81,7 +81,8 @@ func bindExistingFolder(ctx context.Context, options bindOptions, owner string, 
 				}
 				return false
 			})
-			if err := validateIgnoreCheckoutTargets(snapshot.ignored, snapshot.protectedDirectories(), remote); err != nil {
+			protected := snapshot.protectedDirectories()
+			if err := validateIgnoreCheckoutTargets(snapshot.ignored, protected, remote); err != nil {
 				return err
 			}
 			// Ignored remote entries may make the complete roots differ even when
@@ -93,7 +94,10 @@ func bindExistingFolder(ctx context.Context, options bindOptions, owner string, 
 			preview.Identical = len(local) == len(remote)
 			for _, path := range remote {
 				value := local[path.path]
-				preview.Identical = preview.Identical && value.kind == path.kind && (path.kind == "Directory" || value.id == path.id && value.mtime == path.mtime)
+				if value.kind != path.kind || (value.mtime != path.mtime && !protected[path.path]) || (path.kind == "File" && value.id != path.id) {
+					preview.Identical = false
+					break
+				}
 			}
 			if preview.Identical {
 				paths = append(paths, omittedForIndex(omitted, options.scanConfig)...)
@@ -124,7 +128,7 @@ func bindExistingFolder(ctx context.Context, options bindOptions, owner string, 
 	if options.previewMerge {
 		return json.NewEncoder(out).Encode(preview)
 	}
-	if _, err := rescanRoot(options, snapshot.root); err != nil {
+	if _, err := rescanRoot(ctx, options, snapshot.root); err != nil {
 		return staleSyncCandidate("folder changed; preview the merge again")
 	}
 	latest, err := getRemoteHead(ctx, options.base, options.libraryID, options.token)
