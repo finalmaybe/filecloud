@@ -4,7 +4,7 @@
   <button type="button" id="create-library" disabled class="action" commandfor="library-dialog" command="show-modal" aria-haspopup="dialog">{{template "icon" "plus"}}{{t "创建资料库"}}</button>
 </header>
 <noscript>{{t "请启用 JavaScript 以查看和创建资料库。"}}</noscript>
-<p id="list-status" role="status" hidden>{{t "正在读取资料库…"}}</p>
+<p id="list-status" role="status">{{t "正在读取资料库…"}}</p>
 <a href="/libraries" id="list-retry" hidden>{{t "重新打开资料库列表"}}</a>
 <table class="entry-table libraries" hidden>
   <caption class="sr">{{t "资料库索引"}}</caption>
@@ -26,7 +26,8 @@
 </template>
 {{template "info-dialog"}}
 {{template "filter-empty"}}
-<footer class="list-footer" hidden><span role="status">{{t "本页显示的资料库数："}}<b id="visible-count"></b></span><a class="inline" id="next-page" hidden>{{t "下一页"}}</a></footer>
+<footer class="list-footer" hidden><span role="status">{{t "当前显示的资料库数："}}<b id="visible-count"></b></span></footer>
+<div id="list-end"></div>
 <div class="empty" id="empty-libraries" hidden>{{template "icon" "folder"}}<h2>{{t "还没有资料库"}}</h2><p>{{t "点击「创建资料库」，为新资料库取个名字。"}}</p></div>
 <dialog class="panel library-dialog" id="library-dialog" aria-labelledby="create-title">
   <h2 id="create-title">{{t "创建资料库"}}</h2>
@@ -125,4 +126,4 @@
 </tr>
 {{end}}
 
-{{define "filter-empty"}}<p id="filter-empty" class="empty" hidden>{{t "本页没有匹配的条目。清除筛选可查看全部条目。"}}</p>{{end}}
+{{define "filter-empty"}}<p id="filter-empty" class="empty" hidden>{{t "没有匹配的条目。清除筛选可查看已显示的条目。"}}</p>{{end}}

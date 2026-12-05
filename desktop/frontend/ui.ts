@@ -2,6 +2,7 @@ export * as api from "./bindings/github.com/mingming-cn/filecloud/desktop/worksp
 export * as prefs from "./bindings/github.com/mingming-cn/filecloud/desktop/preferences.js";
 export type * from "./bindings/github.com/mingming-cn/filecloud/desktop/models.js";
 import type { LibraryView } from "./bindings/github.com/mingming-cn/filecloud/desktop/models.js";
+import { pageEnd } from "/page-end.js";
 import { fileExtension, fileIcon } from "/file-icon.js";
 import { Clipboard } from "/wails/runtime.js";
 
@@ -512,6 +513,7 @@ export const parentPath = (path: string) =>
   path.split("/").slice(0, -1).join("/") || ".";
 export const childPath = (dir: string, name: string) =>
   dir === "." ? name : `${dir}/${name}`;
+export const nextPage = (work: () => Promise<void>) => pageEnd(work, errorText);
 export function load(host: HTMLElement, work: () => Promise<void>) {
   host.replaceChildren(sub("正在读取…"));
   void work().catch((e) =>

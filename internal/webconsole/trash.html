@@ -3,9 +3,10 @@
   <a href="/libraries">{{t "我的资料库"}}</a><span aria-hidden="true">/</span>
   <a href="/libraries/{{.Data.LibraryID}}">{{.Data.LibraryName}}</a><span aria-hidden="true">/</span><h1>{{t "回收站"}}</h1>
 </div>{{if .Data.Entries}}<div class="trash-batch-tools" hidden>
-  <label title="{{t "Shift 连选，Ctrl 或 ⌘ 加选"}}"><input id="trash-select-all" type="checkbox"> {{t "全选本页"}}</label>
+  <label title="{{t "Shift 连选，Ctrl 或 ⌘ 加选"}}"><input id="trash-select-all" type="checkbox"> {{t "全选已显示项"}}</label>
   <button type="button" id="trash-restore-selected" aria-haspopup="dialog" aria-controls="trash-restore-dialog" disabled>{{tf "恢复所选（%d）" 0}}</button>
   <button type="button" id="trash-delete-selected" class="destructive" aria-haspopup="dialog" aria-controls="trash-delete-dialog" disabled>{{tf "永久删除所选（%d）" 0}}</button>
+  <span id="trash-limit" role="status" hidden>{{t "每次最多操作 100 项，请减少选择。"}}</span>
 </div>{{end}}</header>
 {{if .Message}}<p class="list-footer" role="status">{{.Message}}</p>{{end}}
 {{if .Data.Entries}}
@@ -67,7 +68,8 @@
     <div class="dialog-actions"><button type="button" autofocus>{{t "取消"}}</button><button type="submit" class="action destructive">{{t "确认永久删除"}}</button></div>
   </form>
 </dialog>
-<footer class="list-footer"><span role="status">{{t "本页显示的条目数："}}<b id="visible-count">{{len .Data.Entries}}</b></span>{{if .Data.Before}}<a class="inline" href="/libraries/{{.Data.LibraryID}}/trash">{{t "第一页"}}</a>{{end}}{{if .Data.Next}}<a class="inline" href="?before={{.Data.Next}}">{{t "下一页"}}</a>{{end}}</footer>
+<footer class="list-footer"><span role="status">{{t "当前显示的条目数："}}<b id="visible-count">{{len .Data.Entries}}</b></span>{{if .Data.Before}}<a class="inline" href="/libraries/{{.Data.LibraryID}}/trash">{{t "第一页"}}</a>{{end}}</footer>
+<div id="list-end" data-next-url="{{if .Data.Next}}?before={{.Data.Next}}{{end}}"></div>
 {{else}}<div class="empty">{{template "icon" "trash"}}<h2>{{if .Data.Before}}{{t "本页没有回收站条目。"}}{{else}}{{t "回收站为空。"}}{{end}}</h2>{{if .Data.Before}}<a class="inline" href="/libraries/{{.Data.LibraryID}}/trash">{{t "返回第一页"}}</a>{{end}}</div>{{end}}
 {{end}}
 

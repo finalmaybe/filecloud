@@ -2,12 +2,14 @@
 <header class="section-title"><h1>{{t "文件历史版本"}}</h1><p>{{.Path}}</p></header>
 <a class="inline" href="/libraries/{{.LibraryID}}?commit={{.Anchor}}&amp;path={{.Parent}}">{{t "返回文件列表"}}</a>
 <section class="panel version-standalone" data-api="/v1/libraries/{{.LibraryID}}/file-history" tabindex="-1">
+  <div class="version-page" tabindex="-1">
   {{if .Current}}{{template "current-version" .}}{{end}}
   {{if .Versions}}<ol class="version-list" aria-label="{{t "文件变更记录（从新到旧）"}}">{{range .Versions}}{{template "version-entry" (versionRow $ .)}}{{end}}</ol>{{end}}
   <div class="version-continuation">
     <p class="no-changes" {{if .Versions}}hidden{{end}}>{{t "这批记录中没有此文件的变更。"}}</p>
-    {{if .Next}}<a class="version-more tool-link" href="/libraries/{{.LibraryID}}/file-history?commit={{.Anchor}}&amp;path={{.Path}}&amp;cursor={{.Next}}">{{t "加载更早的记录"}}</a>{{else}}<p>{{t "已到最早记录"}}</p>{{end}}
-  </div>
+    {{if not .Next}}<p>{{t "已到最早记录"}}</p>{{end}}
+  </div></div>
+  <div id="list-end" data-next-url="{{if .Next}}/libraries/{{.LibraryID}}/file-history?commit={{.Anchor}}&amp;path={{.Path}}&amp;cursor={{.Next}}{{end}}"></div>
 </section>
 {{end}}
 
@@ -16,7 +18,7 @@
   <ol class="version-list" aria-label="{{t "文件变更记录（从新到旧）"}}"></ol>
   <div class="version-continuation">
     <p class="no-changes">{{t "这批记录中没有此文件的变更。"}}</p>
-    <a class="version-more tool-link">{{t "加载更早的记录"}}</a><p class="history-end">{{t "已到最早记录"}}</p>
+    <p class="history-end">{{t "已到最早记录"}}</p>
   </div>
 </div></template>
 <template id="current-version-template">{{template "current-version"}}</template>

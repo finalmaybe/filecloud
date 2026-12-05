@@ -120,6 +120,9 @@ main.explorer { padding-block: 0 32px; }
 .state { display: inline-block; padding: 2px 8px; border-radius: 12px; color: var(--ink); background: var(--line); font-size: 12px; white-space: nowrap; }
 .tool-link { width: fit-content; min-height: var(--control-height); color: var(--accent); }
 .tool-link:hover { text-decoration: underline; }
+list-page-end { display: block; position: relative; }
+/* The trigger reaches above the end even inside a nested scrolling sidebar. */
+.page-end-trigger { position: absolute; bottom: 0; left: 0; width: 1px; height: 240px; pointer-events: none; }
 .list-footer { min-height: 48px; color: var(--quiet); font-size: 12px; }
 .empty { display: grid; justify-items: center; gap: 8px; padding: 42px 16px; color: var(--quiet); text-align: center; }
 .empty h2 { color: var(--ink); font-size: 16px; }

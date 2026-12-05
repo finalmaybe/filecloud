@@ -16,6 +16,7 @@ import {
   search,
   filterRows,
   noMatch,
+  nextPage,
   tell,
   errorText,
   bytes,
@@ -248,6 +249,7 @@ async function fillSummaries(pane: HTMLElement, choose = false) {
     if (!pane.isConnected) return;
     const l = libraries().find((x) => x.ID === el.dataset.summary);
     if (!l) continue;
+    delete el.dataset.summary;
     try {
       const s = await stats(l);
       el.textContent = choose
@@ -418,16 +420,37 @@ function libraryMenu(
     caption,
   );
 }
+let catalogRequest: Promise<View | null> | undefined;
+function observeCatalog(container: HTMLElement, append: (items: LibraryView[]) => void) {
+  if (!view.More) return;
+  const known = new Set(libraries().map(l => l.ID));
+  const loadPage = async () => {
+    catalogRequest ??= api.Refresh(true).then(() => api.Snapshot()).finally(() => {
+      catalogRequest = undefined;
+    });
+    const snapshot = await catalogRequest;
+    if (!snapshot || !container.isConnected) return;
+    view = snapshot;
+    const added = libraries().filter(l => !known.has(l.ID));
+    for (const l of added) known.add(l.ID);
+    append(added);
+    if (view.More) container.append(nextPage(loadPage));
+  };
+  // A failed refresh also publishes a snapshot. Redrawing it must not retry in a loop.
+  if (view.CatalogFresh) container.append(nextPage(loadPage));
+  else {
+    const retry = btn("重试读取资料库", async () => { await loadPage(); retry.remove(); });
+    container.append(retry);
+  }
+}
 function libraryPage() {
-  const libs = libraries(),
-    bound = libs.filter((l) => l.Phase === "bound");
+  const libs = libraries();
+  const count = () => `${libraries().length} 个资料库 · ${libraries().filter(l => l.Phase === "bound").length} 个已连接到本机${view.More ? " · 已加载部分" : ""}`;
   const pane = n("section", "pane library-pane"),
     root = box("workspace", pane);
   const table = box("lib-table"),
-    visible = libs.filter(
-      (l) =>
-        libTab === "全部" || (libTab === "已连接") === (l.Phase === "bound"),
-    );
+    matchesTab = (l: LibraryView) => libTab === "全部" || (libTab === "已连接") === (l.Phase === "bound"),
+    visible = libs.filter(matchesTab);
   const select = (l: LibraryView) => {
     selected = l.ID;
     root.querySelector("aside")?.remove();
@@ -445,17 +468,19 @@ function libraryPage() {
         (l) =>
           rows.some((r) => r.dataset.library === l.ID) && l.ID === selected,
       ) || visible.find((l) => l.ID === rows[0]?.dataset.library);
-    if (l) select(l);
-    else root.querySelector("aside")?.remove();
+    if (l) {
+      if (selected !== l.ID || !root.querySelector("aside")) select(l);
+    } else root.querySelector("aside")?.remove();
   };
   const input = search("筛选资料库", term, (t) => {
     term = t;
+    end.hidden = !!term.trim() || libTab === "已连接";
     apply();
   });
   pane.append(
     heading(
       "资料库",
-      `${libs.length} 个资料库 · ${bound.length} 个已连接到本机${view.More ? " · 已加载部分" : ""}`,
+      count(),
       input,
       btn(
         "新建资料库",
@@ -486,7 +511,7 @@ function libraryPage() {
     ),
   );
   pane.append(tools, table);
-  for (const l of visible) {
+  function appendRow(l: LibraryView) {
     const row = box(
       "lib-cols library-row",
       box(
@@ -532,6 +557,7 @@ function libraryPage() {
     };
     table.append(row);
   }
+  visible.forEach(appendRow);
   if (visible.length) {
     table.append(noMatch());
     apply();
@@ -542,10 +568,21 @@ function libraryPage() {
         "新建资料库，或刷新以查看服务器上的资料库。",
       ),
     );
-  if (view.More)
-    pane.append(
-      btn("加载更多资料库", () => mutate(() => api.Refresh(true)), "more"),
-    );
+  const end = box("");
+  end.hidden = !!term.trim() || libTab === "已连接";
+  pane.append(end);
+  observeCatalog(end, items => {
+    const added = items.filter(matchesTab);
+    if (added.length) {
+      table.querySelector(".no-match, .empty")?.remove();
+      visible.push(...added);
+      added.forEach(appendRow);
+      table.append(noMatch());
+      apply();
+      void fillSummaries(table);
+    }
+    pane.querySelector(".pagehead .sub")!.textContent = count();
+  });
   if (!view.CatalogFresh)
     pane.append(sub("显示本机记录，远端资料库尚未刷新。"));
   main.replaceChildren(root);
@@ -936,15 +973,18 @@ function libsSelected() {
   return libraries().find((l) => l.ID === selected) || libraries()[0];
 }
 function choose() {
-  const libs = libraries().filter((l) => l.Phase !== "bound"),
-    chosen = libs.find((l) => l.ID === selected) || libs[0],
-    list = box("choices");
-  for (const l of libs) {
+  const libs = libraries().filter((l) => l.Phase !== "bound"), list = box("choices");
+  let chosen = libs.find((l) => l.ID === selected) || libs[0];
+  function appendChoice(l: LibraryView) {
     const b = btn(
       nameOf(l),
       () => {
+        list.querySelector(".selected")?.classList.remove("selected");
+        list.querySelector('[aria-pressed="true"]')?.setAttribute("aria-pressed", "false");
+        chosen = l;
         selected = l.ID;
-        render();
+        b.classList.add("selected");
+        b.setAttribute("aria-pressed", "true");
       },
       chosen === l ? "choice selected" : "choice",
     );
@@ -955,7 +995,17 @@ function choose() {
     );
     list.append(b);
   }
+  libs.forEach(appendChoice);
   if (!libs.length) list.append(sub("还没有可连接的资料库。"));
+  observeCatalog(list, items => {
+    const added = items.filter(l => l.Phase !== "bound");
+    if (!added.length) return;
+    list.querySelector(":scope > .sub")?.remove();
+    chosen ??= added[0];
+    next.disabled = false;
+    added.forEach(appendChoice);
+    void fillSummaries(list, true);
+  });
   const next = btn(
     "继续",
     async () => {
@@ -984,9 +1034,6 @@ function choose() {
             "link",
             "plus",
           ),
-          ...(view.More
-            ? [btn("加载更多资料库", () => mutate(() => api.Refresh(true)))]
-            : []),
         ],
         [btn("取消", () => go("libraries")), next],
       ),
@@ -1120,7 +1167,7 @@ function render() {
 }
 async function update(force = false, onSnapshot?: (next: View) => void) {
   const next = await api.Snapshot();
-  if (!next || (!force && view?.Revision === next.Revision)) return;
+  if (!next || (!force && (catalogRequest || view?.Revision === next.Revision))) return;
   const sessionChanged =
     !view ||
     view.SignedIn !== next.SignedIn ||
@@ -1155,7 +1202,9 @@ async function update(force = false, onSnapshot?: (next: View) => void) {
       page === "libraries" && focus?.matches(".sync-toggle:focus-visible")
         ? selected
         : null;
+    const libraryScroll = !sessionChanged && !force && page === "libraries" ? main.querySelector(".library-pane")?.scrollTop : undefined;
     render();
+    if (libraryScroll) main.querySelector(".library-pane")!.scrollTop = libraryScroll;
     if (!sessionChanged && syncToggleLibrary !== null) {
       if (page === "libraries" && selected === syncToggleLibrary)
         main
@@ -1178,18 +1227,6 @@ async function update(force = false, onSnapshot?: (next: View) => void) {
   }
   if (notice) tell(notice);
 }
-Events.On("quick-open", (e: { data: unknown }) => {
-  if (document.querySelector("dialog[open]")) return;
-  const target = e.data as { page: string; id: string };
-  if (["libraries", "attention", "settings"].includes(target.page)) {
-    if (target.id) {
-      selected = target.id;
-      libTab = "全部";
-      term = "";
-    }
-    go(target.page);
-  }
-});
 Events.On("attention", (e: { data: unknown }) => {
   if (!document.querySelector("dialog[open]")) {
     selected = String(e.data);

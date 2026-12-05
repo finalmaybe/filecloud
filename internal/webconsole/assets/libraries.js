@@ -1,6 +1,7 @@
 import {t} from './i18n.js';
 import {setByteSize} from './byte-size.js';
 import {setLocalTime} from './local-time.js';
+import {pageEnd} from './page-end.js';
 
 const table = document.querySelector('.libraries');
 const info = document.querySelector('#info-dialog');
@@ -11,7 +12,11 @@ const submit = form.querySelector('[type="submit"]');
 const error = document.querySelector('#create-error');
 const createID = crypto.randomUUID();
 
-loadLibraries();
+let sizeQueue = Promise.resolve();
+loadLibraries(new URLSearchParams(location.search).get('cursor')).catch(err => {
+  document.querySelector('#list-status').textContent = err.message;
+  document.querySelector('#list-retry').hidden = false;
+});
 opener.disabled = false;
 if (!('commandForElement' in opener)) {
   opener.addEventListener('click', () => dialog.showModal());
@@ -43,29 +48,24 @@ form.addEventListener('submit', async event => {
   }
 });
 
-async function loadLibraries() {
-  const status = document.querySelector('#list-status');
-  status.hidden = false;
+async function loadLibraries(cursor) {
   const params = new URLSearchParams({PageSize: '50'});
-  const cursor = new URLSearchParams(location.search).get('cursor');
   if (cursor) params.set('PageToken', cursor);
-  try {
-    const {Libraries, NextPageToken} = await libraryRequest(`/v1/libraries?${params}`);
-    for (const library of Libraries) appendLibrary(library);
-    const empty = Libraries.length === 0;
-    table.hidden = empty;
-    document.querySelector('#empty-libraries').hidden = !empty;
-    document.querySelector('.list-footer').hidden = empty;
-    document.querySelector('#list-filter').closest('label').hidden = empty;
-    document.querySelector('#visible-count').textContent = Libraries.length;
-    if (NextPageToken) {
-      const next = document.querySelector('#next-page');
-      next.href = '?' + new URLSearchParams({cursor: NextPageToken});
-      next.hidden = false;
-    }
-    status.hidden = true;
-    // Size reads share the owner's traversal slot; leave navigation available while they run.
-    for (const cell of table.querySelectorAll('[data-size-url]')) {
+  const {Libraries, NextPageToken} = await libraryRequest(`/v1/libraries?${params}`);
+  const cells = Libraries.map(appendLibrary).filter(cell => cell.dataset.sizeUrl);
+  const empty = !table.tBodies[0].rows.length;
+  table.hidden = empty;
+  document.querySelector('#empty-libraries').hidden = !empty;
+  document.querySelector('.list-footer').hidden = empty;
+  document.querySelector('#list-status').hidden = true;
+  const filter = document.querySelector('#list-filter');
+  filter.closest('label').hidden = empty;
+  if (!empty) filter.dispatchEvent(new Event('input'));
+  if (NextPageToken) document.querySelector('#list-end').append(pageEnd(() => loadLibraries(NextPageToken)));
+
+  // Size reads share the owner's traversal slot, including across pages.
+  sizeQueue = sizeQueue.then(async () => {
+    for (const cell of cells) {
       try {
         const {Size} = await libraryRequest(cell.dataset.sizeUrl);
         setByteSize(cell, Size);
@@ -74,10 +74,7 @@ async function loadLibraries() {
         cell.title = t('未能读取该版本的大小，可刷新列表重试');
       }
     }
-  } catch (err) {
-    status.textContent = err.message;
-    document.querySelector('#list-retry').hidden = false;
-  }
+  });
 }
 
 function appendLibrary(library) {
@@ -106,6 +103,7 @@ function appendLibrary(library) {
     info.showModal();
   });
   table.tBodies[0].append(row);
+  return size;
 }
 
 async function libraryRequest(path, options) {

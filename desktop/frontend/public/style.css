@@ -270,7 +270,8 @@ strong {
 .group .line:last-child {
   border-bottom: 0;
 }
-.section > .actions {
+.section > .actions,
+.retention-settings > .actions {
   margin-top: 12px;
 }
 .feedback {
@@ -302,9 +303,6 @@ strong {
 .no-match {
   padding: 24px;
   color: var(--sub);
-}
-.more {
-  margin-top: 12px;
 }
 #app {
   height: 100vh;
@@ -922,11 +920,12 @@ dialog > .actions > button {
   width: 25px;
   height: 25px;
 }
-.file-page-end {
+.file-page-end, list-page-end {
+  display: block;
   position: relative;
 }
 /* Let either scroll container clip the same trigger area above the list end. */
-.file-page-trigger {
+.file-page-trigger, .page-end-trigger {
   position: absolute;
   inset-block-end: 0;
   inset-inline-start: 0;
@@ -1389,10 +1388,6 @@ dialog.wide {
 .review-sheet .group .line:last-child {
   border-bottom: 0;
 }
-.quick-head .sub,
-.quick-libs .quick-item > .icon {
-  color: var(--blue);
-}
 .trash-tools {
   justify-content: space-between;
 }
@@ -1422,6 +1417,8 @@ dialog.wide {
 }
 .period select {
   width: auto;
+  min-height: 34px;
+  padding-block: 0;
 }
 .period > .sub {
   text-align: right;
@@ -1442,10 +1439,8 @@ dialog.wide {
   min-height: 0;
   overflow: auto;
 }
+.deletion-paths ul { list-style: none; margin: 0; padding: 0; }
 .deletion-paths {
-  list-style: none;
-  margin: 0;
-  padding: 0;
   max-height: 28vh;
   overflow: auto;
   overflow-wrap: anywhere;
@@ -1816,46 +1811,6 @@ dialog.wizard-dialog {
 .document-cover img {
   height: 155px;
   object-fit: cover;
-}
-.quick {
-  background: var(--side);
-  padding: 10px 16px;
-}
-.quick-head {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-  padding: 6px 4px 10px;
-  border-bottom: 1px solid var(--line);
-}
-.quick-head > .icon {
-  width: 30px;
-  height: 30px;
-}
-.quick-item {
-  border: 0;
-  background: transparent;
-  display: flex;
-  width: 100%;
-  justify-content: flex-start;
-  min-height: 32px;
-  padding: 6px;
-}
-.quick-item .status {
-  margin-left: auto;
-  font-size: 12px;
-}
-.quick-group {
-  border-top: 1px solid var(--line);
-  margin-top: 5px;
-  padding-top: 4px;
-}
-.quick-libs {
-  max-height: 82px;
-  overflow: auto;
-}
-.quick #notice {
-  width: 94%;
 }
 .session-warning {
   position: fixed;

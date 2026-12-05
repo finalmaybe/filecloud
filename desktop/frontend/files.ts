@@ -25,7 +25,7 @@ import {
   parentPath,
   type LibraryView,
   type FileEntry,
-  type FileVersion,
+  nextPage,
 } from "./ui.js";
 import { previewBody, showPreview, type PreviewItem } from "./preview.js";
 
@@ -441,18 +441,17 @@ function fileHistory(
 ) {
   const rows = box("file-versions");
   section.append(rows);
-  let expanded = false,
-    cursor = "";
-  const versions: FileVersion[] = [];
-  const draw = () => {
-    rows.replaceChildren(
+  const page = async (cursor: string) => {
+    const h = await api.FileVersions(l.ID, anchor, path, cursor);
+    if (!cursor) rows.replaceChildren(
       box(
         "version-line selected",
         icon("history"),
         n("span", "grow", "当前版本 · " + date(modified)),
       ),
     );
-    for (const v of expanded ? versions : versions.slice(0, 2)) {
+    for (const v of h.Versions || []) {
+      if (v.IsCurrent) continue;
       const label = date(v.CreatedAt);
       const row = box(
         "version-line",
@@ -509,27 +508,7 @@ function fileHistory(
       );
       rows.append(row);
     }
-    if ((!expanded && versions.length > 2) || cursor)
-      rows.append(
-        btn(
-          "查看更多版本",
-          async () => {
-            if (expanded || versions.length <= 2) await page(cursor);
-            expanded = true;
-            draw();
-          },
-          "link",
-          "chevron",
-        ),
-      );
+    if (h.NextPageToken) rows.append(nextPage(() => page(h.NextPageToken)));
   };
-  const page = async (token: string) => {
-    const h = await api.FileVersions(l.ID, anchor, path, token);
-    versions.push(...(h.Versions || []).filter((v) => !v.IsCurrent));
-    cursor = h.NextPageToken;
-  };
-  load(rows, async () => {
-    await page("");
-    draw();
-  });
+  load(rows, () => page(""));
 }

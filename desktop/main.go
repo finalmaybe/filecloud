@@ -69,7 +69,7 @@ func run() error {
 	show := func() {
 		if win != nil {
 			win.Show()
-			win.Restore()
+			win.UnMinimise()
 			win.Focus()
 		}
 	}
@@ -122,14 +122,18 @@ func run() error {
 	tray := app.SystemTray.New()
 	tray.SetIcon(icon)
 	tray.SetTooltip("Filecloud")
+	tray.OnClick(func() {
+		if win.IsVisible() && !win.IsMinimised() {
+			win.Hide()
+			return
+		}
+		show()
+	})
 	menu := app.NewMenu()
-	quick := app.Window.NewWithOptions(application.WebviewWindowOptions{Name: "quick", Title: "Filecloud · 同步概览", Width: 340, Height: 384, DisableResize: true, Hidden: true, Frameless: true, AlwaysOnTop: true, HideOnFocusLost: true, Windows: application.WindowsWindow{HiddenOnTaskbar: true}, URL: "/quick.html"})
-	tray.AttachWindow(quick).WindowOffset(6)
-	menu.Add("同步概览").OnClick(func(*application.Context) { tray.ShowWindow() })
-	menu.Add("需要处理").OnClick(func(*application.Context) { show(); app.Event.Emit("navigate", "attention") })
-	menu.AddSeparator()
 	menu.Add("打开 Filecloud").OnClick(func(*application.Context) { show() })
+	menu.Add("需要处理").OnClick(func(*application.Context) { show(); app.Event.Emit("navigate", "attention") })
 	menu.Add("设置…").OnClick(func(*application.Context) { show(); app.Event.Emit("navigate", "settings") })
+	menu.AddSeparator()
 	menu.Add("退出 Filecloud").OnClick(func(*application.Context) { app.Quit() })
 	tray.SetMenu(menu)
 	syncCtx, stopSync := context.WithCancel(context.Background())

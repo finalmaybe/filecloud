@@ -21,6 +21,7 @@ import {
   menu,
   dialog,
   load,
+  nextPage,
   pickRow,
   type LibraryView,
   type TrashEntry,
@@ -38,11 +39,10 @@ export function trash(
 ) {
   let type = "全部",
     term = "",
-    next = 0,
     inspected: HTMLElement | undefined,
     rows: TrashEntry[] = [],
     selected: number[] = [];
-  const table = box(""), tools = box("toolbar trash-tools");
+  const table = box(""), tools = box("toolbar trash-tools"), footer = box("");
   const all = n("input", "trash-check");
   all.type = "checkbox";
   const selectAll = n("label", "checkline", all, "全选已显示项");
@@ -111,6 +111,7 @@ export function trash(
       ),
       search("筛选已加载的名称或路径", term, (v) => {
         term = v;
+        footer.hidden = !!term.trim();
         filterRows(table, v);
         if (inspected?.hidden) clear();
         updateSelection();
@@ -118,7 +119,11 @@ export function trash(
       selectAll, restore, batch, limitHint,
     );
     table.replaceChildren();
-    for (const e of rows) {
+    appendRows(rows);
+  };
+  const appendRows = (entries: TrashEntry[]) => {
+    table.querySelector(".no-match, .empty")?.remove();
+    for (const e of entries) {
       const category =
         e.Kind === "Directory"
           ? "文件夹"
@@ -176,7 +181,8 @@ export function trash(
                     ? "已放回版本列表，当前文件保持不变。"
                     : "已恢复所选项目，下轮同步到其他设备。",
                 );
-                await page(0);
+                rows = rows.filter((entry) => entry.ID !== e.ID);
+                draw();
               } catch (err) {
                 feedback.className = "feedback";
                 feedback.textContent = errorText(err);
@@ -289,29 +295,26 @@ export function trash(
         ),
       );
     updateSelection();
-    host.replaceChildren(
-      tools,
-      box(
-        "trash-cols table-head",
-        ...["名称", "原位置", "删除时间", "到期", ""].map((t) =>
-          n("span", "", t),
-        ),
-      ),
-      table,
-      ...(next ? [btn("加载更多", () => page(next), "more")] : []),
-      box(
-        "metadata",
-        icon("info"),
-        "恢复的文件或目录会在下一轮同步到其他设备。",
-      ),
-    );
   };
   const page = async (before: number) => {
     const p = await api.Trash(l.ID, before);
-    if (!before) rows = [];
-    rows.push(...(p.Entries || []));
-    next = p.Next;
-    draw();
+    const entries = p.Entries || [];
+    rows.push(...entries);
+    if (before) appendRows(entries);
+    else {
+      draw();
+      host.replaceChildren(
+        tools,
+        box(
+          "trash-cols table-head",
+          ...["名称", "原位置", "删除时间", "到期", ""].map((t) => n("span", "", t)),
+        ),
+        table,
+        footer,
+        box("metadata", icon("info"), "恢复的文件或目录会在下一轮同步到其他设备。"),
+      );
+    }
+    if (p.Next) footer.append(nextPage(() => page(p.Next)));
   };
   load(host, () => page(0));
 }

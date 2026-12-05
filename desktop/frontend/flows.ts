@@ -12,6 +12,7 @@ import {
   tell,
   errorText,
   errorCode,
+  nextPage,
   canOpenDocument,
   fileType,
   revealLabel,
@@ -442,19 +443,12 @@ export async function unbind(l: LibraryView, reconnect = false) {
   return false;
 }
 function deletionList(review: Review, checked: HTMLInputElement) {
-  const list = n("ul", "deletion-paths selectable"), info = sub("");
+  const list = n("ul", "selectable"), scroll = box("deletion-paths", list), info = sub("");
   info.setAttribute("role", "status");
-  let offset = 0, nextOffset = 0, pageSize = 0;
-  const prev = btn("上一页", () => show(offset - pageSize)),
-    next = btn("下一页", () => show(nextOffset)),
-    retry = btn("重试读取", () => show(offset));
+  const retry = btn("重试读取", () => show(0));
+  checked.disabled = true;
   async function show(start: number) {
-    offset = start;
-    prev.disabled = next.disabled = checked.disabled = true;
     retry.hidden = true;
-    checked.checked = false;
-    checked.dispatchEvent(new Event("input", { bubbles: true }));
-    list.replaceChildren();
     info.textContent = "正在读取影响清单…";
     try {
       const page = await api.DeletionPaths(review, start);
@@ -462,23 +456,25 @@ function deletionList(review: Review, checked: HTMLInputElement) {
         info.textContent = "旧版候选尚未保存路径。请点下方「重新检查」生成清单。";
         return;
       }
-      if (start === 0) pageSize = page.Paths.length;
-      nextOffset = page.NextOffset;
       list.append(...page.Paths.map((path) => n("li", "", path)));
-      list.scrollTop = 0;
-      info.textContent = `第 ${start + 1}–${start + page.Paths.length} 项，共 ${review.Deleted} 项`;
-      prev.disabled = start === 0;
-      next.disabled = nextOffset === 0;
+      info.textContent = `已显示 ${list.childElementCount} 项，共 ${review.Deleted} 项`;
+      if (page.NextOffset) scroll.append(nextPage(() => show(page.NextOffset)));
       checked.disabled = false;
     } catch (e) {
-      info.textContent = errorCode(e) === "stale_candidate"
-        ? "删除候选已变化，请取消并重新打开「检查删除」。"
-        : errorText(e);
-      retry.hidden = errorCode(e) === "stale_candidate";
+      checked.disabled = true;
+      checked.checked = false;
+      checked.dispatchEvent(new Event("input", { bubbles: true }));
+      if (errorCode(e) === "stale_candidate") {
+        info.textContent = "删除候选已变化，请取消并重新打开「检查删除」。";
+        return;
+      }
+      info.textContent = errorText(e);
+      if (start) throw e;
+      retry.hidden = false;
     }
   }
   void show(0);
-  return section("受影响的文件和目录", info, list, box("tools", prev, next, retry));
+  return section("受影响的文件和目录", info, scroll, retry);
 }
 
 export async function reviewDelete(l: LibraryView) {

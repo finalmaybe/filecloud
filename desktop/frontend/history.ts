@@ -6,6 +6,7 @@ import {
   sub,
   empty,
   load,
+  nextPage,
   date,
   childPath,
   fileType,
@@ -64,11 +65,10 @@ export function history(
       const page = async (offset: number) => {
         const d = await api.Files(l.ID, c.CommitId, dir, offset);
         if (!offset) container.replaceChildren(children);
-        children.querySelector(":scope > .more")?.remove();
         for (const e of d.Entries || [])
           children.append(item(childPath(dir, e.Name), e));
         if (d.NextOffset)
-          children.append(btn("加载更多", () => page(d.NextOffset), "more"));
+          children.append(nextPage(() => page(d.NextOffset)));
         if (!children.children.length) children.append(sub("目录为空。"));
       };
       load(container, () => page(0));
@@ -134,7 +134,6 @@ export function history(
   const page = async (cursor: string) => {
     const h = await api.History(l.ID, cursor);
     if (!cursor) host.replaceChildren(box("history-layout", rail, tree));
-    rail.querySelector(".more")?.remove();
     for (const c of h.Commits || []) {
       const b = entry(c, first);
       rail.append(b);
@@ -151,17 +150,8 @@ export function history(
           const m = await api.MergeSource(l.ID, id);
           if (first) content.replaceChildren();
           content.append(entry(m, false));
-          if (m.Parents?.length === 2) {
-            const next = btn(
-              "展开更早来源",
-              async () => {
-                await add(m.Parents![1]);
-                next.remove();
-              },
-              "link",
-            );
-            content.append(next);
-          }
+          if (m.Parents?.length === 2)
+            content.append(nextPage(() => add(m.Parents![1])));
         };
         sources.ontoggle = () => {
           if (sources.open && !content.children.length)
@@ -170,7 +160,7 @@ export function history(
       }
     }
     if (h.NextPageToken)
-      rail.append(btn("加载更早版本", () => page(h.NextPageToken), "more"));
+      rail.append(nextPage(() => page(h.NextPageToken)));
     if (!rail.children.length)
       host.replaceChildren(
         empty("暂无版本", "首次发布后，主线版本会出现在这里。", "history"),

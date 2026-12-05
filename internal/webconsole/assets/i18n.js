@@ -1,4 +1,7 @@
 const english = {
+  '正在读取…': 'Loading…',
+  '未能读取下一批，请重试。': 'Could not load the next entries. Try again.',
+  '重试': 'Retry',
   '恢复所选（%s）': 'Restore selected (%s)',
   '永久删除所选（%s）': 'Permanently delete selected (%s)',
   '已选择 %s 个条目': 'Items selected: %s',

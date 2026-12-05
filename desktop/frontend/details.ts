@@ -202,7 +202,7 @@ function retention(
       ),
     ),
   );
-  const form = box("");
+  const form = box("retention-settings");
   policy.append(form);
   const show = async () => {
     const p = await api.LibraryInfo(l.ID),

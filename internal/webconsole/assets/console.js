@@ -2,12 +2,37 @@ import {t} from './i18n.js';
 import {fileIcon} from './file-icon.js';
 import {setLocalTime} from './local-time.js';
 import {bindTrashSelection} from './trash-selection.js';
+import {pageEnd} from './page-end.js';
 
-for (const time of document.querySelectorAll('time[datetime]')) setLocalTime(time);
-for (const file of document.querySelectorAll('.trash-list [data-file-icon]')) {
-  const name = file.querySelector('.entry-name').textContent;
-  file.querySelector('use').setAttribute('href', `#i-${fileIcon(name)}`);
+function formatEntries(root) {
+  for (const time of root.querySelectorAll('time[datetime]')) setLocalTime(time);
+  for (const file of root.querySelectorAll('[data-file-icon]')) {
+    const name = file.querySelector('.entry-name').textContent;
+    file.querySelector('use').setAttribute('href', `#i-${fileIcon(name)}`);
+  }
 }
+formatEntries(document);
+
+// Trash and standalone history use the same server-rendered rows and actions on every page.
+function followHTMLPages(end, append) {
+  const follow = url => {
+    if (!url) return;
+    end.append(pageEnd(async () => {
+      const response = await fetch(url, {redirect: 'error'});
+      if (!response.ok) throw new Error(t('未能读取下一批，请重试。'));
+      const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
+      formatEntries(doc);
+      append(doc);
+      follow(doc.querySelector('#list-end')?.dataset.nextUrl);
+    }));
+  };
+  follow(end.dataset.nextUrl);
+}
+const historyEnd = document.querySelector('.version-standalone #list-end');
+if (historyEnd) followHTMLPages(historyEnd, doc => {
+  const page = doc.querySelector('.version-page');
+  if (page.querySelector('.version-row') || !doc.querySelector('#list-end').dataset.nextUrl) historyEnd.before(page);
+});
 
 const navToggle = document.querySelector('#nav-toggle');
 if (navToggle) {
@@ -44,13 +69,24 @@ if (entries) {
       row.hidden = !searchable.toLowerCase().includes(query);
       if (!row.hidden) visible++;
     }
+    const end = document.querySelector('#list-end');
+    if (end) end.hidden = !!query;
     document.querySelector('#visible-count').textContent = visible;
     document.querySelector('#filter-empty').hidden = visible !== 0;
   };
   filter.addEventListener('input', updateFilter);
   if (entries.closest('.trash-list')) {
     updateFilter();
-    enableTrashActions(entries, filter);
+    const updateSelection = enableTrashActions(entries, filter);
+    followHTMLPages(document.querySelector('#list-end'), doc => {
+      const rows = doc.querySelectorAll('.trash-list tbody tr');
+      for (const row of rows) {
+        row.querySelector('.trash-select').hidden = row.querySelector('.trash-delete-one').hidden = false;
+        entries.append(row);
+      }
+      updateFilter();
+      updateSelection();
+    });
   }
 }
 
@@ -59,14 +95,15 @@ function enableTrashActions(entries, filter) {
   const restore = document.getElementById('trash-restore-selected');
   const deleteDialog = document.getElementById('trash-delete-dialog');
   const restoreDialog = document.getElementById('trash-restore-dialog');
-  const checks = [...entries.querySelectorAll('.trash-select')];
+  const limit = document.getElementById('trash-limit');
   let opener;
 
   const all = document.getElementById('trash-select-all');
   let selected = [];
   const updateSelection = bindTrashSelection(entries, all, items => {
     selected = items;
-    restore.disabled = batch.disabled = !items.length;
+    limit.hidden = items.length <= 100;
+    restore.disabled = batch.disabled = !items.length || !limit.hidden;
     restore.textContent = t('恢复所选（%s）', items.length);
     batch.textContent = t('永久删除所选（%s）', items.length);
   });
@@ -84,19 +121,17 @@ function enableTrashActions(entries, filter) {
     opener = trigger;
     dialog.showModal();
   };
-  for (const check of checks) check.hidden = false;
-  for (const button of entries.querySelectorAll('.trash-delete-one')) {
-    button.hidden = false;
-    button.addEventListener('click', () => {
-      const row = button.closest('tr');
-      if (row.hidden) return;
-      const menu = button.closest('.row-actions');
-      menu.open = false;
-      const summary = menu.querySelector('summary');
-      summary.focus({preventScroll: true});
-      confirm(deleteDialog, [row.querySelector('.trash-select').value], row.dataset.path, summary);
-    });
-  }
+  for (const control of entries.querySelectorAll('.trash-select, .trash-delete-one')) control.hidden = false;
+  entries.addEventListener('click', event => {
+    const button = event.target.closest('.trash-delete-one');
+    if (!button) return;
+    const row = button.closest('tr');
+    const menu = button.closest('.row-actions');
+    menu.open = false;
+    const summary = menu.querySelector('summary');
+    summary.focus({preventScroll: true});
+    confirm(deleteDialog, [row.querySelector('.trash-select').value], row.dataset.path, summary);
+  });
   batch.closest('.trash-batch-tools').hidden = false;
   for (const [button, dialog] of [[restore, restoreDialog], [batch, deleteDialog]]) {
     button.addEventListener('click', () => {
@@ -107,6 +142,7 @@ function enableTrashActions(entries, filter) {
   }
   filter.addEventListener('input', updateSelection);
   updateSelection();
+  return updateSelection;
 }
 
 for (const image of document.querySelectorAll('.avatar-badge img')) {
@@ -175,43 +211,42 @@ function enableVersionSidebar(sidebar) {
   let selectedRow, opener, request;
 
   workspace.addEventListener('click', async event => {
-    const link = event.target.closest('.open-versions, .version-more');
+    const link = event.target.closest('.open-versions');
     if (!link || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    const more = link.classList.contains('version-more');
-    if (!more) {
-      selectedRow?.classList.remove('viewing-versions');
-      selectedRow = link.closest('tr');
-      selectedRow.classList.add('viewing-versions');
-      sidebar.querySelector('#version-filename').textContent = selectedRow.querySelector('.entry-name').textContent;
-      const menu = link.closest('.row-actions');
-      opener = menu ? menu.querySelector('summary') : link;
-      if (menu) menu.open = false;
-      content.replaceChildren();
-      sidebar.hidden = false;
-      sidebar.scrollTop = 0;
-      close.focus();
-    }
+    selectedRow?.classList.remove('viewing-versions');
+    selectedRow = link.closest('tr');
+    selectedRow.classList.add('viewing-versions');
+    sidebar.querySelector('#version-filename').textContent = selectedRow.querySelector('.entry-name').textContent;
+    const menu = link.closest('.row-actions');
+    opener = menu ? menu.querySelector('summary') : link;
+    if (menu) menu.open = false;
+    content.replaceChildren();
+    sidebar.hidden = false;
+    sidebar.scrollTop = 0;
+    close.focus();
 
     request?.abort();
     request = new AbortController();
     const {signal} = request;
     const pageURL = new URL(link.href);
     const query = new URLSearchParams({CommitId: pageURL.searchParams.get('commit'), Path: pageURL.searchParams.get('path')});
-    if (more) query.set('PageToken', pageURL.searchParams.get('cursor'));
+    async function appendPage(cursor) {
+      if (cursor) query.set('PageToken', cursor);
+      const response = await fetch(`${sidebar.dataset.api}?${query}`, {signal, redirect: 'error'});
+      if (!response.ok) throw new Error(t('未能读取下一批，请重试。'));
+      const {FileHistory} = await response.json();
+      if (signal.aborted) return;
+      if (!cursor || FileHistory.Versions.length || !FileHistory.NextPageToken)
+        content.append(renderVersionPage(FileHistory, pageURL));
+      if (FileHistory.NextPageToken) content.append(pageEnd(() => appendPage(FileHistory.NextPageToken)));
+    }
     fallback.hidden = true;
     status.textContent = t('正在读取版本记录…');
     content.setAttribute('aria-busy', 'true');
     try {
-      const response = await fetch(`${sidebar.dataset.api}?${query}`, {signal, redirect: 'error'});
-      if (!response.ok) throw new Error();
-      const {FileHistory} = await response.json();
+      await appendPage();
       if (signal.aborted) return;
-      const page = renderVersionPage(FileHistory, pageURL);
-      const focusPage = more && document.activeElement === link;
-      if (more) link.closest('.version-continuation').remove();
-      content.append(page);
-      if (focusPage) page.focus();
       status.textContent = '';
     } catch {
       if (signal.aborted) return;
@@ -225,6 +260,7 @@ function enableVersionSidebar(sidebar) {
 
   close.addEventListener('click', () => {
     request?.abort();
+    content.replaceChildren();
     sidebar.hidden = true;
     selectedRow.classList.remove('viewing-versions');
     (selectedRow.hidden ? document.querySelector('#list-filter') : opener).focus();
@@ -275,14 +311,7 @@ function renderVersionPage(history, pageURL) {
   }
   list.hidden = !history.Versions.length;
   page.querySelector('.no-changes').hidden = !!history.Versions.length;
-  const more = page.querySelector('.version-more');
-  if (history.NextPageToken) {
-    pageURL.searchParams.set('cursor', history.NextPageToken);
-    more.href = pageURL.href;
-    page.querySelector('.history-end').hidden = true;
-  } else {
-    more.remove();
-  }
+  page.querySelector('.history-end').hidden = !!history.NextPageToken;
   return page;
 }
 
@@ -367,7 +396,7 @@ function finishVersionDeletion(dialog, row) {
   const list = row.parentElement;
   const page = list.parentElement;
   const neighbor = row.nextElementSibling || row.previousElementSibling;
-  const focus = neighbor?.querySelector('.version-menu-toggle') || page.querySelector('.version-more') || page;
+  const focus = neighbor?.querySelector('.version-menu-toggle') || page;
   const sidebar = row.closest('#version-sidebar');
   const top = sidebar?.scrollTop;
   const {scrollX, scrollY} = window;
