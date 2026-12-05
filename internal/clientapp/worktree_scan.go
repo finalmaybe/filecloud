@@ -106,14 +106,15 @@ type scannedPathState struct {
 }
 
 type scanSession struct {
-	ctx         context.Context
-	blockBuffer []byte
-	config      worktreeScanConfig
-	filter      syncPathFilter
-	snapshot    worktreeSnapshot
-	paths       map[string]scannedPathState
-	directories map[string][]listedEntry
-	warned      map[string]bool
+	ctx          context.Context
+	blockBuffer  []byte
+	config       worktreeScanConfig
+	filter       syncPathFilter
+	snapshot     worktreeSnapshot
+	paths        map[string]scannedPathState
+	directories  map[string][]listedEntry
+	warned       map[string]bool
+	filteredDirs map[string]bool
 }
 
 const scanRetryBudget = 3
@@ -147,7 +148,7 @@ func scanWorktreeContext(ctx context.Context, root *openedWorktree, config workt
 		config:   config,
 		filter:   newSyncPathFilter(config.ignore),
 		snapshot: worktreeSnapshot{blocks: make(map[string]blockSource)},
-		paths:    make(map[string]scannedPathState), directories: make(map[string][]listedEntry), warned: make(map[string]bool),
+		paths:    make(map[string]scannedPathState), directories: make(map[string][]listedEntry), warned: make(map[string]bool), filteredDirs: make(map[string]bool),
 	}
 	rootID, err := session.scanDirectory(directory, "")
 	if err != nil {
@@ -188,6 +189,9 @@ func (session *scanSession) scanDirectory(directory *os.File, relative string) (
 	before, err := stateOf(directory)
 	if err != nil {
 		return "", fmt.Errorf("inspect directory %q: %w", relative, err)
+	}
+	if relative == "" && !mtimeRepresentable(time.Unix(before.mtime.Sec, before.mtime.Nsec)) {
+		return "", fmt.Errorf("directory mtime outside checkout range at %q", relative)
 	}
 	first, err := session.enumerateDirectory(directory, relative)
 	if err != nil {
@@ -233,6 +237,9 @@ func (session *scanSession) scanDirectory(directory *os.File, relative string) (
 			return "", errors.Join(err, closeErr)
 		}
 		stable := session.paths[childPath].state
+		if !mtimeRepresentable(time.Unix(stable.mtime.Sec, stable.mtime.Nsec)) {
+			return "", fmt.Errorf("mtime outside checkout range at %q", childPath)
+		}
 		modified := formatScanTime(stable.mtime)
 		values = append(values, scanEntry{entry.name, entry.kind, id, modified})
 		size := int64(0)
@@ -243,7 +250,7 @@ func (session *scanSession) scanDirectory(directory *os.File, relative string) (
 			mtime: modified, size: size, device: stable.device, inode: stable.inode})
 	}
 	after, err := stateOf(directory)
-	if err != nil || !sameState(before, after) {
+	if err != nil || !session.sameDirectoryState(relative, before, after) {
 		return "", &unstableWorktreeError{relative, "directory changed during scan"}
 	}
 	data, id, err := canonicalDirectory(relative, values)
@@ -277,6 +284,7 @@ func (session *scanSession) enumerateDirectory(directory *os.File, relative stri
 			continue
 		}
 		if session.filter.excludesEntry(path, name, "") && !syncJournalName(name) {
+			session.filteredDirs[relative] = true
 			session.markIgnored(path)
 			continue
 		}
@@ -345,14 +353,7 @@ func inspectAt(directory *os.File, name, path string) (fileState, string, error)
 }
 
 func openListedAt(directory *os.File, listed listedEntry, path string) (*os.File, fileState, error) {
-	var fd int
-	var err error
-	if listed.kind == "Directory" {
-		fd, err = openWorktreeDirectoryAt(int(directory.Fd()), listed.name)
-	} else {
-		fd, err = fscompat.Openat(int(directory.Fd()), listed.name,
-			fscompat.O_RDONLY|fscompat.O_NOFOLLOW|fscompat.O_CLOEXEC|fscompat.O_NONBLOCK, 0)
-	}
+	fd, err := openScanChild(int(directory.Fd()), listed.name, listed.kind == "Directory")
 	if err != nil {
 		return nil, fileState{}, fmt.Errorf("open worktree path %q without following links: %w", path, err)
 	}
@@ -469,12 +470,12 @@ func (session *scanSession) validateDirectory(directory *os.File, relative strin
 	if err != nil {
 		return fmt.Errorf("validate directory %q: %w", relative, err)
 	}
-	if !sameState(session.paths[relative].state, state) {
-		return &unstableWorktreeError{relative, "directory metadata changed before final validation"}
-	}
 	actual, err := session.enumerateDirectory(directory, relative)
 	if err != nil {
 		return err
+	}
+	if !session.sameDirectoryState(relative, session.paths[relative].state, state) {
+		return &unstableWorktreeError{relative, "directory metadata changed before final validation"}
 	}
 	if !sameListing(expected, actual) {
 		return &unstableWorktreeError{relative, "directory entries changed before final validation"}
@@ -492,7 +493,7 @@ func (session *scanSession) validateDirectory(directory *os.File, relative strin
 			return err
 		}
 		recorded, ok := session.paths[path]
-		if !ok || recorded.kind != entry.kind || !sameState(recorded.state, state) {
+		if !ok || recorded.kind != entry.kind || (entry.kind != "Directory" && !sameState(recorded.state, state)) {
 			child.Close()
 			return &unstableWorktreeError{path, "path changed before final validation"}
 		}
@@ -561,6 +562,15 @@ func sameIdentity(left, right fileState) bool {
 func sameState(left, right fileState) bool {
 	return sameIdentity(left, right) && left.mode == right.mode && left.nlink == right.nlink && left.size == right.size &&
 		left.mtime == right.mtime && left.ctime == right.ctime
+}
+
+// Changes to ignored children can change directory times, size and link count.
+// The participating listing and every child's identity are still checked separately.
+func (session *scanSession) sameDirectoryState(path string, before, after fileState) bool {
+	if session.filteredDirs[path] {
+		return sameIdentity(before, after) && before.mode == after.mode
+	}
+	return sameState(before, after)
 }
 
 func sameListing(left, right []listedEntry) bool {
@@ -687,14 +697,7 @@ func (root *openedWorktree) openRelative(relative string) (*os.File, error) {
 	}
 	components := strings.Split(relative, "/")
 	for index, component := range components {
-		var next int
-		var openErr error
-		if index < len(components)-1 {
-			next, openErr = openWorktreeDirectoryAt(current, component)
-		} else {
-			next, openErr = fscompat.Openat(current, component,
-				fscompat.O_RDONLY|fscompat.O_NOFOLLOW|fscompat.O_CLOEXEC|fscompat.O_NONBLOCK, 0)
-		}
+		next, openErr := openScanChild(current, component, index < len(components)-1)
 		fscompat.Close(current)
 		if openErr != nil {
 			return nil, fmt.Errorf("reopen worktree path %q: %w", relative, openErr)

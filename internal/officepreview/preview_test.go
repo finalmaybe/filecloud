@@ -3,10 +3,12 @@ package officepreview
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"io"
 	"strings"
 	"testing"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -98,6 +100,20 @@ func TestReadUnzipLimit(t *testing.T) {
 				t.Fatalf("preview = %+v, want unpacking limit notice with no content", got)
 			}
 		})
+	}
+}
+
+func TestReadWordUTF16(t *testing.T) {
+	for _, order := range []binary.ByteOrder{binary.LittleEndian, binary.BigEndian} {
+		text := `<?xml version="1.0" encoding="UTF-16"?>` + wordXML(wordNamespace, `<w:p><w:r><w:t>例文🙂</w:t></w:r></w:p>`)
+		var part bytes.Buffer
+		if err := binary.Write(&part, order, utf16.Encode([]rune("\ufeff"+text))); err != nil {
+			t.Fatal(err)
+		}
+		got := readPreview(t, Word, makeZIP(t, map[string]string{wordPart: part.String()}))
+		if got.Text != "例文🙂" {
+			t.Fatalf("%v: %+v", order, got)
+		}
 	}
 }
 

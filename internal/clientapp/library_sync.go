@@ -128,7 +128,16 @@ func syncLibrary(ctx context.Context, session *_lockedBoundWorktreeSession, opti
 	}
 	localChanged := snapshot.root != binding.SyncBaseRoot
 	remoteChanged := *head.CommitID != binding.SyncBase
+	var additive bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM initial_folder_merges WHERE worktree=? AND base_commit=?)`, binding.Worktree, binding.SyncBase).Scan(&additive); err != nil {
+		return err
+	}
 	if !localChanged {
+		if additive {
+			if _, err := db.ExecContext(ctx, `DELETE FROM initial_folder_merges WHERE worktree=?`, binding.Worktree); err != nil {
+				return err
+			}
+		}
 		if remoteChanged || snapshot.needsCheckout {
 			checkout := pendingCheckout{ServerURL: binding.ServerURL, LibraryID: binding.LibraryID, Worktree: binding.Worktree,
 				UserID: binding.UserID, DeviceID: binding.DeviceID, TargetCommit: *head.CommitID, HeadETag: head.ETag,
@@ -149,9 +158,12 @@ func syncLibrary(ctx context.Context, session *_lockedBoundWorktreeSession, opti
 	}
 
 	var prepared _preparedSyncPublication
-	if remoteChanged {
+	if remoteChanged || additive {
 		round.budget = _newReplayBudget()
-		prepared, err = prepareSyncMergePublication(ctx, session, options, snapshot, head, round.budget)
+		if additive {
+			head = remoteHead{CommitID: &binding.SyncBase, ETag: binding.HeadETag}
+		}
+		prepared, err = prepareSyncMergePublication(ctx, session, options, snapshot, head, round.budget, additive)
 	} else {
 		prepared, err = prepareDirectSyncPublication(session, participatingTrackedPaths(options.scanConfig), snapshot, head)
 	}
@@ -3283,11 +3295,42 @@ func replacePathIndex(ctx context.Context, db *sql.DB, worktree string, paths []
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, "DELETE FROM path_index WHERE worktree = ?", worktree); err != nil {
-		return errors.Join(err, tx.Rollback())
+	defer tx.Rollback()
+	wanted := make(map[string]checkoutPath, len(paths))
+	for _, p := range paths {
+		wanted[p.path] = p
 	}
-	if err := insertPathIndex(ctx, tx, worktree, paths); err != nil {
-		return errors.Join(err, tx.Rollback())
+	rows, err := tx.QueryContext(ctx, `SELECT path,type,object_id,canonical_mtime,actual_mtime,size FROM path_index WHERE worktree=?`, worktree)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var remove []string
+	for rows.Next() {
+		var old checkoutPath
+		var actual string
+		if err := rows.Scan(&old.path, &old.kind, &old.id, &old.mtime, &actual, &old.size); err != nil {
+			return err
+		}
+		p, ok := wanted[old.path]
+		if ok && p.kind == old.kind && p.id == old.id && p.mtime == old.mtime && p.actualMtime() == actual && p.size == old.size {
+			delete(wanted, old.path)
+			continue
+		}
+		remove = append(remove, old.path)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, path := range remove {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM path_index WHERE worktree=? AND path=?`, worktree, path); err != nil {
+			return err
+		}
+	}
+	for _, p := range wanted {
+		if err := insertPathIndex(ctx, tx, worktree, []checkoutPath{p}); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

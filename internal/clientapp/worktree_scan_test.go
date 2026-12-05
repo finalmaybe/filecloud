@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mingming-cn/filecloud/internal/object"
+	"github.com/mingming-cn/filecloud/internal/syncignore"
 )
 
 func TestScanRejectsOversizedSparseFileBeforeReading(t *testing.T) {
@@ -27,6 +28,24 @@ func TestScanRejectsOversizedSparseFileBeforeReading(t *testing.T) {
 	_, err := scanWorktreeContext(ctx, root, worktreeScanConfig{})
 	if !errors.Is(err, object.ErrPayloadTooLarge) {
 		t.Fatalf("oversized file: %v", err)
+	}
+}
+
+func TestScanIgnoresOnlyExcludedMembershipChanges(t *testing.T) {
+	for _, name := range []string{"editor.tmp", "tracked.txt"} {
+		t.Run(name, func(t *testing.T) {
+			root, path := newScannerTestRoot(t, map[string]string{"keep": "data"})
+			_, err := scanWorktreeWithConfig(root, worktreeScanConfig{ignore: syncignore.Rules{Patterns: []string{"*.tmp"}}, fault: func(f scanFault) error {
+				if f.phase == "after-directory-enumeration-1" {
+					return os.WriteFile(path(name), []byte("data"), 0600)
+				}
+				return nil
+			}})
+			var unstable *unstableWorktreeError
+			if name == "editor.tmp" && err != nil || name == "tracked.txt" && !errors.As(err, &unstable) {
+				t.Fatalf("unexpected scan result: %v", err)
+			}
+		})
 	}
 }
 

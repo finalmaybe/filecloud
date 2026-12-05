@@ -8,7 +8,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -184,14 +183,18 @@ func Fstat(fd int, stat *Stat_t) error {
 		(*byte)(unsafe.Pointer(&basic)), uint32(unsafe.Sizeof(basic))); err != nil {
 		return err
 	}
-	mtime := time.Unix(0, info.LastWriteTime.Nanoseconds())
-	changeTime := windows.Filetime{LowDateTime: uint32(basic.ChangeTime), HighDateTime: uint32(uint64(basic.ChangeTime) >> 32)}
-	change := time.Unix(0, changeTime.Nanoseconds())
-	*stat = Stat_t{Dev: uint64(info.VolumeSerialNumber), Ino: uint64(info.FileIndexHigh)<<32 | uint64(info.FileIndexLow), Mode: kind, Nlink: uint64(info.NumberOfLinks), Size: int64(uint64(info.FileSizeHigh)<<32 | uint64(info.FileSizeLow)), Mtim: Timespec{mtime.Unix(), int64(mtime.Nanosecond())}, Ctim: Timespec{change.Unix(), int64(change.Nanosecond())}}
+	mtime := filetimeSpec(uint64(info.LastWriteTime.HighDateTime)<<32 | uint64(info.LastWriteTime.LowDateTime))
+	change := filetimeSpec(uint64(basic.ChangeTime))
+	*stat = Stat_t{Dev: uint64(info.VolumeSerialNumber), Ino: uint64(info.FileIndexHigh)<<32 | uint64(info.FileIndexLow), Mode: kind, Nlink: uint64(info.NumberOfLinks), Size: int64(uint64(info.FileSizeHigh)<<32 | uint64(info.FileSizeLow)), Mtim: mtime, Ctim: change}
 	if stat.Ino == 0 || stat.Ino > math.MaxInt64 {
 		return errors.New("NTFS file identity is not safely representable")
 	}
 	return nil
+}
+
+// FILETIME counts 100 ns intervals since 1601. Convert seconds first to avoid nanosecond overflow.
+func filetimeSpec(ticks uint64) Timespec {
+	return Timespec{Sec: int64(ticks/10_000_000) - 11_644_473_600, Nsec: int64(ticks%10_000_000) * 100}
 }
 func Fstatat(dirfd int, path string, stat *Stat_t, flags int) error {
 	fd, err := Openat(dirfd, path, O_RDONLY|O_NOFOLLOW, 0)

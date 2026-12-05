@@ -26,13 +26,14 @@ func (c *Catalog) listFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	owner, _ := auth.UserID(r.Context())
-	page, err := c.Snapshot(r.Context(), owner, lib, commit, path, offset)
+	w.Header().Add("Vary", "Filecloud-Directory-Sizes")
+	page, err := c.snapshot(r.Context(), owner, lib, commit, path, offset, r.Header.Get("Filecloud-Directory-Sizes") != "deferred")
 	if err != nil {
 		h.writeBrowseError(w, err)
 		return
 	}
 	if page.Kind != "Directory" {
-		h.invalid(w)
+		h.writeError(w, http.StatusNotFound, 2000, "directory not found")
 		return
 	}
 	listing := directoryListing{Path: page.Path, Parent: page.Parent, Entries: page.Entries, NextOffset: page.Next}
@@ -51,6 +52,15 @@ func (c *Catalog) getLibrarySize(w http.ResponseWriter, r *http.Request) {
 	lib := r.PathValue("LibraryId")
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	commit := q.Get("CommitId")
+	dir := "."
+	if values, ok := q["Path"]; ok {
+		if len(values) != 1 || !object.ValidPath(values[0]) {
+			h.invalid(w)
+			return
+		}
+		dir = values[0]
+		delete(q, "Path")
+	}
 	if err != nil || !validUUID(lib) || len(q) != 1 || len(q["CommitId"]) != 1 || !object.ValidID(commit) {
 		h.invalid(w)
 		return
@@ -64,9 +74,13 @@ func (c *Catalog) getLibrarySize(w http.ResponseWriter, r *http.Request) {
 	defer release()
 	done := h.store.UseLibrary(owner, lib)
 	defer done()
-	root, err := c.publishedEntry(ctx, owner, lib, commit, ".")
+	root, err := c.publishedEntry(ctx, owner, lib, commit, dir)
 	if err != nil {
 		h.writeBrowseError(w, err)
+		return
+	}
+	if root.Type != "Directory" {
+		h.writeError(w, http.StatusNotFound, 2000, "directory not found")
 		return
 	}
 	size, err := c.measureEntry(ctx, owner, lib, root, make(map[string]entryTotals))

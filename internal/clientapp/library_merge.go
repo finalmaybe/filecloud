@@ -75,7 +75,7 @@ type _preparedMerge struct {
 }
 
 func prepareSyncMergePublication(ctx context.Context, session *_lockedBoundWorktreeSession, options bindOptions,
-	snapshot worktreeSnapshot, head remoteHead, budget *_replayBudget) (_preparedSyncPublication, error) {
+	snapshot worktreeSnapshot, head remoteHead, budget *_replayBudget, additive bool) (_preparedSyncPublication, error) {
 	binding, config := session.binding, session.config
 	if head.CommitID == nil {
 		return _preparedSyncPublication{}, errors.New("remote merge Head is empty")
@@ -84,8 +84,12 @@ func prepareSyncMergePublication(ctx context.Context, session *_lockedBoundWorkt
 	if err != nil || remote.AuthorUserID != binding.UserID {
 		return _preparedSyncPublication{}, errors.Join(errors.New("verify remote Head for merge"), err)
 	}
-	capturedData, capturedID, err := canonicalCommit(binding.UserID, binding.DeviceID, snapshot.root,
-		[]string{binding.SyncBase}, config.now)
+	message := "sync"
+	if additive {
+		message = folderImportMessage
+	}
+	capturedData, capturedID, err := canonicalCommitMessage(binding.UserID, binding.DeviceID, snapshot.root,
+		[]string{binding.SyncBase}, config.now, message)
 	if err != nil {
 		return _preparedSyncPublication{}, err
 	}
@@ -522,6 +526,13 @@ func _mergeDirectoryTrees(ctx context.Context, options bindOptions, snapshot wor
 		case "files":
 			merger.files[value.id] = value.data
 		}
+	}
+	// A confirmed folder import compares two sets of additions. Record this on
+	// the capture so crash recovery and conflict-provenance replay use the same rule.
+	if localSeed.Message == folderImportMessage {
+		empty := object.Directory{}.Bytes()
+		baseRoot = object.ID(empty)
+		merger.directories[baseRoot] = empty
 	}
 	root, err := merger.merge(baseRoot, localRoot, remoteRoot, "", 0)
 	if err != nil {

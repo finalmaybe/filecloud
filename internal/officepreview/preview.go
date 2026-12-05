@@ -3,12 +3,16 @@ package officepreview
 
 import (
 	"archive/zip"
+	"bufio"
 	"bytes"
 	"encoding/xml"
+	"fmt"
 	"io"
 	"path"
 	"strings"
 	"unicode/utf8"
+
+	"golang.org/x/text/encoding/unicode"
 )
 
 const (
@@ -82,7 +86,22 @@ func Read(r io.Reader, media string, size int64) (Document, error) {
 
 // walkXML checks the entire XML document, even when the preview is already full.
 func walkXML(r io.Reader, visit func(xml.Token, int) bool) bool {
-	d := xml.NewDecoder(r)
+	buffer := bufio.NewReader(r)
+	prefix, _ := buffer.Peek(2)
+	d := xml.NewDecoder(buffer)
+	if bytes.Equal(prefix, []byte{0xff, 0xfe}) || bytes.Equal(prefix, []byte{0xfe, 0xff}) {
+		order := unicode.BigEndian
+		if prefix[0] == 0xff {
+			order = unicode.LittleEndian
+		}
+		d = xml.NewDecoder(unicode.UTF16(order, unicode.ExpectBOM).NewDecoder().Reader(buffer))
+		d.CharsetReader = func(label string, decoded io.Reader) (io.Reader, error) {
+			if strings.EqualFold(label, "utf-16") || (order == unicode.LittleEndian && strings.EqualFold(label, "utf-16le")) || (order == unicode.BigEndian && strings.EqualFold(label, "utf-16be")) {
+				return decoded, nil
+			}
+			return nil, fmt.Errorf("XML encoding %q conflicts with UTF-16 BOM", label)
+		}
+	}
 	depth := 0
 	seenRoot := false
 	for {

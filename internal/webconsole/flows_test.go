@@ -173,6 +173,18 @@ func TestOnlineAccountsAndOwnerIsolation(t *testing.T) {
 		t.Fatal("missing confirmation")
 	}
 	reset.Set("confirm", "yes")
+	account, err := f.db.FindUserByUsername(t.Context(), reset.Get("username"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status := f.req("POST", "/accounts/reset", reset).Code; status != 400 {
+		t.Fatalf("missing reset ID: %d", status)
+	}
+	reset.Set("id", id2) // The displayed name must never retarget a stale account ID.
+	if f.req("POST", "/accounts/reset", reset).Code != 404 {
+		t.Fatal("reset accepted a mismatched account ID")
+	}
+	reset.Set("id", account.ID)
 	if f.req("POST", "/accounts/reset", reset).Code != 303 {
 		t.Fatal("reset failed")
 	}
@@ -212,7 +224,7 @@ func TestSetAccountPasswordRejectsInvalidPassword(t *testing.T) {
 					if route == "/accounts/create" {
 						name = "new-account"
 					}
-					form := url.Values{"username": {name}, "password": {tc.password}, "confirm": {"yes"}}
+					form := url.Values{"id": {before.ID}, "username": {name}, "password": {tc.password}, "confirm": {"yes"}}
 					var w *httptest.ResponseRecorder
 					if route == "/accounts/reset" {
 						r := httptest.NewRequest(http.MethodPost, origin+route, strings.NewReader(form.Encode()))

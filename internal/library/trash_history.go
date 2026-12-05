@@ -112,13 +112,7 @@ func (c *Catalog) archiveRemovedHistory(ctx context.Context, owner, lib, head st
 				if entry.Type != "File" || !tracked || (expired && seen[p]) {
 					continue
 				}
-				change := "added"
-				if old.Type == "File" {
-					change = "content"
-					if old.ID == entry.ID {
-						change = "modified-time"
-					}
-				}
+				change := revisionChange(entry, old)
 				removed[idx].Versions = append(removed[idx].Versions, storage.ArchivedVersion{Path: p, Source: id, FileID: entry.ID, Modified: entry.ModifiedAt, Change: change})
 				seen[p] = true
 			}

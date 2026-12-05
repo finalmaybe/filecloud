@@ -221,11 +221,11 @@ func decodeTrashIDs(r io.Reader) []int64 {
 
 func (c *Catalog) retentionAPI(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		storage.Retention
-		Confirm string
-		Apply   bool
+		TrashDays, HistoryDays *int
+		Confirm                string
+		Apply                  bool
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, _maxRequestBody)).Decode(&req); err != nil || req.TrashDays < 0 || req.TrashDays > 36500 || req.HistoryDays < -1 || req.HistoryDays > 36500 {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, _maxRequestBody)).Decode(&req); err != nil || req.TrashDays == nil || req.HistoryDays == nil || *req.TrashDays < 0 || *req.TrashDays > 36500 || *req.HistoryDays < -1 || *req.HistoryDays > 36500 {
 		c.core.invalid(w)
 		return
 	}
@@ -235,7 +235,8 @@ func (c *Catalog) retentionAPI(w http.ResponseWriter, r *http.Request) {
 		c.core.writeBrowseError(w, err)
 		return
 	}
-	impact, err := c.PreviewRetention(r.Context(), lib, req.Retention)
+	next := storage.Retention{TrashDays: *req.TrashDays, HistoryDays: *req.HistoryDays}
+	impact, err := c.PreviewRetention(r.Context(), lib, next)
 	if err != nil {
 		c.core.writeBrowseError(w, err)
 		return
@@ -245,7 +246,7 @@ func (c *Catalog) retentionAPI(w http.ResponseWriter, r *http.Request) {
 			c.core.writeError(w, 412, 3002, "retention preview changed")
 			return
 		}
-		if err = c.SetRetention(r.Context(), lib, req.Retention); err != nil {
+		if err = c.SetRetention(r.Context(), lib, next); err != nil {
 			c.changeError(w, err)
 			return
 		}

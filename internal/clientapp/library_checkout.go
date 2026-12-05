@@ -456,6 +456,10 @@ func deriveRemotePathsWithRules(ctx context.Context, options bindOptions, root s
 				omitted = append(omitted, value)
 				continue
 			}
+			stamp, err := parseCanonicalProtocolMtime(entry.ModifiedAt)
+			if err != nil || !mtimeRepresentable(stamp) {
+				return fmt.Errorf("checkout mtime outside representable range at %q", path)
+			}
 			if entry.Type == "Directory" {
 				start := len(paths)
 				paths = append(paths, value)
@@ -648,13 +652,12 @@ func cachedDownload(ctx context.Context, options bindOptions, kind, id string, f
 	}
 	defer directory.Close()
 	name := id[2:]
-	if data, found, err := readCacheFile(directory, name); err != nil {
+	cached, found, err := readCacheFile(directory, name)
+	if err != nil {
 		return nil, err
-	} else if found {
-		if validate(data) != nil {
-			return nil, errors.New("cached object failed verification")
-		}
-		return data, nil
+	}
+	if found && validate(cached) == nil {
+		return cached, nil
 	}
 	data, err := fetch()
 	if err != nil {
@@ -687,6 +690,12 @@ func cachedDownload(ctx context.Context, options bindOptions, kind, id string, f
 	}
 	if err := temp.Close(); err != nil {
 		return nil, err
+	}
+	if found {
+		// Preserve the old cache entry until a verified replacement is durable.
+		if err := fscompat.Unlinkat(int(directory.Fd()), name, 0); err != nil && !errors.Is(err, fscompat.ENOENT) {
+			return nil, fmt.Errorf("remove corrupt cached object: %w", err)
+		}
 	}
 	if err := renameNoReplace(int(directory.Fd()), tempName, int(directory.Fd()), name); err != nil {
 		if !errors.Is(err, fscompat.EEXIST) {
@@ -1285,6 +1294,9 @@ func setOpenFileMtime(file *os.File, value string) error {
 		if err != nil || parsed.UTC().Format(time.RFC3339Nano) != value {
 			return errors.New("mtime is neither canonical protocol UTC nor exact rollback evidence")
 		}
+	}
+	if !mtimeRepresentable(parsed) {
+		return errors.New("checkout mtime is outside the representable nanosecond range")
 	}
 	if err := setFileMtime(file, parsed); err != nil {
 		return fmt.Errorf("set checkout mtime: %w", err)

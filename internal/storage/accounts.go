@@ -144,12 +144,18 @@ func (s *Store) RenameUser(ctx context.Context, userID, username string, now tim
 	return nil
 }
 
+const resetPasswordSQL = `UPDATE users SET password_hash = $1, updated_at = $2, totp_pending = NULL, totp_pending_until = 0 WHERE username_key = $3`
+
+// ResetAccountPassword binds a web confirmation to both the displayed name and the immutable account ID.
+func (s *Store) ResetAccountPassword(ctx context.Context, id, username, passwordHash string, now time.Time) error {
+	_, key := CanonicalUsername(username)
+	return s.updateAccountAndRevokeSessions(ctx, now, resetPasswordSQL+` AND id = $4 RETURNING id`, passwordHash, formatTime(now), s.metadataName(key), id)
+}
+
 // ResetPassword replaces a password hash and revokes every active token atomically.
 func (s *Store) ResetPassword(ctx context.Context, username, passwordHash string, now time.Time) error {
 	_, key := CanonicalUsername(username)
-	return s.updateAccountAndRevokeSessions(ctx, now, `
-		UPDATE users SET password_hash = $1, updated_at = $2, totp_pending = NULL, totp_pending_until = 0
-		WHERE username_key = $3 RETURNING id`,
+	return s.updateAccountAndRevokeSessions(ctx, now, resetPasswordSQL+` RETURNING id`,
 		passwordHash, formatTime(now), s.metadataName(key))
 }
 

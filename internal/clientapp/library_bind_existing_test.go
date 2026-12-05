@@ -12,7 +12,77 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/mingming-cn/filecloud/internal/library"
+	"github.com/mingming-cn/filecloud/internal/object"
 )
+
+func TestExistingFolderMergeWithoutEmptyAncestor(t *testing.T) {
+	e := newLibraryCLIEnvironment(t, library.Config{})
+	base := mustServerURL(t, e.server.URL)
+	ctx := t.Context()
+	token := []byte(e.token)
+	put := func(kind string, data []byte) string {
+		t.Helper()
+		id := object.ID(data)
+		if err := putMetadata(ctx, base, testClientLibraryID, token, kind, id, data); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	emptyFile := put("files", object.File{}.Bytes())
+	const stamp = "2025-01-01T00:00:00Z"
+	root := put("directories", object.Directory{Entries: []object.DirectoryEntry{{Name: "remote", Type: "File", ID: emptyFile, ModifiedAt: stamp}, {Name: "shared", Type: "File", ID: emptyFile, ModifiedAt: stamp}}}.Bytes())
+	head := put("commits", object.Commit{Root: root, AuthorUserID: testClientUserID, DeviceID: testOtherDeviceID, CreatedAt: stamp, Message: "WebDAV PUT"}.Bytes())
+	if _, _, err := updateRemoteHead(ctx, base, testClientLibraryID, token, `"head-version-0"`, head); err != nil {
+		t.Fatal(err)
+	}
+	dir, tree := newClientPaths(t)
+	writeLibraryIgnoreFile(t, filepath.Join(tree, "local"), "new")
+	writeLibraryIgnoreFile(t, filepath.Join(tree, "shared"), "local edit")
+	args := bindArgs(dir, e.server.URL, testClientLibraryID, tree, testClientDeviceID)
+	var out bytes.Buffer
+	run := func(extra ...string) {
+		t.Helper()
+		out.Reset()
+		if err := runTest(ctx, append(args, extra...), strings.NewReader(e.token), &out, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("--preview-merge")
+	var plan folderMergePreview
+	if err := json.Unmarshal(out.Bytes(), &plan); err != nil || plan.Conflict.Count != 1 || plan.Upload.Count != 1 || plan.Download.Count != 1 {
+		t.Fatalf("preview %+v: %v", plan, err)
+	}
+	run("--merge-existing", plan.Candidate)
+	interrupted := errors.New("stop before publication")
+	err := runLibraryWithConfig(ctx, []string{"sync", "--client-dir", dir, "--worktree", tree}, nil, io.Discard, io.Discard, libraryClientConfig{checkFilesystem: func(*os.File) error { return nil }, beforeHeadCAS: func() error { return interrupted }})
+	if !errors.Is(err, interrupted) {
+		t.Fatalf("expected interrupted publication, got %v", err)
+	}
+	// Another device can advance Head while this local import is interrupted.
+	nextRoot := put("directories", object.Directory{Entries: []object.DirectoryEntry{{Name: "later", Type: "File", ID: emptyFile, ModifiedAt: stamp}, {Name: "remote", Type: "File", ID: emptyFile, ModifiedAt: stamp}, {Name: "shared", Type: "File", ID: emptyFile, ModifiedAt: stamp}}}.Bytes())
+	next := put("commits", object.Commit{Root: nextRoot, Parents: []string{head}, AuthorUserID: testClientUserID, DeviceID: testOtherDeviceID, CreatedAt: stamp, Message: "WebDAV PUT"}.Bytes())
+	if _, _, err := updateRemoteHead(ctx, base, testClientLibraryID, token, `"head-version-1"`, next); err != nil {
+		t.Fatal(err)
+	}
+	if err := syncTestWorktree(t, dir, tree); err != nil {
+		t.Fatal(err)
+	}
+	checkLibraryIgnoreFile(t, filepath.Join(tree, "remote"), "")
+	checkLibraryIgnoreFile(t, filepath.Join(tree, "shared"), "")
+	checkLibraryIgnoreFile(t, filepath.Join(tree, "local"), "new")
+	entries, err := os.ReadDir(tree)
+	if err != nil || len(entries) != 5 {
+		t.Fatalf("merged entries %v: %v", entries, err)
+	}
+	for _, entry := range entries {
+		if entry.Name() != "local" && entry.Name() != "shared" && entry.Name() != "remote" && entry.Name() != "later" {
+			checkLibraryIgnoreFile(t, filepath.Join(tree, entry.Name()), "local edit")
+		}
+	}
+	assertTestConverged(t, e, dir, tree)
+}
 
 func TestExistingFolderPreviewRejectsChangedHeadAndCaseCollision(t *testing.T) {
 	state := newImportedBinding(t)

@@ -65,6 +65,10 @@ export function DeletionPaths(v: $models.Review, offset: number): $CancellablePr
     return $Call.ByName("main.Workspace.DeletionPaths", v, offset);
 }
 
+export function DirectorySize(id: string, commit: string, dir: string): $CancellablePromise<string> {
+    return $Call.ByName("main.Workspace.DirectorySize", id, commit, dir);
+}
+
 export function DismissConflict(id: string, pair: $models.Conflict): $CancellablePromise<void> {
     return $Call.ByName("main.Workspace.DismissConflict", id, pair);
 }

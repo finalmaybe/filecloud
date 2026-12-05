@@ -29,7 +29,7 @@ func (c *Catalog) OpenFileVersion(ctx context.Context, owner string, target Vers
 	if err != nil {
 		return VersionFile{}, err
 	}
-	return c.openEntryFile(ctx, owner, target.LibraryID, entry)
+	return c.openEntryFile(ctx, owner, target.LibraryID, entry.DirectoryEntry)
 }
 
 // OpenSnapshotFile reads the listed snapshot, including files unchanged in that commit.
@@ -103,69 +103,74 @@ func (b *fileBlocks) ReadAt(p []byte, off int64) (int, error) {
 	return n, nil
 }
 
-func (c *Catalog) versionEntry(ctx context.Context, owner string, v VersionTarget) (object.DirectoryEntry, error) {
+type versionRecord struct {
+	object.DirectoryEntry
+	change string
+}
+
+func (c *Catalog) versionEntry(ctx context.Context, owner string, v VersionTarget) (versionRecord, error) {
+	var record versionRecord
 	if !object.ValidPath(v.Path) || v.Path == "." || !object.ValidID(v.CommitID) {
-		return object.DirectoryEntry{}, ErrInvalidPath
+		return record, ErrInvalidPath
 	}
 	commit, err := c.core.commitDetail(ctx, owner, v.LibraryID, v.CommitID)
 	if err != nil {
-		return object.DirectoryEntry{}, err
+		return record, err
 	}
 	if commit.Role != _historyRoleMainline {
-		return object.DirectoryEntry{}, storage.ErrLibraryNotFound
+		return record, storage.ErrLibraryNotFound
 	}
 	deleted, err := c.core.store.DeletedFileVersions(ctx, owner, v.LibraryID, v.Path, []string{v.CommitID})
 	if err != nil {
-		return object.DirectoryEntry{}, err
+		return record, err
 	}
 	if deleted[v.CommitID] {
-		return object.DirectoryEntry{}, storage.ErrLibraryNotFound
+		return record, storage.ErrLibraryNotFound
 	}
 	archived, err := c.core.store.ArchivedAtPath(ctx, owner, v.LibraryID, v.Path, []string{v.CommitID}, c.core.now())
 	if err != nil {
-		return object.DirectoryEntry{}, err
+		return record, err
 	}
 	if row, ok := archived[v.CommitID]; ok {
-		return object.DirectoryEntry{Name: path.Base(v.Path), Type: "File", ID: row.FileID, ModifiedAt: row.Modified}, nil
+		return versionRecord{object.DirectoryEntry{Name: path.Base(v.Path), Type: "File", ID: row.FileID, ModifiedAt: row.Modified}, row.Change}, nil
 	}
 	entry, err := c.pathEntry(ctx, owner, v.LibraryID, commit.Root, v.Path)
 	if err != nil {
-		return entry, err
+		return record, err
 	}
 	if entry.Type != "File" {
-		return entry, storage.ErrLibraryNotFound
+		return record, storage.ErrLibraryNotFound
 	}
 	expired, err := c.core.store.SnapshotExpired(ctx, owner, v.LibraryID, v.CommitID, c.core.now())
 	if err != nil {
-		return entry, err
+		return record, err
 	}
 	if expired {
-
 		lib, err := c.core.store.GetLibrary(ctx, owner, v.LibraryID)
 		if err != nil {
-			return entry, err
+			return record, err
 		}
 		current, err := c.publishedEntry(ctx, owner, v.LibraryID, *lib.HeadCommitID, v.Path)
 		if err != nil {
-			return entry, err
+			return record, err
 		}
 		if current != entry {
-			return entry, storage.ErrLibraryNotFound
+			return record, storage.ErrLibraryNotFound
 		}
 	}
-	// An unchanged snapshot is not a separate timeline record.
+	var previous object.DirectoryEntry
 	if len(commit.Parents) > 0 {
 		parent, err := c.core.readHistoryCommitObject(ctx, owner, v.LibraryID, commit.Parents[0])
 		if err != nil {
-			return entry, err
+			return record, err
 		}
-		previous, err := c.pathEntry(ctx, owner, v.LibraryID, parent.Root, v.Path)
+		previous, err = c.pathEntry(ctx, owner, v.LibraryID, parent.Root, v.Path)
 		if err != nil {
-			return entry, err
+			return record, err
 		}
 		if entry == previous {
-			return entry, storage.ErrLibraryNotFound
+			return record, storage.ErrLibraryNotFound
 		}
 	}
-	return entry, nil
+	return versionRecord{entry, revisionChange(entry, previous)}, nil
 }

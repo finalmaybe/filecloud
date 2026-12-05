@@ -97,6 +97,9 @@ func (s *Workspace) doCatalogRequest(ctx context.Context, client *http.Client, i
 		return nil, errSession
 	}
 	req.Header.Set("Authorization", "Bearer "+p.token)
+	if endpoint == "files" {
+		req.Header.Set("Filecloud-Directory-Sizes", "deferred")
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -185,6 +188,11 @@ func (s *Workspace) Files(id, commit, dir string, offset int) (Directory, error)
 	var v struct{ Directory Directory }
 	err := s.catalogJSON(id, "files", q, nil, &v)
 	return v.Directory, err
+}
+func (s *Workspace) DirectorySize(id, commit, dir string) (string, error) {
+	var v struct{ Size string }
+	err := s.catalogJSON(id, "size", url.Values{"CommitId": {commit}, "Path": {dir}}, nil, &v)
+	return v.Size, err
 }
 func (s *Workspace) LibraryInfo(id string) (LibraryInfo, error) {
 	var v struct{ Library LibraryInfo }

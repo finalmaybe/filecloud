@@ -47,7 +47,7 @@ func TestAccountLanguageOverridesBrowser(t *testing.T) {
 	}
 	set("en", http.StatusSeeOther)
 	set("fr", http.StatusBadRequest)
-	if err := f.sessions.SetAccountPassword(t.Context(), "second", f.pass, "test", true); err != nil {
+	if err := f.sessions.SetAccountPassword(t.Context(), "second", f.pass, "test", ""); err != nil {
 		t.Fatal(err)
 	}
 	second := f.req("POST", "/login", url.Values{"username": {"second"}, "password": {f.pass}})

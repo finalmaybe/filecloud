@@ -75,7 +75,7 @@ func TestUserSettingsChangePassword(t *testing.T) {
 
 			const otherName = "second"
 			otherPassword := rand.Text()[:18]
-			if err := f.sessions.SetAccountPassword(t.Context(), otherName, otherPassword, "test", true); err != nil {
+			if err := f.sessions.SetAccountPassword(t.Context(), otherName, otherPassword, "test", ""); err != nil {
 				t.Fatal("could not create other account")
 			}
 			other, err := f.db.FindUserByUsername(t.Context(), otherName)

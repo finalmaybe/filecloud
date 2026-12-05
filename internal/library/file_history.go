@@ -84,6 +84,16 @@ func (c *Catalog) deleteFileVersion(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func revisionChange(current, parent object.DirectoryEntry) string {
+	if parent.Type != "File" {
+		return "added"
+	}
+	if current.ID != parent.ID {
+		return "content"
+	}
+	return "modified-time"
+}
+
 // FileHistory lists mainline commits that introduced a file state at the given path.
 func (c *Catalog) FileHistory(ctx context.Context, owner, lib, anchor, filePath, cursor string) (FileHistory, error) {
 	result := FileHistory{LibraryID: lib, Anchor: anchor, Path: filePath, Parent: path.Dir(filePath), Versions: []FileVersion{}}
@@ -184,13 +194,7 @@ func (c *Catalog) FileHistory(ctx context.Context, owner, lib, anchor, filePath,
 				continue
 			}
 		}
-		change := "modified-time"
-		switch {
-		case parent.Type != "File":
-			change = "added"
-		case current.ID != parent.ID:
-			change = "content"
-		}
+		change := revisionChange(current, parent)
 		if synthetic {
 			change = row.Change
 		}

@@ -270,6 +270,8 @@ func syncErrorCode(err error) string {
 	var network net.Error
 	var transient *transientRemoteError
 	switch {
+	case errors.Is(err, errLibraryPageExpired):
+		return "library_page_expired"
 	case errors.Is(err, errWorktreeOverlap):
 		return "worktree_overlap"
 	case errors.Is(err, errFSJournalRootChanged):
@@ -298,8 +300,6 @@ func syncErrorCode(err error) string {
 		return "import_required"
 	case errors.Is(err, errMergeNameCollision):
 		return "merge_name_collision"
-	case errors.Is(err, errMergeBaseUnavailable):
-		return "merge_history_unavailable"
 	case errors.Is(err, errCannotImport):
 		return "no_common_base"
 	case errors.As(err, &del):

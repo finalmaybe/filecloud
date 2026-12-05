@@ -94,7 +94,7 @@ Authorization: Bearer <opaque-token>
 | `POST /trash/{id}/restore` | `Destination` 为可选的资料库相对路径；占用返回 `409/3008`，成功返回 `204`。`Version` 记录只放回版本列表。 |
 | `POST /trash/restore` | JSON `{"IDs":[123,124]}`，接受 1–100 个互不重复的正整数 ID。文件和目录恢复到原位置，历史版本放回版本列表。整批成功返回 `204`；非法选择 `400/1000`，缺失或过期 `404/2000`，目标已占用 `409/3008`。包含文件或目录时只发布一个新版本，纯历史记录不移动 Head。 |
 | `POST /trash/delete` | JSON `{"IDs":[123,124]}`，发送 1–100 个互不重复的正整数回收站记录 `ID`，单项也用该接口。成功返回 `204`，无响应体；非法参数返回 `400/1000`；任一记录不存在、不属于当前所有者和资料库、已恢复或已到期，整批不删除并返回 `404/2000`。 |
-| `POST /retention` | JSON：`TrashDays`、`HistoryDays`，0 跟随默认，历史另支持 -1 永久。`Apply:false` 预览 `Count`、`RestoredRecords`、`Bytes` 和 `Token`。保存时发送相同天数、`Apply:true`、`Confirm`；服务端重算影响，确认不匹配返回 `412`。 |
+| `POST /retention` | JSON：必须同时提供 `TrashDays`、`HistoryDays`（缺少或为 null 返回 400，保留原策略），0 跟随默认，历史另支持 -1 永久。`Apply:false` 预览 `Count`、`RestoredRecords`、`Bytes` 和 `Token`。保存时发送相同天数、`Apply:true`、`Confirm`；服务端重算影响，确认不匹配返回 `412`。 |
 
 回收站永久删除支持 `File`、`Directory` 与 `Version`。它只移除回收站记录及随附归档关联，不更新 Head、不修改快照，已隐藏的单文件版本仍保持隐藏；内容对象由既有 GC 规则处理。响应丢失时先重新读取回收站核对，不自动重试。Web 控制台使用同源 `POST /libraries/{library}/trash/delete` 表单，通过重复的 `id` 字段提交所选记录，使用相同的整批语义。批量恢复对应同源 `POST /libraries/{library}/trash/restore-selected`，同样通过重复的 `id` 字段提交；恢复不会覆盖同名文件或合并同名目录。
 
@@ -212,11 +212,11 @@ LibraryId 由客户端生成 UUID，并只在当前认证用户的所有者作�
 
 `GET /v1/libraries/{LibraryId}/files` 返回当前发布版本的根目录。可选查询参数：`CommitId` 固定已发布提交，`Path` 指定规范相对目录（默认 `.`），`Offset` 是从零开始的目录项偏移量（默认 0）。
 
-响应包含 `RetCode`、`Message` 和 `Directory`。`Directory` 含 `CommitId`、`Path`、`Parent`、`Entries`（每项含 `Name`、`Type`、`ModifiedAt`、`Size`）和 `NextOffset`。`Size` 是十进制字节数字符串：文件为逻辑长度，目录为该快照下所有子文件长度之和（递归、按路径计数），空文件和空目录均为 `"0"`。每页最多 50 项；翻页沿用返回的 `CommitId` 和 `Path`，传入 `NextOffset`；零表示结束。尚未发布的资料库根目录返回 `CommitId: null` 和 `Entries: []`；已发布的空目录返回实际提交 ID 和空数组。未知库、他人资料库、未发布的提交和不存在的路径返回 `404/2000`；非法参数、超出目录长度的偏移或请求文件而非目录返回 `400/1000`。只读取元数据，不下载文件内容。
+响应包含 `RetCode`、`Message` 和 `Directory`。`Directory` 含 `CommitId`、`Path`、`Parent`、`Entries`（每项含 `Name`、`Type`、`ModifiedAt`、`Size`）和 `NextOffset`。`Size` 是十进制字节数字符串：文件为逻辑长度，目录为该快照下所有子文件长度之和（递归、按路径计数），空文件和空目录均为 `"0"`。每页最多 50 项；翻页沿用返回的 `CommitId` 和 `Path`，传入 `NextOffset`；零表示结束。尚未发布的资料库根目录返回 `CommitId: null` 和 `Entries: []`；已发布的空目录返回实际提交 ID 和空数组。未知库、他人资料库、未发布的提交和不存在的目录（包括该路径现为文件）返回 `404/2000`；非法参数或超出目录长度的偏移返回 `400/1000`。只读取元数据，不下载文件内容。网页与桌面浏览时发送 `Filecloud-Directory-Sizes: deferred`，目录项 `Size` 返回空字符串，文件大小不变；需要某个目录的大小时再单独查询。
 
 ## GetLibrarySize
 
-`GET /v1/libraries/{LibraryId}/size?CommitId=…` 返回 `RetCode`、`Message`、`Size` 与 `Items`。`Items` 是快照内文件和子目录的路径总数（十进制字符串，不含根目录）。`Size` 为该已发布快照根目录的逻辑字节总数（十进制字符串），包含全部子目录，每个文件路径分别计数，不叠加其他版本或回收站。网页先显示资料库列表，再按各行的 `HeadCommitId` 读取大小；没有 Head 的库直接显示 `0 B`。
+`GET /v1/libraries/{LibraryId}/size?CommitId=…` 返回 `RetCode`、`Message`、`Size` 与 `Items`。`Items` 是快照内文件和子目录的路径总数（十进制字符串，不含根目录）。`Size` 为该已发布快照根目录的逻辑字节总数（十进制字符串），包含全部子目录，每个文件路径分别计数，不叠加其他版本或回收站。可附加 `Path` 指定该快照内的目录，仅统计其子树。网页先显示资料库列表，再按各行的 `HeadCommitId` 读取大小；没有 Head 的库直接显示 `0 B`。
 
 ## GetFileHistory
 

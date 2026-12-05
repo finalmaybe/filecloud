@@ -45,7 +45,7 @@
     <h2 id="reset-title-{{.ID}}">{{t "重置密码"}}</h2>
     <form class="fields" method="post" action="/accounts/reset">
       <small id="reset-effect-{{.ID}}">{{tf "重置 %s 的密码后，该账号所有设备的 Web 和 CLI 会话以及 WebDAV 应用密码都会失效。" .Username}}</small>
-      <input type="hidden" name="username" value="{{.Username}}">
+      <input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="username" value="{{.Username}}">
       <input type="hidden" name="confirm" value="yes">
       <label>{{t "新密码"}}<input type="password" name="password" required autocomplete="new-password" aria-describedby="reset-password-hint-{{.ID}}" pattern="[\s\S]{6,18}" autofocus></label>
       <small id="reset-password-hint-{{.ID}}">{{t "新密码须为 6–18 个字符。"}}</small>

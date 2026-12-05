@@ -29,7 +29,7 @@ func TestUserSettingsRenameLoginUsername(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.sessions.SetAccountPassword(t.Context(), "Réserve", f.pass, "test", true); err != nil {
+	if err := f.sessions.SetAccountPassword(t.Context(), "Réserve", f.pass, "test", ""); err != nil {
 		t.Fatal(err)
 	}
 	other, err := f.db.FindUserByUsername(t.Context(), "Réserve")
@@ -172,7 +172,7 @@ func TestUserSettingsAvatarIsPrivate(t *testing.T) {
 		t.Fatalf("avatar HEAD = %d, length %q, body length %d", head.Code, head.Header().Get("Content-Length"), head.Body.Len())
 	}
 
-	if err := f.sessions.SetAccountPassword(t.Context(), "second", f.pass, "test", true); err != nil {
+	if err := f.sessions.SetAccountPassword(t.Context(), "second", f.pass, "test", ""); err != nil {
 		t.Fatal(err)
 	}
 	login := f.req("POST", "/login", url.Values{"username": {"second"}, "password": {f.pass}})

@@ -103,10 +103,17 @@ func runLibraryList(ctx context.Context, args []string, stdin io.Reader, stdout,
 	}
 	target := base.JoinPath("v1/libraries")
 	target.RawQuery = query.Encode()
-	return writeLibraryCommandResponse(ctx, "list libraries", func() (*http.Request, error) {
+	err = writeLibraryCommandResponse(ctx, "list libraries", func() (*http.Request, error) {
 		return authenticatedRequest(ctx, http.MethodGet, target.String(), token, nil)
 	}, validateLibraryListEnvelope, stdout, http.StatusOK)
+	var status *remoteStatusError
+	if *pageToken != "" && errors.As(err, &status) && status.status == http.StatusBadRequest {
+		return errLibraryPageExpired
+	}
+	return err
 }
+
+var errLibraryPageExpired = errors.New("library page token is invalid or expired; restart from the first page")
 
 func runLibraryInspect(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	flags := cliconfig.NewFlagSet("library inspect", stderr)

@@ -105,7 +105,15 @@ func (c *console) saveAccount(w http.ResponseWriter, r *http.Request, who identi
 		c.httpError(w, r, "请先核对账号并确认重置密码。", http.StatusBadRequest)
 		return
 	}
-	err := c.Sessions.SetAccountPassword(r.Context(), r.PostForm.Get("username"), r.PostForm.Get("password"), r.RemoteAddr, create)
+	var targetID string
+	if !create {
+		targetID = r.PostForm.Get("id")
+		if targetID == "" {
+			c.httpError(w, r, "请先核对账号并确认重置密码。", http.StatusBadRequest)
+			return
+		}
+	}
+	err := c.Sessions.SetAccountPassword(r.Context(), r.PostForm.Get("username"), r.PostForm.Get("password"), r.RemoteAddr, targetID)
 	if err != nil {
 		code, msg := 503, "操作未完成，请稍后再试。"
 		switch {

@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -237,12 +238,28 @@ func (s *Workspace) PauseAll(on bool) error {
 	if s.locked() {
 		return errSession
 	}
+	var ids []string
 	for id, b := range s.bound {
 		if b.Phase == "bound" {
-			s.data.Paused[id] = on
-			delete(s.due, id)
+			ids = append(ids, id)
 		}
 	}
+	return s.savePaused(ids, on)
+}
+
+func (s *Workspace) savePaused(ids []string, paused bool) error {
+	next := s.data
+	next.Paused = maps.Clone(s.data.Paused)
+	for _, id := range ids {
+		next.Paused[id] = paused
+	}
+	if err := saveJSON(filepath.Join(s.profileDir(), "workspace.json"), &next); err != nil {
+		return err
+	}
+	s.data.Paused = next.Paused
+	for _, id := range ids {
+		delete(s.due, id)
+	}
 	s.publish()
-	return s.save()
+	return nil
 }

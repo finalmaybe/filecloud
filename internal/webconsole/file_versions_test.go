@@ -68,7 +68,7 @@ func TestFileVersionActions(t *testing.T) {
 	t.Run("other owner with same library ID", func(t *testing.T) {
 		ownerCookie := f.cookie
 		defer func() { f.cookie = ownerCookie }()
-		if err := f.sessions.SetAccountPassword(ctx, "second", f.pass, "test", true); err != nil {
+		if err := f.sessions.SetAccountPassword(ctx, "second", f.pass, "test", ""); err != nil {
 			t.Fatal(err)
 		}
 		login := f.req("POST", "/login", url.Values{"username": {"second"}, "password": {f.pass}})

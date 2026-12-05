@@ -32,9 +32,9 @@ type folderMergePreview struct {
 	Upload, Download, Conflict folderChanges
 }
 
-// Binding to a verified empty snapshot makes both trees additions in the existing
-// sync engine. A missing path on either side can never mean a deletion here.
-func bindExistingFolder(ctx context.Context, options bindOptions, owner string, head remoteHead, snapshot worktreeSnapshot, emptyRoot string, out io.Writer, config libraryClientConfig) (retErr error) {
+// Only the first comparison is additive. Its actual commit parents still point
+// to the confirmed Head and the captured local tree; no synthetic ancestor is published.
+func bindExistingFolder(ctx context.Context, options bindOptions, owner string, head remoteHead, snapshot worktreeSnapshot, out io.Writer, config libraryClientConfig) (retErr error) {
 	if head.CommitID == nil {
 		return staleSyncCandidate("library has no published version; check the folder again")
 	}
@@ -55,7 +55,7 @@ func bindExistingFolder(ctx context.Context, options bindOptions, owner string, 
 		return errors.New("library Head has a different owner")
 	}
 	preview := folderMergePreview{Candidate: candidate, Identical: snapshot.root == commit.Root}
-	baseID, paths := headID, snapshot.paths
+	paths := snapshot.paths
 	var remote []checkoutPath
 	if !preview.Identical {
 		remote, err = _verifiedRemotePaths(ctx, options, commit.Root, _newReplayBudget())
@@ -108,21 +108,6 @@ func bindExistingFolder(ctx context.Context, options bindOptions, owner string, 
 		if err := preview.compare(snapshot.paths, remote); err != nil {
 			return err
 		}
-		// Find a real published empty mainline version; never invent a common ancestor.
-		budget := _newReplayBudget()
-		for commit.Root != emptyRoot {
-			if len(commit.Parents) == 0 || budget.commitFetches >= budget.commitLimit {
-				return errMergeBaseUnavailable
-			}
-			baseID = commit.Parents[0]
-			commit, err = _budgetedRemoteCommit(ctx, options, baseID, budget)
-			if err != nil {
-				return err
-			}
-			if commit.AuthorUserID != owner {
-				return errors.New("library history has a different owner")
-			}
-		}
 		paths = nil
 	}
 	if options.previewMerge {
@@ -143,15 +128,17 @@ func bindExistingFolder(ctx context.Context, options bindOptions, owner string, 
 		return err
 	}
 	defer func() { retErr = errors.Join(retErr, db.Close()) }()
-	binding := clientBinding{ServerURL: options.serverURL, LibraryID: options.libraryID, Worktree: options.worktree, UserID: owner, DeviceID: options.deviceID, SyncBase: baseID, SyncBaseRoot: commit.Root, HeadETag: latest.ETag}
-	if err := finalizeBinding(ctx, db, binding, options.token, paths); err != nil {
+	binding := clientBinding{ServerURL: options.serverURL, LibraryID: options.libraryID, Worktree: options.worktree, UserID: owner, DeviceID: options.deviceID, SyncBase: headID, SyncBaseRoot: commit.Root, HeadETag: latest.ETag}
+	if err := saveFolderBinding(ctx, db, binding, options.token, paths, !preview.Identical); err != nil {
 		return err
 	}
 	_, err = fmt.Fprintln(out, "library bound; run library sync to synchronize the folder")
 	return err
 }
 
-var errMergeBaseUnavailable = errors.New("no verified empty mainline snapshot within sync history budget; sync to a new empty folder instead")
+const folderImportMessage = "import existing folder"
+const initialFolderMergeSchema = `CREATE TABLE initial_folder_merges (worktree TEXT PRIMARY KEY NOT NULL REFERENCES bindings(worktree) ON DELETE CASCADE, base_commit TEXT NOT NULL)`
+
 var errMergeNameCollision = errors.New("local and remote names differ only in case; rename one before syncing")
 
 func (p *folderMergePreview) compare(local, remote []checkoutPath) error {

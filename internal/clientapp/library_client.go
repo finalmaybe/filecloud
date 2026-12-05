@@ -400,7 +400,7 @@ func bindLibrary(ctx context.Context, options bindOptions, stdout io.Writer, con
 		if err := preflightClientState(ctx, options, owner, emptyRoot, head); err != nil {
 			return err
 		}
-		return bindExistingFolder(ctx, options, owner, head, snapshot, emptyRoot, stdout, config)
+		return bindExistingFolder(ctx, options, owner, head, snapshot, stdout, config)
 	}
 	db, err := initializeClientDB(ctx, options.clientDir, config.syncDirectory)
 	if err != nil {
@@ -708,6 +708,10 @@ func newImportIntent(options bindOptions, owner string, head remoteHead, root st
 }
 
 func canonicalCommit(owner, deviceID, root string, parents []string, now func() time.Time) ([]byte, string, error) {
+	return canonicalCommitMessage(owner, deviceID, root, parents, now, "sync")
+}
+
+func canonicalCommitMessage(owner, deviceID, root string, parents []string, now func() time.Time, message string) ([]byte, string, error) {
 	if now == nil {
 		now = time.Now
 	}
@@ -720,7 +724,7 @@ func canonicalCommit(owner, deviceID, root string, parents []string, now func() 
 		Root         string   `json:"Root"`
 		Type         string   `json:"Type"`
 		Version      int      `json:"Version"`
-	}{owner, canonicalProtocolMtime(now()), deviceID, "sync", parents, root, "Commit", 1})
+	}{owner, canonicalProtocolMtime(now()), deviceID, message, parents, root, "Commit", 1})
 	if err != nil {
 		return nil, "", fmt.Errorf("construct commit: %w", err)
 	}
@@ -1500,7 +1504,7 @@ func initializeClientDB(ctx context.Context, clientDir string, syncDir func(stri
 	return db, nil
 }
 
-const _clientSchemaVersion = 28
+const _clientSchemaVersion = 29
 
 var legacyClientV12Columns = map[string][]string{
 	"bindings":             {"server_url|TEXT|1||0", "library_id|TEXT|1||0", "worktree|TEXT|1||1", "user_id|TEXT|1||0", "device_id|TEXT|1||0", "sync_base_commit|TEXT|1||0", "sync_base_root|TEXT|1||0", "head_etag|TEXT|1||0", "access_token|BLOB|1||0"},
@@ -2163,6 +2167,12 @@ func validateClientSchemaVersion(ctx context.Context, db *sql.DB) error {
 		}
 	}
 	version := versions[len(versions)-1]
+	if version >= 29 {
+		var schema string
+		if err := db.QueryRowContext(ctx, `SELECT sql FROM sqlite_schema WHERE type='table' AND name='initial_folder_merges'`).Scan(&schema); err != nil || canonicalSQLiteSQL(schema) != canonicalSQLiteSQL(initialFolderMergeSchema) {
+			return errors.Join(errors.New("invalid initial folder merge schema"), err)
+		}
+	}
 	if version >= 28 {
 		if err := validateDeletionUndoSchema(ctx, db); err != nil {
 			return err
@@ -2891,6 +2901,9 @@ func initializeClientSchema(ctx context.Context, db *sql.DB) error {
 	if err := validateDeletionUndoSchema(ctx, tx); err != nil {
 		return fail(err)
 	}
+	if _, err := tx.ExecContext(ctx, strings.Replace(initialFolderMergeSchema, "CREATE TABLE", "CREATE TABLE IF NOT EXISTS", 1)); err != nil {
+		return fail(err)
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO client_schema_migrations(version) VALUES (13);
 		INSERT OR IGNORE INTO client_schema_migrations(version) VALUES (14);
 		INSERT OR IGNORE INTO client_schema_migrations(version) VALUES (15);
@@ -2906,7 +2919,8 @@ func initializeClientSchema(ctx context.Context, db *sql.DB) error {
 		INSERT OR IGNORE INTO client_schema_migrations(version) VALUES (25);
 		INSERT OR IGNORE INTO client_schema_migrations(version) VALUES (26);
 		INSERT OR IGNORE INTO client_schema_migrations(version) VALUES (27);
-		INSERT OR IGNORE INTO client_schema_migrations(version) VALUES (28)`); err != nil {
+		INSERT OR IGNORE INTO client_schema_migrations(version) VALUES (28);
+		INSERT OR IGNORE INTO client_schema_migrations(version) VALUES (29)`); err != nil {
 		return fail(err)
 	}
 	if err := _validateClientV24Schema(ctx, tx); err != nil {
@@ -3076,6 +3090,10 @@ func replaceBindIntent(ctx context.Context, db *sql.DB, intent bindIntent) error
 }
 
 func finalizeBinding(ctx context.Context, db *sql.DB, binding clientBinding, accessToken []byte, paths []checkoutPath) error {
+	return saveFolderBinding(ctx, db, binding, accessToken, paths, false)
+}
+
+func saveFolderBinding(ctx context.Context, db *sql.DB, binding clientBinding, accessToken []byte, paths []checkoutPath, additive bool) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin binding transaction: %w", err)
@@ -3089,10 +3107,12 @@ func finalizeBinding(ctx context.Context, db *sql.DB, binding clientBinding, acc
 		binding.HeadETag, accessToken); err != nil {
 		return errors.Join(fmt.Errorf("save client binding: %w", err), tx.Rollback())
 	}
-	for _, path := range paths {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO path_index(worktree, path, type, object_id, canonical_mtime, actual_mtime, size)
-			VALUES (?, ?, ?, ?, ?, ?, ?)`, binding.Worktree, path.path, path.kind, path.id, path.mtime, path.actualMtime(), path.size); err != nil {
-			return errors.Join(fmt.Errorf("save imported path index: %w", err), tx.Rollback())
+	if err := insertPathIndex(ctx, tx, binding.Worktree, paths); err != nil {
+		return errors.Join(err, tx.Rollback())
+	}
+	if additive {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO initial_folder_merges(worktree,base_commit) VALUES (?,?)`, binding.Worktree, binding.SyncBase); err != nil {
+			return errors.Join(err, tx.Rollback())
 		}
 	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM bind_intents WHERE worktree = ? AND server_url = ? AND library_id = ?",
@@ -3167,7 +3187,7 @@ func putMetadata(ctx context.Context, base *url.URL, libraryID string, token []b
 		return fmt.Errorf("put %s object: %w", kind, err)
 	}
 	if status != http.StatusOK && status != http.StatusCreated {
-		return fmt.Errorf("put %s object failed: server returned %s", kind, http.StatusText(status))
+		return remoteResponseError(fmt.Sprintf("put %s object failed: server returned %s", kind, http.StatusText(status)), status)
 	}
 	return nil
 }
@@ -3183,7 +3203,7 @@ func putBlock(ctx context.Context, base *url.URL, libraryID string, token []byte
 		return fmt.Errorf("put block object: %w", err)
 	}
 	if status != http.StatusOK && status != http.StatusCreated {
-		return fmt.Errorf("put block object failed: server returned %s", http.StatusText(status))
+		return remoteResponseError(fmt.Sprintf("put block object failed: server returned %s", http.StatusText(status)), status)
 	}
 	return nil
 }
@@ -3222,8 +3242,7 @@ func updateRemoteHeadWithAttempts(ctx context.Context, base *url.URL, libraryID 
 				return remoteHead{}, false, errDAVEditing
 			}
 			if attempt+1 == attempts {
-				return remoteHead{}, false, fmt.Errorf("publish library Head failed after %d attempts: server returned %s",
-					attempts, http.StatusText(status))
+				return remoteHead{}, false, remoteResponseError(fmt.Sprintf("publish library Head failed after %d attempts: server returned %s", attempts, http.StatusText(status)), status)
 			}
 			if err := waitTransientRetry(ctx, headers.Get("Retry-After"), time.Now()); err != nil {
 				return remoteHead{}, false, fmt.Errorf("wait to retry library Head: %w", err)

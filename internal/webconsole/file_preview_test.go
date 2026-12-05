@@ -210,7 +210,7 @@ func TestPublishedFilePreviews(t *testing.T) {
 	if w := get("doc.pdf", "inline"); w.Code != 303 {
 		t.Error("anonymous raw content")
 	}
-	if err := f.sessions.SetAccountPassword(ctx, "second", f.pass, "test", true); err != nil {
+	if err := f.sessions.SetAccountPassword(ctx, "second", f.pass, "test", ""); err != nil {
 		t.Fatal(err)
 	}
 	f.cookie = f.req("POST", "/login", url.Values{"username": {"second"}, "password": {f.pass}}).Result().Cookies()[0]

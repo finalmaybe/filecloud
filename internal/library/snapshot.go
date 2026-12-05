@@ -30,6 +30,10 @@ type SnapshotEntry struct {
 
 // Snapshot resolves from a verified published root; callers cannot select object IDs or disk paths.
 func (c *Catalog) Snapshot(ctx context.Context, owner, lib, commit, filePath string, offset int) (Snapshot, error) {
+	return c.snapshot(ctx, owner, lib, commit, filePath, offset, true)
+}
+
+func (c *Catalog) snapshot(ctx context.Context, owner, lib, commit, filePath string, offset int, directorySizes bool) (Snapshot, error) {
 	v := Snapshot{LibraryID: lib, CommitID: commit, Path: filePath, Parent: path.Dir(filePath)}
 	if !object.ValidPath(filePath) || offset < 0 {
 		return v, ErrInvalidPath
@@ -87,11 +91,15 @@ func (c *Catalog) Snapshot(ctx context.Context, owner, lib, commit, filePath str
 	v.Entries = make([]SnapshotEntry, 0, end-offset)
 	sizes := make(map[string]entryTotals)
 	for _, entry := range d.Entries[offset:end] {
-		size, err := c.measureEntry(ctx, owner, lib, entry, sizes)
-		if err != nil {
-			return v, err
+		item := SnapshotEntry{Name: entry.Name, Type: entry.Type, ModifiedAt: entry.ModifiedAt}
+		if directorySizes || entry.Type == "File" {
+			size, err := c.measureEntry(ctx, owner, lib, entry, sizes)
+			if err != nil {
+				return v, err
+			}
+			item.Size = size.bytes.String()
 		}
-		v.Entries = append(v.Entries, SnapshotEntry{Name: entry.Name, Type: entry.Type, ModifiedAt: entry.ModifiedAt, Size: size.bytes.String()})
+		v.Entries = append(v.Entries, item)
 	}
 	if end < len(d.Entries) {
 		v.Next = end

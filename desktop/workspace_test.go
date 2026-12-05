@@ -102,6 +102,22 @@ func TestDesktopTwoDevices(t *testing.T) {
 	}
 	pa := bind(a, "work a")
 	pb := bind(b, "work b")
+	t.Run("recover status probe", func(t *testing.T) {
+		cli := a.cli
+		a.cli = filepath.Join(root, "unavailable-companion")
+		_, err := a.readStatus(a.bound[id])
+		a.cli = cli
+		if err == nil || a.autoSyncEnabled(id) {
+			t.Fatal("cannot start sync with unreadable status")
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		defer a.stopWatches()
+		a.tick(ctx, time.Now().Add(time.Minute))
+		if !a.autoSyncEnabled(id) || a.watches[id] == nil {
+			t.Fatal("binding did not resume after status became readable")
+		}
+	})
 	fileActivityCount := func(s *Workspace, direction, change, path string) int {
 		count := 0
 		for _, activity := range s.Snapshot().Activity {

@@ -198,7 +198,7 @@ func TestClearAccountTOTPUsesStableIDAndDoesNotRevokeOnRetry(t *testing.T) {
 func newRecoveryAccount(t *testing.T, f *fixture, name string) (storage.User, string) {
 	t.Helper()
 	password := rand.Text()[:18]
-	if err := f.sessions.SetAccountPassword(t.Context(), name, password, "test", true); err != nil {
+	if err := f.sessions.SetAccountPassword(t.Context(), name, password, "test", ""); err != nil {
 		t.Fatal("could not create recovery test account")
 	}
 	user, err := f.db.FindUserByUsername(t.Context(), name)

@@ -128,6 +128,7 @@ func (t DAVTree) patch(ctx context.Context, root, p string, value object.Directo
 	name := path.Base(p)
 	i := sort.Search(len(dir.Entries), func(i int) bool { return dir.Entries[i].Name >= name })
 	found := i < len(dir.Entries) && dir.Entries[i].Name == name
+	membershipChanged := !found || value.Type != dir.Entries[i].Type
 	if value.Type == "" {
 		if !found {
 			return "", storage.ErrLibraryNotFound
@@ -152,7 +153,7 @@ func (t DAVTree) patch(ctx context.Context, root, p string, value object.Directo
 		}
 	}
 	id, err := t.put(ctx, "directories", dir.Bytes())
-	for _, a := range slices.Backward(chain) {
+	for depth, a := range slices.Backward(chain) {
 		if err != nil {
 			return "", err
 		}
@@ -161,6 +162,9 @@ func (t DAVTree) patch(ctx context.Context, root, p string, value object.Directo
 			return "", err
 		}
 		dir.Entries[a.index].ID = id
+		if membershipChanged && depth == len(chain)-1 {
+			dir.Entries[a.index].ModifiedAt = t.c.core.now().UTC().Format(time.RFC3339)
+		}
 		id, err = t.put(ctx, "directories", dir.Bytes())
 	}
 	return id, err

@@ -37,7 +37,7 @@ async function loadDirectory(url) {
   retry.onclick = () => loadDirectory(url);
   status.textContent = t('正在读取目录项…');
   try {
-    const response = await fetch(url, {redirect: 'error'});
+    const response = await fetch(url, {redirect: 'error', headers: {'Filecloud-Directory-Sizes': 'deferred'}});
     if (response.status === 401) { location.replace('/login'); return; }
     if (!response.ok) {
       const messages = {400: '目录或分页参数无效。', 404: '找不到该资料库、版本或目录。', 429: '目录读取繁忙，请稍后重试。'};
@@ -89,7 +89,26 @@ function renderDirectory({CommitId, Path, Parent, Entries}) {
     const folder = entry.Type === 'Directory';
     const row = document.querySelector(folder ? '#folder-row' : '#file-row').content.cloneNode(true);
     row.querySelector('.entry-name').textContent = entry.Name;
-    setByteSize(row.querySelector('.entry-size'), entry.Size);
+    const cell = row.querySelector('.entry-size');
+    if (entry.Size !== '') setByteSize(cell, entry.Size);
+    else {
+      const measure = document.createElement('button');
+      measure.type = 'button';
+      measure.textContent = t('计算大小');
+      measure.onclick = async () => {
+        measure.disabled = true;
+        try {
+          const query = new URLSearchParams({CommitId, Path: path});
+          const response = await fetch(`${workspace.dataset.api.replace(/\/files$/, '/size')}?${query}`, {redirect: 'error'});
+          if (!response.ok) throw new Error();
+          setByteSize(cell, (await response.json()).Size);
+        } catch {
+          measure.disabled = false;
+          measure.textContent = t('重试');
+        }
+      };
+      cell.append(measure);
+    }
     const query = link(path);
     row.querySelector('.entry-link').href = folder ? query : `${directoryPath}/file-preview${query}`;
     row.querySelector('summary').setAttribute('aria-label', t('%s 的更多操作', entry.Name));

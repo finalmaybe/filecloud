@@ -297,7 +297,7 @@ func TestWebLoginAndOnlineAccountHashShareAPIBudget(t *testing.T) {
 	if _, _, err := sessions.StartBrowserLogin(t.Context(), "alice", "test", "127.0.0.1:1234"); !errors.Is(err, ErrKDFBusy) {
 		t.Fatal("Web login did not share the API budget")
 	}
-	if err := sessions.SetAccountPassword(t.Context(), "new", "test-pass", "127.0.0.1:1234", true); !errors.Is(err, ErrKDFBusy) {
+	if err := sessions.SetAccountPassword(t.Context(), "new", "test-pass", "127.0.0.1:1234", ""); !errors.Is(err, ErrKDFBusy) {
 		t.Fatal("account management did not share the API budget")
 	}
 }

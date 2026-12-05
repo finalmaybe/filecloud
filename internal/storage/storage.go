@@ -316,7 +316,11 @@ func openSQLiteDB(ctx context.Context, path, mode string) (*sql.DB, error) {
 }
 
 func openSQLite(ctx context.Context, path, mode string, immutable bool) (*sql.DB, error) {
-	u := &url.URL{Scheme: "file", Path: sqliteURLPath(path)}
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return nil, fmt.Errorf("resolve SQLite path: %w", err)
+	}
+	u := &url.URL{Scheme: "file", Path: sqliteURLPath(absolute)}
 	query := u.Query()
 	query.Set("mode", mode)
 	query.Add("_pragma", "foreign_keys(1)")

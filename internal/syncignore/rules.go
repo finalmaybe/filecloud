@@ -46,11 +46,11 @@ func Load(filename string) (Rules, error) {
 		return Rules{}, errors.New("无法读取同步忽略规则，请检查配置文件权限。")
 	}
 	// This file only stores global name rules, never a library's selection.
-	var defaults struct {
+	var defaults *struct {
 		SkipHidden bool
 		Patterns   []string
 	}
-	if err := json.Unmarshal(data, &defaults); err != nil {
+	if err := json.Unmarshal(data, &defaults); err != nil || defaults == nil {
 		return Rules{}, errors.New("同步忽略规则的配置文件格式有误。")
 	}
 	r := Rules{SkipHidden: defaults.SkipHidden, Patterns: defaults.Patterns}

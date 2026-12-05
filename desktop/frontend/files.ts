@@ -278,11 +278,12 @@ export function files(
                 load: () => api.LocalPreview(l.ID, path),
               },
             ]);
+        const sizeCell = n("span", "", e.Size ? bytes(e.Size) : "—");
         const row = box(
           "file-cols file-row",
           box("identity", icon(kind.icon, kind.color), n("strong", "", e.Name)),
           n("span", "", date(e.ModifiedAt)),
-          n("span", "", e.Size ? bytes(e.Size) : "—"),
+          sizeCell,
           n("span", "", kind.label),
         );
         row.dataset.match = e.Name;
@@ -300,10 +301,18 @@ export function files(
             ),
             details = box("");
           side.replaceChildren(details);
+          const summary = sub(e.Size ? kind.label + " · " + bytes(e.Size) : kind.label);
+          if (folder && !e.Size) {
+            void api.DirectorySize(l.ID, anchor, path).then(size => {
+              e.Size = size;
+              sizeCell.textContent = bytes(size);
+              summary.textContent = kind.label + " · " + bytes(size);
+            }).catch(() => { summary.textContent = kind.label + " · 大小暂不可用"; });
+          }
           details.append(
             cover,
             n("h2", "", e.Name),
-            sub(kind.label + " · " + bytes(e.Size)),
+            summary,
             box("metadata", icon("folder"), n("span", "selectable", path)),
             box("metadata", icon("history"), "修改于 " + date(e.ModifiedAt)),
           );

@@ -4,7 +4,9 @@ package clientapp
 
 import (
 	"errors"
+	"fmt"
 	"os"
+	"strings"
 	"syscall"
 	"time"
 
@@ -22,6 +24,47 @@ func openActionParent(root *openedWorktree, relative string) (int, error) {
 		return openFSActionParentFallback(root, relative)
 	}
 	return fd, err
+}
+
+// NO_XDEV also catches a bind mount of another directory on the same device.
+func openScanChild(parent int, name string, directory bool) (int, error) {
+	flags := unix.O_RDONLY | unix.O_NOFOLLOW | unix.O_CLOEXEC | unix.O_NONBLOCK
+	if directory {
+		flags |= unix.O_DIRECTORY
+	}
+	fd, err := unix.Openat2(parent, name, &unix.OpenHow{Flags: uint64(flags), Resolve: unix.RESOLVE_NO_XDEV})
+	if !errors.Is(err, unix.ENOSYS) {
+		return fd, err
+	}
+	fd, err = unix.Openat(parent, name, flags, 0)
+	if err != nil {
+		return -1, err
+	}
+	mountID := func(fd int) (string, error) {
+		b, err := os.ReadFile(fmt.Sprintf("/proc/self/fdinfo/%d", fd))
+		if err != nil {
+			return "", err
+		}
+		for line := range strings.SplitSeq(string(b), "\n") {
+			if id, ok := strings.CutPrefix(line, "mnt_id:"); ok {
+				return strings.TrimSpace(id), nil
+			}
+		}
+		return "", errors.New("could not identify scan mount")
+	}
+	a, err := mountID(parent)
+	if err == nil {
+		var b string
+		b, err = mountID(fd)
+		if err == nil && a != b {
+			err = unix.EXDEV
+		}
+	}
+	if err != nil {
+		unix.Close(fd)
+		return -1, err
+	}
+	return fd, nil
 }
 
 func renameNoReplace(sourceParent int, source string, targetParent int, target string) error {

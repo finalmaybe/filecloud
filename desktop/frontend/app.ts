@@ -19,6 +19,7 @@ import {
   nextPage,
   tell,
   errorText,
+  errorCode,
   bytes,
   describe,
   attention,
@@ -428,7 +429,15 @@ function observeCatalog(container: HTMLElement, append: (items: LibraryView[]) =
     catalogRequest ??= api.Refresh(true).then(() => api.Snapshot()).finally(() => {
       catalogRequest = undefined;
     });
-    const snapshot = await catalogRequest;
+    let snapshot: View | null;
+    try {
+      snapshot = await catalogRequest;
+    } catch (err) {
+      if (errorCode(err) !== "library_page_expired") throw err;
+      await api.Refresh(false);
+      await update(true);
+      return;
+    }
     if (!snapshot || !container.isConnected) return;
     view = snapshot;
     const added = libraries().filter(l => !known.has(l.ID));

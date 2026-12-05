@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -43,6 +44,29 @@ func TestFileListSizesFollowSnapshotPaths(t *testing.T) {
 	}
 	root := map[string]string{"docs": "12", "empty": "0", "zero": "0"}
 	commit := check("", root)
+	req := httptest.NewRequest("GET", origin+"/v1/libraries/"+d.lib+"/files", nil)
+	req.AddCookie(d.cookie)
+	req.Header.Set("Filecloud-Directory-Sizes", "deferred")
+	w := httptest.NewRecorder()
+	d.config.Catalog.ServeHTTP(w, req)
+	var fast struct {
+		Directory struct {
+			Entries []struct{ Name, Type, Size string }
+		}
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &fast); err != nil || len(fast.Directory.Entries) != 3 {
+		t.Fatalf("deferred listing status %d: %v", w.Code, err)
+	}
+	for _, e := range fast.Directory.Entries {
+		if e.Type == "Directory" && e.Size != "" || e.Type == "File" && e.Size != "0" {
+			t.Fatalf("deferred size: %+v", e)
+		}
+	}
+	w = d.libraryAPI("GET", "/"+d.lib+"/size?CommitId="+commit+"&Path=docs", "")
+	var size struct{ Size string }
+	if err := json.Unmarshal(w.Body.Bytes(), &size); err != nil || size.Size != "12" {
+		t.Fatalf("folder size: %q %v", size.Size, err)
+	}
 	check("?Path=docs/sub", map[string]string{"a": "3", "b": "3"})
 	d.call(201, "PUT", "docs/sub/c", "another")
 	check("?CommitId="+commit, root)

@@ -157,13 +157,10 @@ func (s *Workspace) Unbind(id string) error {
 func (s *Workspace) SetPaused(id string, paused bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	defer s.publish()
 	if s.locked() || s.bound[id].Phase != "bound" {
 		return errBinding
 	}
-	s.data.Paused[id] = paused
-	delete(s.due, id)
-	return s.save()
+	return s.savePaused([]string{id}, paused)
 }
 func (s *Workspace) ReviewDeletion(id string) (*Review, error) {
 	s.mu.Lock()
@@ -404,6 +401,17 @@ func (s *Workspace) tick(ctx context.Context, now time.Time) {
 		return
 	}
 	defer s.mu.Unlock()
+	if !s.locked() && ctx.Err() == nil {
+		for id, b := range s.bound {
+			if b.Phase == "bound" && !s.data.Paused[id] && s.problems[id] == "status_unavailable" && !s.due[id].After(now) {
+				s.due[id] = now.Add(fallbackSyncInterval)
+				if _, err := s.readStatus(b); err == nil {
+					delete(s.due, id)
+					s.publish()
+				}
+			}
+		}
+	}
 	s.updateWatches(ctx)
 	var next string
 	for id, w := range s.watches {

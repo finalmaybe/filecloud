@@ -121,7 +121,7 @@ func (s *Sessions) BrowserUser(ctx context.Context, token string) (string, error
 }
 
 // SetAccountPassword shares the login KDF budget with online account administration.
-func (s *Sessions) SetAccountPassword(ctx context.Context, name, password, remote string, create bool) error {
+func (s *Sessions) SetAccountPassword(ctx context.Context, name, password, remote, targetID string) error {
 	display, err := ValidateUsername(name)
 	if err != nil {
 		return ErrInvalidLogin
@@ -140,8 +140,8 @@ func (s *Sessions) SetAccountPassword(ctx context.Context, name, password, remot
 		return err
 	}
 	now := s.core.config.Now().UTC()
-	if !create {
-		return s.core.store.ResetPassword(ctx, display, hash, now)
+	if targetID != "" {
+		return s.core.store.ResetAccountPassword(ctx, targetID, display, hash, now)
 	}
 	id, err := NewUserID(s.core.config.Random)
 	if err != nil {

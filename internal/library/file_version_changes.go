@@ -24,7 +24,7 @@ func (c *Catalog) DeleteFileVersion(ctx context.Context, owner string, v Version
 	if err != nil {
 		return err
 	}
-	return c.core.store.DeleteFileVersion(ctx, owner, v.LibraryID, storage.TrashEntry{Kind: "Version", Path: v.Path, Source: v.CommitID, Entry: entry, Versions: []storage.ArchivedVersion{{Path: v.Path, Source: v.CommitID, FileID: entry.ID, Modified: entry.ModifiedAt, Change: "content"}}}, anchor, c.core.now())
+	return c.core.store.DeleteFileVersion(ctx, owner, v.LibraryID, storage.TrashEntry{Kind: "Version", Path: v.Path, Source: v.CommitID, Entry: entry.DirectoryEntry, Versions: []storage.ArchivedVersion{{Path: v.Path, Source: v.CommitID, FileID: entry.ID, Modified: entry.ModifiedAt, Change: entry.change}}}, anchor, c.core.now())
 }
 
 // RestoreFileVersion replaces a single existing file in the displayed Head and publishes forward.
@@ -47,7 +47,7 @@ func (c *Catalog) RestoreFileVersion(ctx context.Context, owner string, v Versio
 	if err != nil {
 		return "", err
 	}
-	root, err := c.replacePathEntry(ctx, owner, v, head.Root, source)
+	root, err := c.replacePathEntry(ctx, owner, v, head.Root, source.DirectoryEntry)
 	if err != nil {
 		return "", err
 	}
@@ -96,7 +96,7 @@ func (c *Catalog) publishRoot(ctx context.Context, current storage.Library, root
 	return id, err
 }
 
-func (c *Catalog) versionChange(ctx context.Context, owner string, v VersionTarget, anchor string) (object.DirectoryEntry, storage.Library, error) {
+func (c *Catalog) versionChange(ctx context.Context, owner string, v VersionTarget, anchor string) (versionRecord, storage.Library, error) {
 	entry, err := c.versionEntry(ctx, owner, v)
 	if err != nil {
 		return entry, storage.Library{}, err
@@ -106,9 +106,9 @@ func (c *Catalog) versionChange(ctx context.Context, owner string, v VersionTarg
 		return entry, current, err
 	}
 	if current.HeadCommitID == nil || *current.HeadCommitID != anchor {
-		return object.DirectoryEntry{}, current, storage.ErrHeadConflict
+		return versionRecord{}, current, storage.ErrHeadConflict
 	}
-	return entry, current, c.requireHistoricalVersion(ctx, owner, v, anchor, entry)
+	return entry, current, c.requireHistoricalVersion(ctx, owner, v, anchor, entry.DirectoryEntry)
 }
 
 // A repeated file state (e.g. after a restore) can also belong to an older record.

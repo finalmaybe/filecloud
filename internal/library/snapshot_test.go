@@ -73,11 +73,12 @@ func TestSnapshotPinnedPathsAndPaging(t *testing.T) {
 	if d := readDirectory(""); d.CommitID == nil || *d.CommitID != next || d.Entries == nil || len(d.Entries) != 0 {
 		t.Fatal("expected published empty directory")
 	}
-	for _, query := range []string{"?Offset=-1", "?Offset=z", "?Offset=30", "?Offset=1&Offset=2", "?Path=..", "?CommitId=bad", "?other=1", "?CommitId=" + id + "&Path=%E8%A7%82%E6%B5%8B54"} {
+	for _, query := range []string{"?Offset=-1", "?Offset=z", "?Offset=30", "?Offset=1&Offset=2", "?Path=..", "?CommitId=bad", "?other=1"} {
 		assertStatusCode(t, serve(h, "GET", endpoint+query, "", _ownerToken), 400, 1000)
 	}
 	assertStatusCode(t, serve(h, "GET", endpoint+"?CommitId="+id, "", _otherToken), 404, 2000)
 	assertStatusCode(t, serve(h, "GET", endpoint+"?Path=missing", "", _ownerToken), 404, 2000)
+	assertStatusCode(t, serve(h, "GET", endpoint+"?CommitId="+id+"&Path=%E8%A7%82%E6%B5%8B54", "", _ownerToken), 404, 2000)
 	v, e := c.Snapshot(t.Context(), _ownerID, _headLibraryID, id, "观测54", 0)
 	if e != nil || v.ID != file || v.Kind != "File" || v.Blocks != 1 {
 		t.Fatal("file metadata", e)

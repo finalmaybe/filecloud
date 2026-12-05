@@ -213,7 +213,11 @@ func writeHistoryListEntry(output io.Writer, entry historyListEntry) error {
 }
 
 func historyWorktreePath(path string) (string, error) {
-	return canonicalExistingPath(path)
+	resolved, err := canonicalExistingPath(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return canonicalUnbindPath(path)
+	}
+	return resolved, err
 }
 
 func historyGETWithRetry(ctx context.Context, target string, token []byte, operation string) (int, []byte, http.Header, error) {
