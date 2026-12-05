@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -91,7 +92,7 @@ func syncLibrary(ctx context.Context, session *_lockedBoundWorktreeSession, opti
 				return err
 			}
 		}
-		if err := continueSyncCheckout(ctx, db, resume, binding, *status.checkout, stdout, config); err != _errSyncCheckoutRolledBack {
+		if err := continueSyncCheckout(ctx, db, resume, binding, *status.checkout, nil, stdout, config); err != _errSyncCheckoutRolledBack {
 			return err
 		}
 		var lifecycle _publicationLifecycle
@@ -135,7 +136,7 @@ func syncLibrary(ctx context.Context, session *_lockedBoundWorktreeSession, opti
 			if err := savePendingCheckout(ctx, db, checkout); err != nil {
 				return err
 			}
-			return continueSyncCheckout(ctx, db, options, binding, checkout, stdout, config)
+			return continueSyncCheckout(ctx, db, options, binding, checkout, &snapshot, stdout, config)
 		}
 		if err := replacePathIndex(ctx, db, binding.Worktree, snapshot.indexPaths()); err != nil {
 			return err
@@ -175,7 +176,7 @@ func runSyncPublication(ctx context.Context, session *_lockedBoundWorktreeSessio
 			}
 			request = plan
 		case _publicationOutcomeCheckoutPending:
-			return continueSyncCheckout(ctx, session.db, options, session.binding, *outcome.checkout, stdout, session.config)
+			return continueSyncCheckout(ctx, session.db, options, session.binding, *outcome.checkout, nil, stdout, session.config)
 		case _publicationOutcomeFinalized:
 			_, err := fmt.Fprintln(stdout, "library synchronized")
 			return err
@@ -192,27 +193,12 @@ func prepareDirectSyncPublication(session *_lockedBoundWorktreeSession, trackedP
 	if err != nil {
 		return _preparedSyncPublication{}, err
 	}
-	deleted, tracked := deletionStats(trackedPaths, snapshot.paths)
 	return _preparedSyncPublication{session: session, snapshot: snapshot,
 		candidate: _publicationCandidate{BaseCommit: binding.SyncBase, BaseRoot: binding.SyncBaseRoot,
 			ExpectedHead: *head.CommitID, ExpectedETag: head.ETag, CandidateCommit: id, CandidateRoot: snapshot.root,
 			CandidateData: data, CapturedCommit: id, CapturedRoot: snapshot.root, CapturedData: data},
-		deleted: deleted, tracked: tracked, requiresDeleteConfirmation: protectedDeletion(deleted, tracked),
+		deletionImpact: compareDeletionPaths(trackedPaths, snapshot.paths),
 	}, nil
-}
-
-func deletionStats(trackedPaths map[string]bool, paths []checkoutPath) (deleted, tracked int64) {
-	present := make(map[string]bool, len(paths))
-	for _, path := range paths {
-		present[path.path] = true
-	}
-	for path := range trackedPaths {
-		tracked++
-		if !present[path] {
-			deleted++
-		}
-	}
-	return deleted, tracked
 }
 
 func protectedDeletion(deleted, tracked int64) bool {
@@ -283,7 +269,7 @@ func _remoteCommitDescendsFrom(ctx context.Context, options bindOptions, head, a
 }
 
 func continueSyncCheckout(ctx context.Context, db *sql.DB, options bindOptions, binding clientBinding, pending pendingCheckout,
-	stdout io.Writer, config libraryClientConfig) error {
+	local *worktreeSnapshot, stdout io.Writer, config libraryClientConfig) error {
 	if pending.UserID != binding.UserID || pending.DeviceID != binding.DeviceID {
 		return errors.New("pending checkout does not match the binding")
 	}
@@ -329,7 +315,16 @@ func continueSyncCheckout(ctx context.Context, db *sql.DB, options bindOptions, 
 			return errCheckoutIgnoreRulesChanged
 		}
 	}
-	paths, omitted, err := downloadCheckoutView(ctx, options, pending.TargetRoot)
+	var stable worktreeSnapshot
+	if local != nil {
+		stable = *local
+	} else if pending.ApplyState == "pending" {
+		stable, err = scanSyncSnapshot(ctx, options, binding.SyncBaseRoot)
+		if err != nil {
+			return err
+		}
+	}
+	paths, omitted, err := deriveRemotePathsWithRules(ctx, options, pending.TargetRoot, options.scanConfig.ignore, scannedCheckoutFiles(stable.paths))
 	if err != nil {
 		return err
 	}
@@ -337,13 +332,8 @@ func continueSyncCheckout(ctx context.Context, db *sql.DB, options bindOptions, 
 	if err != nil {
 		return err
 	}
-	var stable worktreeSnapshot
 	beforeFiles := options.scanConfig.syncFileIndex
 	if pending.ApplyState == "pending" && options.scanConfig.ignore.Active() {
-		stable, err = scanSyncSnapshot(ctx, options, binding.SyncBaseRoot)
-		if err != nil {
-			return err
-		}
 		if err := prepareCheckoutIgnorePlan(ctx, db, &options, paths, stable); err != nil {
 			if errors.Is(err, errSyncIgnoreBlocked) {
 				return errors.Join(err, clearUnstartedCheckout(ctx, db, binding.Worktree))
@@ -356,32 +346,43 @@ func continueSyncCheckout(ctx context.Context, db *sql.DB, options bindOptions, 
 			return err
 		}
 	}
+	var replacement *syncFileReplacementPlan
+	if pending.ApplyState == "pending" && len(promotions) == 0 && stable.root == binding.SyncBaseRoot {
+		replacement, err = planSyncFileReplacement(ctx, db, options, binding.SyncBaseRoot, stable, paths, omitted)
+		if err != nil {
+			return err
+		}
+	}
+	materializePaths := paths
+	if replacement != nil {
+		materializePaths = replacement.targets
+	} else if options.syncFileReplacement != "" {
+		materializePaths = fileReplacementTargets(paths, options.syncFileReplacement)
+	}
+	// Cache everything this plan can install before registering any filesystem action.
+	if err := downloadMaterializedFiles(ctx, options, materializePaths); err != nil {
+		return err
+	}
 	if pending.ApplyState == "pending" {
 		if config.beforeSyncRecoveryPrepare != nil {
 			if err := config.beforeSyncRecoveryPrepare(); err != nil {
 				return fmt.Errorf("prepare sync recovery: %w", err)
 			}
 		}
-		stable, err = scanSyncSnapshot(ctx, options, binding.SyncBaseRoot)
-		if err != nil || stable.root != binding.SyncBaseRoot {
-			if clearErr := clearUnstartedCheckout(ctx, db, binding.Worktree); clearErr != nil {
-				return errors.Join(errors.New("local worktree changed before remote apply"), err, clearErr)
-			}
-			return errors.Join(errors.New("local and remote libraries both changed; merge is not supported yet"), err)
+		verified, err := scanSyncSnapshot(ctx, options, binding.SyncBaseRoot)
+		if err != nil || verified.root != binding.SyncBaseRoot {
+			return errors.Join(errors.New("local and remote libraries both changed; merge is not supported yet"), err, clearUnstartedCheckout(ctx, db, binding.Worktree))
+		}
+		// A replacement plan pins inode identities, which the snapshot root alone cannot verify.
+		if replacement != nil && (verified.needsCheckout || !slices.Equal(verified.paths, stable.paths)) {
+			return errors.Join(errors.New("local worktree changed during checkout download; rerun sync"), clearUnstartedCheckout(ctx, db, binding.Worktree))
 		}
 		if config.syncFileChanges != nil {
-			beforeFiles = syncFilesByPath(stable.paths)
+			beforeFiles = syncFilesByPath(verified.paths)
 		}
-		for path := range stable.protectedDirectories() {
+		for path := range verified.protectedDirectories() {
 			if _, retained := options.retainedDirs[path]; !retained {
 				return errors.Join(errSyncIgnoreBlocked, clearUnstartedCheckout(ctx, db, binding.Worktree))
-			}
-		}
-		var replacement *syncFileReplacementPlan
-		if len(promotions) == 0 {
-			replacement, err = planSyncFileReplacement(ctx, db, options, binding.SyncBaseRoot, stable, paths, omitted)
-			if err != nil {
-				return err
 			}
 		}
 		if replacement == nil {
@@ -389,7 +390,7 @@ func continueSyncCheckout(ctx context.Context, db *sql.DB, options bindOptions, 
 				return err
 			}
 		}
-		if err := registerSyncRecoveryPlan(ctx, db, options.worktreeRoot, binding.Worktree, stable.paths, config, options.retainedDirs, replacement); err != nil {
+		if err := registerSyncRecoveryPlan(ctx, db, options.worktreeRoot, binding.Worktree, verified.paths, config, options.retainedDirs, replacement); err != nil {
 			return err
 		}
 		if replacement != nil {
@@ -405,10 +406,8 @@ func continueSyncCheckout(ctx context.Context, db *sql.DB, options bindOptions, 
 			return err
 		}
 	}
-	materializePaths := paths
 	var staged *stagedCheckoutFile
 	if options.syncFileReplacement != "" {
-		materializePaths = fileReplacementTargets(paths, options.syncFileReplacement)
 		if err := validateFileReplacementIntents(ctx, db, options, materializePaths, len(promotions)); err != nil {
 			return err
 		}
@@ -611,6 +610,20 @@ func continueSyncCheckout(ctx context.Context, db *sql.DB, options bindOptions, 
 		return errors.New("late local conflict was preserved at a visible path; rerun sync")
 	}
 	return finishSyncCleanup(ctx, db, options, pending, stdout, config)
+}
+
+func downloadMaterializedFiles(ctx context.Context, options bindOptions, paths []checkoutPath) error {
+	seen := make(map[string]bool)
+	for _, p := range paths {
+		if p.kind != "File" || seen[p.id] {
+			continue
+		}
+		if _, err := downloadCheckoutFile(ctx, options, p.id, true); err != nil {
+			return fmt.Errorf("download checkout file %q: %w", p.path, err)
+		}
+		seen[p.id] = true
+	}
+	return nil
 }
 
 func clearUnstartedCheckout(ctx context.Context, db *sql.DB, worktree string) error {

@@ -116,6 +116,14 @@ func (c *Catalog) DeleteTrash(ctx context.Context, owner, lib string, ids []int6
 }
 
 func (c *Catalog) RestoreTrash(ctx context.Context, owner, lib string, id int64, destination string) error {
+	return c.restoreTrashItems(ctx, owner, lib, []int64{id}, destination)
+}
+
+func (c *Catalog) RestoreSelectedTrash(ctx context.Context, owner, lib string, ids []int64) error {
+	return c.restoreTrashItems(ctx, owner, lib, ids, "")
+}
+
+func (c *Catalog) restoreTrashItems(ctx context.Context, owner, lib string, ids []int64, destination string) error {
 	done := c.core.store.UseLibrary(owner, lib)
 	defer done()
 	h := c.core
@@ -127,18 +135,25 @@ func (c *Catalog) RestoreTrash(ctx context.Context, owner, lib string, id int64,
 	ctx, cancel := context.WithTimeout(ctx, h.headValidation.RequestTimeout)
 	defer cancel()
 	now := h.now()
-	t, err := h.store.TrashItem(ctx, owner, lib, id, now)
+	items, err := h.store.TrashItems(ctx, owner, lib, ids, now)
 	if err != nil {
 		return err
 	}
-	if t.Kind == "Version" {
-		return h.store.RestoreVersionRecord(ctx, owner, lib, t, now)
+	var content bool
+	for i := range items {
+		if items[i].Kind == "Version" {
+			continue
+		}
+		content = true
+		if destination != "" {
+			items[i].Path = destination
+		}
+		if !object.ValidPath(items[i].Path) || items[i].Path == "." {
+			return ErrInvalidPath
+		}
 	}
-	if destination == "" {
-		destination = t.Path
-	}
-	if !object.ValidPath(destination) || destination == "." {
-		return ErrInvalidPath
+	if !content {
+		return h.store.RestoreVersionRecords(ctx, owner, lib, items, now)
 	}
 	current, err := h.store.GetLibrary(ctx, owner, lib)
 	if err != nil {
@@ -151,11 +166,17 @@ func (c *Catalog) RestoreTrash(ctx context.Context, owner, lib string, id int64,
 	if err != nil {
 		return err
 	}
-	root, err := c.placeTrashPath(ctx, owner, lib, commit.Root, strings.Split(destination, "/"), t.Entry, now, false)
-	if err != nil {
-		return err
+	root := commit.Root
+	for _, t := range items {
+		if t.Kind == "Version" {
+			continue
+		}
+		root, err = c.placeTrashPath(ctx, owner, lib, root, strings.Split(t.Path, "/"), t.Entry, now, false)
+		if err != nil {
+			return err
+		}
 	}
-	_, err = c.publishWebRoot(ctx, owner, current, root, "从回收站恢复", storage.HeadChange{RestoreID: id, Destination: destination})
+	_, err = c.publishWebRoot(ctx, owner, current, root, "从回收站恢复", storage.HeadChange{Restored: items})
 	return err
 }
 

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -156,6 +157,25 @@ func TestDesktopTwoDevices(t *testing.T) {
 		must(t, a.SetPaused(id, false))
 		waitFile(b, pb, "0", "sync data")
 	})
+	t.Run("undo local deletion from the review", func(t *testing.T) {
+		must(t, os.Remove(filepath.Join(pa, "0")))
+		if err := a.RequestSync(id); err == nil || err.Error() != "delete_confirmation" {
+			t.Fatalf("protected deletion: %v", err)
+		}
+		v, err := a.ReviewDeletion(id)
+		must(t, err)
+		must(t, a.UndoDeletion(*v))
+		for _, dir := range []string{pa, pb} {
+			data, err := os.ReadFile(filepath.Join(dir, "0"))
+			must(t, err)
+			if string(data) != "sync data" {
+				t.Fatalf("unexpected restored bytes %q", data)
+			}
+		}
+		if a.Snapshot().Libraries[0].Pending != "none" || a.ConfirmDeletion(*v) == nil {
+			t.Fatal("restored candidate still actionable")
+		}
+	})
 	must(t, os.Remove(filepath.Join(pa, "0")))
 	if err := a.RequestSync(id); err == nil {
 		t.Fatal("protected deletion not stopped")
@@ -215,7 +235,15 @@ func TestDesktopTwoDevices(t *testing.T) {
 	})
 	review, err = a.ReviewDeletion(id)
 	must(t, err)
+	page, err := a.DeletionPaths(*review, 0)
+	must(t, err)
+	if !slices.Equal(page.Paths, []string{"0"}) || page.NextOffset != 0 {
+		t.Fatalf("deletion paths after restart: %+v", page)
+	}
 	a.CancelReview()
+	if _, err := a.DeletionPaths(*review, 0); !errors.Is(err, commandError("stale_candidate")) {
+		t.Fatalf("cancelled review returned paths: %v", err)
+	}
 	if a.ConfirmDeletion(*review) == nil {
 		t.Fatal("cancelled review could be submitted")
 	}
@@ -534,6 +562,46 @@ func TestDesktopTwoDevices(t *testing.T) {
 		must(t, a.RequestSync(id))
 		if read(filepath.Join(dir, "reports", "other")) != "other" {
 			t.Fatal("selecting the parent did not download its other files")
+		}
+	})
+	t.Run("reconnect a replaced folder without publishing deletions", func(t *testing.T) {
+		must(t, b.RequestSync(id))
+		before, err := b.LibraryInfo(id)
+		must(t, err)
+		// Keep the original directory alive so recreation cannot reuse its file ID.
+		must(t, os.Rename(pb, pb+"-old"))
+		for _, want := range []string{"worktree_missing", "worktree_replaced"} {
+			if want == "worktree_replaced" {
+				must(t, os.Mkdir(pb, 0700))
+			}
+			err := b.RequestSync(id)
+			l := b.Snapshot().Libraries[0]
+			if err == nil || err.Error() != want || l.Problem != want || l.Phase != "bound" || l.Pending != "none" || b.autoSyncEnabled(id) {
+				t.Fatalf("%s: view=%+v err=%v", want, l, err)
+			}
+		}
+		entries, err := os.ReadDir(pb)
+		must(t, err)
+		if len(entries) != 0 {
+			t.Fatal("retry changed the replacement folder")
+		}
+		must(t, b.Unbind(id))
+		chosen, err := b.PickDirectory(id)
+		must(t, err)
+		check, err := b.CheckDirectory(id)
+		must(t, err)
+		if chosen != pb || !check.Empty || !check.Published {
+			t.Fatal("replacement folder did not offer a download")
+		}
+		must(t, b.Bind(id, chosen, false))
+		got, err := os.ReadFile(filepath.Join(pb, "1"))
+		must(t, err)
+		original, err := os.ReadFile(filepath.Join(pb+"-old", "1"))
+		must(t, err)
+		after, err := b.LibraryInfo(id)
+		must(t, err)
+		if len(got) == 0 || !slices.Equal(got, original) || before.HeadCommitId != after.HeadCommitId {
+			t.Fatal("reconnect did not restore bytes from the unchanged cloud version")
 		}
 	})
 	must(t, a.SetPaused(id, true))

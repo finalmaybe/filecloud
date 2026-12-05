@@ -62,7 +62,7 @@ func TestRestoreVersionRecordDuringOnlineSweep(t *testing.T) {
 	s.syncObjectDirectory = func(path string) error {
 		if !restored {
 			restored = true
-			if err := s.RestoreVersionRecord(ctx, scope.owner, scope.library, items[0], now); err != nil {
+			if err := s.RestoreVersionRecords(ctx, scope.owner, scope.library, items[:1], now); err != nil {
 				return err
 			}
 		}

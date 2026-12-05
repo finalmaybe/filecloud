@@ -104,6 +104,8 @@ main.explorer { padding-block: 0 32px; }
 .trash-list .entry-link > span { min-width: 0; }
 .trash-origin { display: block; color: var(--quiet); font-size: 13px; font-weight: 400; }
 .trash-list .action-list { width: 10rem; }
+.trash-batch-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.trash-batch-tools label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 .trash-select { flex: none; width: 16px; height: 16px; margin: 0; }
 .entry-table tbody tr:is(:hover, :focus-within) { background: var(--hover); }
 .entry-table tbody tr:is(.viewing-versions, :has(.trash-select:checked)) { background: var(--selected); }

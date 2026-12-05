@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -312,7 +313,7 @@ func TestLibrarySyncMigratesV20TrivialMergePending(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := db.Exec(`DROP TABLE pending_publications;
+			if _, err := db.Exec(`DROP TABLE sync_deletion_pages; DROP TABLE pending_publications;
 				DELETE FROM client_schema_migrations WHERE version>=21`); err != nil {
 				db.Close()
 				t.Fatal(err)
@@ -436,7 +437,7 @@ func TestLibrarySyncMigratesV22PendingPublicationWithoutFieldDrift(t *testing.T)
 		db.Close()
 		t.Fatalf("load v23 pending before downgrade: pending=%+v err=%v", before, err)
 	}
-	if _, err := db.Exec(`ALTER TABLE pending_publications RENAME TO v23_pending_publications`); err != nil {
+	if _, err := db.Exec(`DROP TABLE sync_deletion_pages; ALTER TABLE pending_publications RENAME TO v23_pending_publications`); err != nil {
 		db.Close()
 		t.Fatal(err)
 	}
@@ -1052,8 +1053,29 @@ func TestLibrarySyncProtectedRecursiveMergeUploadsOnlyAfterConfirmation(t *testi
 				head.ETag != afterHead.ETag || err.Error() != deletionConfirmationError(pending).Error() {
 				t.Fatalf("protected recursive Head/error changed: before=%+v after=%+v err=%v", head, afterHead, err)
 			}
+			var listed []string
+			prefix := pending.CandidateCommit[:deleteCandidatePrefixLen]
+			for offset := int64(0); ; {
+				page := testDeletionPage(t, subscriberDir, subscriberTree, prefix, offset)
+				listed = append(listed, page.Paths...)
+				if page.NextOffset == 0 {
+					break
+				}
+				if page.NextOffset <= offset {
+					t.Fatal("deletion list did not advance")
+				}
+				offset = page.NextOffset
+			}
+			if len(listed) != test.deleted {
+				t.Fatalf("listed %d paths, want %d", len(listed), test.deleted)
+			}
+			for i, path := range listed {
+				if path != fmt.Sprintf("tracked-%03d", i) {
+					t.Fatalf("deletion path %d: %q", i, path)
+				}
+			}
 			if err := confirmTestDeletion(t, subscriberDir, subscriberTree,
-				pending.CandidateCommit[:deleteCandidatePrefixLen], libraryClientConfig{}); err != nil {
+				prefix, libraryClientConfig{}); err != nil {
 				t.Fatal(err)
 			}
 			assertTestConverged(t, environment, subscriberDir, subscriberTree)
@@ -1101,6 +1123,13 @@ func TestLibrarySyncProtectedRecursiveMergeSurvivesRepeatedHeadAdvances(t *testi
 		t.Fatal("first protected replacement succeeded")
 	}
 	second := readTestSyncPublication(t, subscriberDir, subscriberTree)
+	if _, err := readLibraryStatus(t.Context(), subscriberDir, canonicalTestWorktree(t, subscriberTree), first.CandidateCommit[:12], 0); err == nil {
+		t.Fatal("listed paths with the replaced candidate's prefix")
+	}
+	page := testDeletionPage(t, subscriberDir, subscriberTree, second.CandidateCommit[:12], 0)
+	if !slices.Equal(page.Paths, []string{"tracked-000", "tracked-001"}) {
+		t.Fatalf("replacement deletion paths: %q", page.Paths)
+	}
 	history := second.CandidateHistory
 	if len(history) != 1 || !bytes.Equal(history[0], first.CandidateData) || puts.Load() != 0 ||
 		second.BaseCommit != first.ExpectedHead || second.CapturedCommit != first.CapturedCommit {
@@ -7772,7 +7801,7 @@ func downgradePendingPublicationToV17(t *testing.T, clientDir string) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := db.Exec(`ALTER TABLE pending_publications RENAME TO new_pending_publications;
+	if _, err := db.Exec(`DROP TABLE sync_deletion_pages; ALTER TABLE pending_publications RENAME TO new_pending_publications;
 		CREATE TABLE pending_publications (worktree TEXT PRIMARY KEY NOT NULL, base_commit TEXT NOT NULL,
 		base_root TEXT NOT NULL, expected_etag TEXT NOT NULL, candidate_commit TEXT NOT NULL,
 		candidate_root TEXT NOT NULL, candidate_data BLOB NOT NULL);

@@ -207,11 +207,25 @@ func (row _pendingPublicationRow) args(worktree string) []any {
 		row.pathPreview, row.ChangedPathCount, row.PreviewTruncated, row.RestoreConfirmed}
 }
 
-func saveSyncPublication(ctx context.Context, db *sql.DB, binding clientBinding, value *_syncPublicationState) error {
+func saveSyncPublication(ctx context.Context, db *sql.DB, binding clientBinding, value *_syncPublicationState, paths []string) error {
 	if err := verifySyncPublication(value, binding); err != nil {
 		return err
 	}
-	return insertPendingPublication(ctx, db, binding.Worktree, *value)
+	if !value.RequiresDeleteConfirmation {
+		return insertPendingPublication(ctx, db, binding.Worktree, *value)
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := insertPendingPublication(ctx, tx, binding.Worktree, *value); err != nil {
+		return err
+	}
+	if err := writeDeletionPages(ctx, tx, binding.Worktree, *value, paths); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func saveRestorePublication(ctx context.Context, tx _pendingPublicationExecer, binding clientBinding, value _restorePublicationState) error {
@@ -324,7 +338,7 @@ func refreshPendingETag(ctx context.Context, db *sql.DB, worktree string, pendin
 	return nil
 }
 
-func replaceSyncPublication(ctx context.Context, db *sql.DB, binding clientBinding, old _syncPublicationState, next *_syncPublicationState) error {
+func replaceSyncPublication(ctx context.Context, db *sql.DB, binding clientBinding, old _syncPublicationState, next *_syncPublicationState, paths []string) error {
 	history, err := _encodeCandidateHistory(next.CandidateHistory)
 	if err != nil {
 		return err
@@ -332,7 +346,12 @@ func replaceSyncPublication(ctx context.Context, db *sql.DB, binding clientBindi
 	if err := verifySyncPublication(next, binding); err != nil {
 		return fmt.Errorf("verify replacement pending publication: %w", err)
 	}
-	if err := execPendingPublicationCAS(ctx, db, `UPDATE pending_publications SET base_commit = ?, base_root = ?, expected_head = ?,
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := execPendingPublicationCAS(ctx, tx, `UPDATE pending_publications SET base_commit = ?, base_root = ?, expected_head = ?,
 		expected_etag = ?, candidate_commit = ?, candidate_root = ?, candidate_data = ?, captured_commit = ?,
 		captured_root = ?, captured_data = ?, candidate_history = ?, deletion_count = ?, tracked_count = ?,
 		requires_delete_confirmation = ?, delete_confirmed = 0, legacy_revalidation_required = 0`,
@@ -342,7 +361,15 @@ func replaceSyncPublication(ctx context.Context, db *sql.DB, binding clientBindi
 		binding.Worktree, old, "pending publication changed before conflict replacement"); err != nil {
 		return fmt.Errorf("replace pending publication after Head conflict: %w", err)
 	}
-	return nil
+	if _, err := tx.ExecContext(ctx, `DELETE FROM sync_deletion_pages WHERE worktree=?`, binding.Worktree); err != nil {
+		return err
+	}
+	if next.RequiresDeleteConfirmation {
+		if err := writeDeletionPages(ctx, tx, binding.Worktree, *next, paths); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func _encodeCandidateHistory(commits [][]byte) ([]byte, error) {

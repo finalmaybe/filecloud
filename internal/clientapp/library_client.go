@@ -208,7 +208,7 @@ func runLibraryCommand(ctx context.Context, args, prefix []string, stdin io.Read
 	}
 	config = normalizeLibraryClientConfig(config)
 	if len(args) == 0 {
-		return errors.New("usage: filecloud-client library <create|list|inspect|history|bind|bindings|status|sync|watch|restore|unbind> [options]")
+		return errors.New("usage: filecloud-client library <create|list|inspect|history|bind|bindings|status|sync|watch|undo-deletion|restore|unbind> [options]")
 	}
 	leafArgs := args[1:]
 	if len(prefix) != 0 {
@@ -246,6 +246,8 @@ func runLibraryCommand(ctx context.Context, args, prefix []string, stdin io.Read
 		return runLibraryBindings(ctx, leafArgs, stdout, stderr)
 	case "status":
 		return runLibraryStatus(ctx, leafArgs, stdout, stderr)
+	case "undo-deletion":
+		return runUndoDeletion(ctx, leafArgs, stdout, stderr, config)
 	case "sync":
 		return runLibrarySync(ctx, leafArgs, stdout, stderr, config)
 	case "watch":
@@ -1109,7 +1111,7 @@ func runLibraryUnbind(ctx context.Context, args []string, stdout, stderr io.Writ
 		return fmt.Errorf("validate checkout promotion targets: %w", err)
 	}
 	if *idle {
-		st, err := readLibraryStatus(ctx, canonicalClientDir, canonicalWorktree)
+		st, err := readLibraryStatus(ctx, canonicalClientDir, canonicalWorktree, "", 0)
 		if err != nil {
 			return err
 		}
@@ -1494,7 +1496,7 @@ func initializeClientDB(ctx context.Context, clientDir string, syncDir func(stri
 	return db, nil
 }
 
-const _clientSchemaVersion = 26
+const _clientSchemaVersion = 28
 
 var legacyClientV12Columns = map[string][]string{
 	"bindings":             {"server_url|TEXT|1||0", "library_id|TEXT|1||0", "worktree|TEXT|1||1", "user_id|TEXT|1||0", "device_id|TEXT|1||0", "sync_base_commit|TEXT|1||0", "sync_base_root|TEXT|1||0", "head_etag|TEXT|1||0", "access_token|BLOB|1||0"},
@@ -2157,6 +2159,16 @@ func validateClientSchemaVersion(ctx context.Context, db *sql.DB) error {
 		}
 	}
 	version := versions[len(versions)-1]
+	if version >= 28 {
+		if err := validateDeletionUndoSchema(ctx, db); err != nil {
+			return err
+		}
+	}
+	if version >= 27 {
+		if err := validateDeletionPageSchema(ctx, db); err != nil {
+			return err
+		}
+	}
 	if version >= 25 {
 		if err := validateCheckoutIgnoreSchema(ctx, db); err != nil {
 			return err
@@ -2863,6 +2875,18 @@ func initializeClientSchema(ctx context.Context, db *sql.DB) error {
 	if err := migrateCheckoutFileReplacementSchema(ctx, tx); err != nil {
 		return fail(err)
 	}
+	if _, err := tx.ExecContext(ctx, strings.Replace(deletionPageSchema, "CREATE TABLE", "CREATE TABLE IF NOT EXISTS", 1)); err != nil {
+		return fail(err)
+	}
+	if err := validateDeletionPageSchema(ctx, tx); err != nil {
+		return fail(err)
+	}
+	if _, err := tx.ExecContext(ctx, strings.Replace(deletionUndoSchema, "CREATE TABLE", "CREATE TABLE IF NOT EXISTS", 1)); err != nil {
+		return fail(err)
+	}
+	if err := validateDeletionUndoSchema(ctx, tx); err != nil {
+		return fail(err)
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO client_schema_migrations(version) VALUES (13);
 		INSERT OR IGNORE INTO client_schema_migrations(version) VALUES (14);
 		INSERT OR IGNORE INTO client_schema_migrations(version) VALUES (15);
@@ -2876,7 +2900,9 @@ func initializeClientSchema(ctx context.Context, db *sql.DB) error {
 		INSERT OR IGNORE INTO client_schema_migrations(version) VALUES (23);
 		INSERT OR IGNORE INTO client_schema_migrations(version) VALUES (24);
 		INSERT OR IGNORE INTO client_schema_migrations(version) VALUES (25);
-		INSERT OR IGNORE INTO client_schema_migrations(version) VALUES (26)`); err != nil {
+		INSERT OR IGNORE INTO client_schema_migrations(version) VALUES (26);
+		INSERT OR IGNORE INTO client_schema_migrations(version) VALUES (27);
+		INSERT OR IGNORE INTO client_schema_migrations(version) VALUES (28)`); err != nil {
 		return fail(err)
 	}
 	if err := _validateClientV24Schema(ctx, tx); err != nil {

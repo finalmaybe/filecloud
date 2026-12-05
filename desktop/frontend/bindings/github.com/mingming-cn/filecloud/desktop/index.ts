@@ -13,6 +13,7 @@ export type {
     BindingCheck,
     Commit,
     Conflict,
+    DeletionPage,
     Directory,
     FileEntry,
     FileVersion,

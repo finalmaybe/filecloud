@@ -439,6 +439,10 @@ main {
   flex: 1;
   padding: 30px 28px;
 }
+/* A standalone pane scrolls with main; only split panes need their own scrollport. */
+main > .pane {
+  overflow: visible;
+}
 .pagehead {
   display: flex;
   align-items: center;
@@ -1392,6 +1396,9 @@ dialog.wide {
 .trash-tools {
   justify-content: space-between;
 }
+.trash-cols.file-row:has(.trash-select:checked) {
+  background: var(--selected);
+}
 .trash-check {
   flex: none;
   width: 15px;
@@ -1426,7 +1433,29 @@ dialog.wide {
   width: min(440px, calc(100vw - 32px));
   max-height: calc(100vh - 32px);
 }
-.review-sheet .dialog-body > .section + .section {
+.deletion-review[open] {
+  display: flex;
+  flex-direction: column;
+  width: min(660px, calc(100% - 32px));
+}
+.deletion-review > .dialog-body {
+  min-height: 0;
+  overflow: auto;
+}
+.deletion-paths {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 28vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.deletion-paths li {
+  padding: 4px 0;
+  border-bottom: 1px solid var(--line);
+  white-space: pre-wrap;
+}
+:is(.review-sheet, .deletion-review) .dialog-body > .section + .section {
   border-top: 1px solid var(--line);
   padding-top: 12px;
 }
@@ -1879,6 +1908,22 @@ dialog.wizard-dialog {
   border: 1px solid var(--line);
   border-radius: 9px;
   box-shadow: 0 6px 22px #0002;
+}
+@supports (anchor-scope: --row-trigger) and (position-area: bottom span-left) {
+  .row-menu {
+    anchor-scope: --row-trigger;
+  }
+  .row-menu > summary {
+    anchor-name: --row-trigger;
+  }
+  .row-menu > .menu-items {
+    position: fixed;
+    inset: auto;
+    position-anchor: --row-trigger;
+    position-area: bottom span-left;
+    justify-self: end;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  }
 }
 .menu-items .menu-link {
   padding: 7px 9px;

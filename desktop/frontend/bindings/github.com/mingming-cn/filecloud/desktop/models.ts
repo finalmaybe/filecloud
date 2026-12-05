@@ -36,6 +36,11 @@ export interface Conflict {
     "Target": string;
 }
 
+export interface DeletionPage {
+    "Paths": string[] | null;
+    "NextOffset": number;
+}
+
 export interface Directory {
     "CommitId": string;
     "Path": string;
@@ -145,6 +150,7 @@ export interface Review {
     "Candidate": string;
     "Deleted": number;
     "Tracked": number;
+    "UndoStarted": boolean;
 }
 
 export interface TrashEntry {

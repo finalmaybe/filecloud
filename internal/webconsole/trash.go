@@ -90,7 +90,15 @@ func (c *console) restoreTrash(w http.ResponseWriter, r *http.Request, who ident
 	http.Redirect(w, r, "/libraries/"+lib+"/trash?restored=1", 303)
 }
 
+func (c *console) restoreSelectedTrash(w http.ResponseWriter, r *http.Request, who identity) {
+	c.changeSelectedTrash(w, r, who, true)
+}
+
 func (c *console) deleteTrash(w http.ResponseWriter, r *http.Request, who identity) {
+	c.changeSelectedTrash(w, r, who, false)
+}
+
+func (c *console) changeSelectedTrash(w http.ResponseWriter, r *http.Request, who identity, restore bool) {
 	raw := r.PostForm["id"]
 	if len(raw) == 0 || len(raw) > storage.TrashPageSize {
 		c.httpError(w, r, "无效的回收站条目", http.StatusBadRequest)
@@ -112,16 +120,22 @@ func (c *console) deleteTrash(w http.ResponseWriter, r *http.Request, who identi
 	}
 	filter := r.PostForm.Get("filter")
 	lib := r.PathValue("library")
-	err = c.Catalog.DeleteTrash(r.Context(), who.user, lib, ids)
+	change, result, stale := c.Catalog.DeleteTrash, "deleted", "所选条目中有记录已不在回收站；本次未删除任何条目。请重新选择。"
+	if restore {
+		change, result, stale = c.Catalog.RestoreSelectedTrash, "restored", "部分条目已不在回收站，本次未恢复。请重新选择。"
+	}
+	err = change(r.Context(), who.user, lib, ids)
 	switch {
 	case errors.Is(err, storage.ErrInvalidTrashIDs):
 		c.httpError(w, r, "无效的回收站条目", http.StatusBadRequest)
 	case errors.Is(err, storage.ErrLibraryNotFound):
-		c.showTrash(w, r, who, before, filter, http.StatusNotFound, "所选条目中有记录已不在回收站；本次未删除任何条目。请重新选择。")
+		c.showTrash(w, r, who, before, filter, http.StatusNotFound, stale)
+	case errors.Is(err, library.ErrRestoreOccupied):
+		c.showTrash(w, r, who, before, filter, http.StatusConflict, "恢复位置有同名项目，本次未恢复。请单独恢复冲突项并修改名称。")
 	case err != nil:
 		c.problem(w, r, who, err)
 	default:
-		q := url.Values{"deleted": {"1"}}
+		q := url.Values{result: {"1"}}
 		if before != 0 {
 			q.Set("before", strconv.FormatInt(before, 10))
 		}

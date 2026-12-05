@@ -1,4 +1,5 @@
 const english = {
+  '恢复所选（%s）': 'Restore selected (%s)',
   '永久删除所选（%s）': 'Permanently delete selected (%s)',
   '已选择 %s 个条目': 'Items selected: %s',
   '正在读取版本记录…': 'Loading version history…',

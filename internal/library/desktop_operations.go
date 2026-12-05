@@ -22,6 +22,7 @@ func (c *Catalog) registerDesktopOperations(mux *http.ServeMux) {
 		"GET /v1/libraries/{LibraryId}/trash":                            c.trashPage,
 		"GET /v1/libraries/{LibraryId}/restore-location":                 c.restoreLocation,
 		"POST /v1/libraries/{LibraryId}/trash/{id}/restore":              c.restoreTrashAPI,
+		"POST /v1/libraries/{LibraryId}/trash/restore":                   c.restoreSelectedTrashAPI,
 		"POST /v1/libraries/{LibraryId}/trash/delete":                    c.deleteTrashAPI,
 		"POST /v1/libraries/{LibraryId}/retention":                       c.retentionAPI,
 	} {
@@ -166,8 +167,18 @@ func (c *Catalog) restoreTrashAPI(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (c *Catalog) restoreSelectedTrashAPI(w http.ResponseWriter, r *http.Request) {
+	ids := decodeTrashIDs(http.MaxBytesReader(w, r.Body, _maxRequestBody))
+	owner, _ := auth.UserID(r.Context())
+	if err := c.RestoreSelectedTrash(r.Context(), owner, r.PathValue("LibraryId"), ids); err != nil {
+		c.changeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (c *Catalog) deleteTrashAPI(w http.ResponseWriter, r *http.Request) {
-	ids := decodeTrashDeleteIDs(http.MaxBytesReader(w, r.Body, _maxRequestBody))
+	ids := decodeTrashIDs(http.MaxBytesReader(w, r.Body, _maxRequestBody))
 	owner, _ := auth.UserID(r.Context())
 	err := c.DeleteTrash(r.Context(), owner, r.PathValue("LibraryId"), ids)
 	switch {
@@ -183,8 +194,8 @@ func (c *Catalog) deleteTrashAPI(w http.ResponseWriter, r *http.Request) {
 }
 
 // Accept exactly one list, so a repeated or unknown field cannot replace the
-// IDs the caller intended to delete. A nil result fails the store's validation.
-func decodeTrashDeleteIDs(r io.Reader) []int64 {
+// selected IDs. A nil result fails the store's validation.
+func decodeTrashIDs(r io.Reader) []int64 {
 	d := json.NewDecoder(r)
 	if token, err := d.Token(); err != nil || token != json.Delim('{') {
 		return nil
@@ -245,6 +256,8 @@ func (c *Catalog) retentionAPI(w http.ResponseWriter, r *http.Request) {
 
 func (c *Catalog) changeError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, storage.ErrInvalidTrashIDs):
+		c.core.invalid(w)
 	case errors.Is(err, ErrRestoreOccupied):
 		c.core.writeError(w, 409, 3008, "destination occupied")
 	case errors.Is(err, storage.ErrHeadConflict), errors.Is(err, ErrCurrentVersion):

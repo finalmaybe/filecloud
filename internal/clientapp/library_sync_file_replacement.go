@@ -148,7 +148,7 @@ func planSyncFileReplacement(ctx context.Context, db *sql.DB, options bindOption
 		// need not match the canonical Sync Base. Compare with its verified view.
 		var priorOmitted []checkoutPath
 		var err error
-		baseline, priorOmitted, err = deriveRemotePathsWithRules(ctx, options, baseRoot, false, options.scanConfig.ignore)
+		baseline, priorOmitted, err = deriveRemotePathsWithRules(ctx, options, baseRoot, options.scanConfig.ignore, scannedCheckoutFiles(stable.paths))
 		if err != nil {
 			return nil, err
 		}

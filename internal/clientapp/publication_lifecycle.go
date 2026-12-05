@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"net/url"
+	"os"
 	"path/filepath"
 	"sync"
 
@@ -16,6 +17,7 @@ import (
 )
 
 var (
+	errBoundWorktreeMissing                = errors.New("bound worktree is missing")
 	_errPublicationSessionClosed           = errors.New("publication session is closed")
 	_errPublicationSessionConcurrentUse    = errors.New("publication session is already in use")
 	_errPublicationSessionLockMismatch     = errors.New("publication session lock capability does not match")
@@ -89,6 +91,11 @@ func (m *_publicationLifecycle) Advance(ctx context.Context, s *_lockedBoundWork
 		_previewRestorePublicationRequest, _confirmRestorePublicationRequest:
 	default:
 		return noOutcome, _errPublicationRequestInvalid
+	}
+	if active, err := deletionUndoActive(ctx, s.db, s.binding.Worktree); err != nil {
+		return noOutcome, err
+	} else if active {
+		return noOutcome, errUndoInProgress
 	}
 	checkout, err := loadPendingCheckout(ctx, s.db, s.binding.ServerURL, s.binding.LibraryID, s.binding.Worktree)
 	if err != nil {
@@ -175,6 +182,9 @@ func openLockedBoundWorktreeSession(ctx context.Context, clientDir, worktree str
 		return nil, err
 	}
 	canonicalWorktree, err := canonicalExistingPath(worktree)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("%w: %w", errBoundWorktreeMissing, err)
+	}
 	if err != nil {
 		return nil, err
 	}

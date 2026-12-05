@@ -92,7 +92,7 @@ func TestClientV23ToV24SyncPendingMigrationPreservesFields(t *testing.T) {
 	expected := testSyncPublicationState(t, binding)
 	expected.DeletionCount, expected.TrackedCount = 7, 20
 	expected.RequiresDeleteConfirmation, expected.DeleteConfirmed = true, true
-	if _, err := db.Exec(`ALTER TABLE pending_publications RENAME TO v23_pending_publications`); err != nil {
+	if _, err := db.Exec(`DROP TABLE sync_deletion_pages; ALTER TABLE pending_publications RENAME TO v23_pending_publications`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(_clientV23PendingSQL); err != nil {

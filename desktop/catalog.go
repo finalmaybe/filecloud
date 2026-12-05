@@ -121,11 +121,17 @@ func (s *Workspace) catalogRequest(id, endpoint string, q url.Values, body any) 
 		if res.StatusCode == 405 || !strings.Contains(res.Header.Get("Content-Type"), "application/json") {
 			return nil, errors.New("当前服务端未提供此接口。请更新 filecloud-server 并重启服务后重试。")
 		}
+		if endpoint == "trash/restore" {
+			return nil, errors.New("部分条目已不在回收站，本次未恢复。请重新打开回收站。")
+		}
 		if endpoint == "trash/delete" {
 			return nil, errors.New("找不到所选资料库或部分回收站条目；本次未删除任何条目，请重新打开回收站。")
 		}
 		return nil, errors.New("找不到所选资料库、路径或版本，请刷新资料库后重试。")
 	case 409:
+		if endpoint == "trash/restore" {
+			return nil, errors.New("恢复位置有同名项目，本次未恢复。请单独恢复冲突项并修改名称。")
+		}
 		return nil, errors.New("恢复位置已有同名项目，请改名或取消。原有内容已保留。")
 	case 410:
 		return nil, errors.New("此快照已到期。")
@@ -222,6 +228,9 @@ func (s *Workspace) Trash(id string, before int64) (TrashPage, error) {
 }
 func (s *Workspace) RestoreTrash(id string, item int64, dest string) error {
 	return s.catalogJSON(id, fmt.Sprintf("trash/%d/restore", item), url.Values{"Destination": {dest}}, struct{}{}, nil)
+}
+func (s *Workspace) RestoreSelectedTrash(id string, items []int64) error {
+	return s.catalogJSON(id, "trash/restore", nil, struct{ IDs []int64 }{items}, nil)
 }
 func (s *Workspace) DeleteTrash(id string, items []int64) error {
 	return s.catalogJSON(id, "trash/delete", nil, struct{ IDs []int64 }{items}, nil)

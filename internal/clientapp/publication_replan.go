@@ -20,8 +20,7 @@ type _syncReplacementPlan struct {
 	data                   []byte
 	history                [][]byte
 	directories            []scannedObject
-	deleted, tracked       int64
-	protected              bool
+	deletionImpact
 }
 
 type _replaceSyncPublicationRequest struct{ challenge *_syncReplanChallenge }
@@ -75,11 +74,10 @@ func (c *_syncReplanChallenge) replace(ctx context.Context) (_publicationOutcome
 		_publicationCandidate: _publicationCandidate{BaseCommit: old.ExpectedHead, BaseRoot: plan.baseRoot, ExpectedHead: c.headID,
 			ExpectedETag: c.etag, CandidateCommit: plan.commit, CandidateRoot: plan.root, CandidateData: plan.data,
 			CapturedCommit: old.CapturedCommit, CapturedRoot: old.CapturedRoot, CapturedData: old.CapturedData},
-		_syncPublicationFields: _syncPublicationFields{DeletionCount: plan.deleted, TrackedCount: plan.tracked,
-			RequiresDeleteConfirmation: plan.protected},
-		CandidateHistory: plan.history,
+		_syncPublicationFields: plan.fields(),
+		CandidateHistory:       plan.history,
 	}
-	if err := replaceSyncPublication(ctx, r.db, r.binding, old, &next); err != nil {
+	if err := replaceSyncPublication(ctx, r.db, r.binding, old, &next, plan.paths); err != nil {
 		return _publicationOutcome{}, err
 	}
 	if r.config.afterPendingReplacement != nil {

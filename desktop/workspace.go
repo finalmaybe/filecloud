@@ -63,8 +63,11 @@ type library struct{ LibraryId, DeviceId, Worktree, Phase string }
 type status struct {
 	LibraryId, Worktree, Pending, SyncBase string
 	Confirmation                           *struct{ Kind, CandidatePrefix string }
-	Deletion                               *struct{ Deleted, Tracked int64 }
-	Restore                                *RestoreImpact
+	Deletion                               *struct {
+		Deleted, Tracked int64
+		UndoStarted      bool
+	}
+	Restore *RestoreImpact
 }
 type LibraryView struct {
 	ID, Name, Worktree, Phase, Pending, Problem string
@@ -87,6 +90,7 @@ type View struct {
 type Review struct {
 	ID, Worktree, Candidate string
 	Deleted, Tracked        int64
+	UndoStarted             bool
 }
 
 // Only View crosses the webview boundary. Published views and maps are immutable.

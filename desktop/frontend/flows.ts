@@ -18,6 +18,7 @@ import {
   copy,
   dialog,
   type LibraryView,
+  type Review,
   type View,
   menu,
   onDisk,
@@ -413,10 +414,10 @@ export async function bindLibrary(l: LibraryView) {
   );
   return true;
 }
-export async function unbind(l: LibraryView) {
+export async function unbind(l: LibraryView, reconnect = false) {
   if (
     await dialog(
-      "解除同步？",
+      reconnect ? "解除旧绑定并重新连接？" : "解除同步？",
       [
         box(
           "inspector-head",
@@ -428,9 +429,11 @@ export async function unbind(l: LibraryView) {
           ),
         ),
         n("p", "", "本地文件和服务器中的资料库都会保留。"),
-        sub("有未完成操作时，需要先完成当前任务。"),
+        sub(reconnect
+          ? "解除后会让你选择文件夹。选空文件夹可重新下载；如果取消选择，资料库会保持未连接。"
+          : "有未完成操作时，需要先完成当前任务。"),
       ],
-      "解除同步",
+      reconnect ? "解除并选择文件夹" : "解除同步",
     )
   ) {
     await api.Unbind(l.ID);
@@ -438,19 +441,63 @@ export async function unbind(l: LibraryView) {
   }
   return false;
 }
+function deletionList(review: Review, checked: HTMLInputElement) {
+  const list = n("ul", "deletion-paths selectable"), info = sub("");
+  info.setAttribute("role", "status");
+  let offset = 0, nextOffset = 0, pageSize = 0;
+  const prev = btn("上一页", () => show(offset - pageSize)),
+    next = btn("下一页", () => show(nextOffset)),
+    retry = btn("重试读取", () => show(offset));
+  async function show(start: number) {
+    offset = start;
+    prev.disabled = next.disabled = checked.disabled = true;
+    retry.hidden = true;
+    checked.checked = false;
+    checked.dispatchEvent(new Event("input", { bubbles: true }));
+    list.replaceChildren();
+    info.textContent = "正在读取影响清单…";
+    try {
+      const page = await api.DeletionPaths(review, start);
+      if (!page.Paths?.length) {
+        info.textContent = "旧版候选尚未保存路径。请点下方「重新检查」生成清单。";
+        return;
+      }
+      if (start === 0) pageSize = page.Paths.length;
+      nextOffset = page.NextOffset;
+      list.append(...page.Paths.map((path) => n("li", "", path)));
+      list.scrollTop = 0;
+      info.textContent = `第 ${start + 1}–${start + page.Paths.length} 项，共 ${review.Deleted} 项`;
+      prev.disabled = start === 0;
+      next.disabled = nextOffset === 0;
+      checked.disabled = false;
+    } catch (e) {
+      info.textContent = errorCode(e) === "stale_candidate"
+        ? "删除候选已变化，请取消并重新打开「检查删除」。"
+        : errorText(e);
+      retry.hidden = errorCode(e) === "stale_candidate";
+    }
+  }
+  void show(0);
+  return section("受影响的文件和目录", info, list, box("tools", prev, next, retry));
+}
+
 export async function reviewDelete(l: LibraryView) {
   for (;;) {
     const v = await api.ReviewDeletion(l.ID);
     if (!v) return;
     const code = field(`输入上方 ${v.Candidate.length} 位确认码`),
       checked = toggle("我已核对本次删除范围", false);
-    let recheck = false;
-    const checkAgain = btn("按当前规则重新检查", () => {
+    let recheck = false, undo = false;
+    const recover = btn(v.UndoStarted ? "继续恢复" : "恢复到本机", () => {
+      undo = true;
+      recover.closest("dialog")?.close();
+    }, "", "folder");
+    const checkAgain = btn("重新检查", () => {
       recheck = true;
       checkAgain.closest("dialog")?.close();
     });
     const ok = await dialog(
-      "检测到大量删除",
+      v.UndoStarted ? "继续恢复本地文件" : "检测到大量删除",
       [
         box(
           "inspector-head",
@@ -464,34 +511,45 @@ export async function reviewDelete(l: LibraryView) {
         box(
           "group",
           line(
-            `${v.Deleted} / ${v.Tracked} 个已跟踪路径`,
-            v.Tracked
-              ? `约 ${((v.Deleted * 100) / v.Tracked).toFixed(1)}%`
-              : "—",
+            `${v.UndoStarted ? "本次恢复" : "本次待删除"} ${v.Deleted} 项`,
+            `本次比较 ${v.Tracked} 项` + (v.Tracked ? ` · ${((v.Deleted * 100) / v.Tracked).toFixed(1)}%` : ""),
           ),
         ),
-        sub("确认后，将向资料库发布这些删除，其他设备在下次同步时接收。"),
+        sub(v.UndoStarted
+          ? "以下是本次恢复的路径。已经恢复的文件会保留，其他设备不受影响。"
+          : "只统计本次同步比较的已跟踪路径，文件和目录各算一项。确认后才会把删除发布到资料库。"),
+        deletionList(v, checked.input),
+        section("误删了文件？", recover,
+          sub(v.UndoStarted ? "恢复尚未完成，可从上次中断处继续。" : "从云端补回清单里的缺失文件和目录，保留本机已有文件。无需输入删除确认码。")),
         section(
           "请先核对本地文件夹",
-          btn("打开本地文件夹", () => api.OpenWorktree(l.ID), "", "folder"),
-          checkAgain,
-          sub("修改忽略规则后可重新检查，无需输入确认码。"),
+          box("tools",
+            btn("打开本地文件夹", () => api.OpenWorktree(l.ID), "", "folder"),
+            ...(v.UndoStarted ? [] : [checkAgain]),
+          ),
+          ...(v.UndoStarted ? [] : [sub("修改忽略规则后可重新检查，无需输入确认码。")]),
         ),
-        section(
+        ...(v.UndoStarted ? [] : [section(
           "确认本次候选",
           box("path", n("code", "", v.Candidate), copy(v.Candidate)),
           code.label,
           checked.label,
-        ),
+        )]),
       ],
-      "确认本次删除",
+      v.UndoStarted ? "" : "确认本次删除",
       {
         danger: true,
-        sheet: true,
+        layout: "deletion-review",
         symbol: "shield",
         valid: () => code.input.value === v.Candidate && checked.input.checked,
       },
     );
+    if (undo) {
+      tell("正在从云端恢复文件…");
+      await api.UndoDeletion(v);
+      tell("已撤销本次删除，缺失项目已恢复到本机。");
+      return;
+    }
     if (!ok) {
       await api.CancelReview();
       if (!recheck) return;
@@ -597,7 +655,7 @@ export async function reviewRestore(l: LibraryView, commit = "", path = "") {
         "确认并恢复",
         {
           valid: () => code.input.value === v.Candidate,
-          sheet: true,
+          layout: "review-sheet",
           symbol: "history",
         },
       );

@@ -29,7 +29,7 @@ func runMachine(ctx context.Context, args []string, stdin io.Reader, stdout io.W
 	}
 	valid := len(args) > 0 && slices.Contains([]string{"version", "check-server", "login", "login-start", "login-totp", "logout"}, args[0])
 	if len(args) >= 2 && args[0] == "library" {
-		valid = slices.Contains([]string{"list", "create", "bindings", "bind", "unbind", "status", "restore", "check-directory", "inspect"}, args[1]) || (len(args) >= 3 && args[1] == "history" && args[2] == "list")
+		valid = slices.Contains([]string{"list", "create", "bindings", "bind", "unbind", "status", "undo-deletion", "restore", "check-directory", "inspect"}, args[1]) || (len(args) >= 3 && args[1] == "history" && args[2] == "list")
 	}
 	if !valid {
 		return errors.New("unsupported machine command")
@@ -270,6 +270,18 @@ func syncErrorCode(err error) string {
 	var network net.Error
 	var transient *transientRemoteError
 	switch {
+	case errors.Is(err, errFSJournalRootChanged):
+		return "worktree_replaced"
+	case errors.Is(err, errBoundWorktreeMissing):
+		return "worktree_missing"
+	case errors.Is(err, errUndoInProgress):
+		return "undo_in_progress"
+	case errors.Is(err, errUndoListMissing):
+		return "undo_list_missing"
+	case errors.Is(err, errUndoSourceMissing):
+		return "undo_source_missing"
+	case errors.Is(err, errUndoOccupied):
+		return "undo_occupied"
 	case errors.Is(err, os.ErrPermission):
 		return "permission_denied"
 	case errors.Is(err, errSyncBeforeRestore):

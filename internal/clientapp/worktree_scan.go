@@ -106,6 +106,7 @@ type scannedPathState struct {
 }
 
 type scanSession struct {
+	blockBuffer []byte
 	config      worktreeScanConfig
 	filter      syncPathFilter
 	snapshot    worktreeSnapshot
@@ -357,7 +358,7 @@ func (session *scanSession) scanRegularFile(file *os.File, path string) (string,
 		if err != nil {
 			return "", fmt.Errorf("inspect worktree file %q: %w", path, err)
 		}
-		first, _, err := readFileBlocks(file, false)
+		first, _, err := session.readFileBlocks(file, false)
 		if err != nil {
 			return "", fmt.Errorf("read worktree file %q: %w", path, err)
 		}
@@ -368,7 +369,7 @@ func (session *scanSession) scanRegularFile(file *os.File, path string) (string,
 		if err != nil {
 			return "", fmt.Errorf("inspect worktree file %q: %w", path, err)
 		}
-		second, sources, err := readFileBlocks(file, true)
+		second, sources, err := session.readFileBlocks(file, true)
 		if err != nil {
 			return "", fmt.Errorf("reread worktree file %q: %w", path, err)
 		}
@@ -400,13 +401,16 @@ func (session *scanSession) scanRegularFile(file *os.File, path string) (string,
 	return "", &unstableWorktreeError{path, fmt.Sprintf("file changed across %d scan attempts", scanRetryBudget)}
 }
 
-func readFileBlocks(file *os.File, keepSources bool) ([]string, []blockSource, error) {
+func (session *scanSession) readFileBlocks(file *os.File, keepSources bool) ([]string, []blockSource, error) {
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return nil, nil, err
 	}
 	blocks := make([]string, 0)
 	sources := make([]blockSource, 0)
-	buffer := make([]byte, object.MaxBlockSize)
+	if session.blockBuffer == nil {
+		session.blockBuffer = make([]byte, object.MaxBlockSize)
+	}
+	buffer := session.blockBuffer
 	for offset := int64(0); ; offset += object.MaxBlockSize {
 		count, err := io.ReadFull(file, buffer)
 		if errors.Is(err, io.EOF) {
@@ -471,7 +475,7 @@ func (session *scanSession) validateDirectory(directory *os.File, relative strin
 		if entry.kind == "Directory" {
 			err = session.validateDirectory(child, path)
 		} else if state.ctime == (fscompat.Timespec{}) {
-			blocks, _, readErr := readFileBlocks(child, false)
+			blocks, _, readErr := session.readFileBlocks(child, false)
 			if readErr != nil {
 				err = readErr
 			} else {

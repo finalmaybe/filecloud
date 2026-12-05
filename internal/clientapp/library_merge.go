@@ -107,13 +107,12 @@ func prepareSyncMergePublication(ctx context.Context, session *_lockedBoundWorkt
 	if err != nil {
 		return _preparedSyncPublication{}, fmt.Errorf("verify merge Base snapshot: %w", baselineReadError(err))
 	}
-	deleted, tracked := deletionStats(_trackedPathSet(basePaths), prepared.paths)
 	return _preparedSyncPublication{session: session, snapshot: snapshot,
 		candidate: _publicationCandidate{BaseCommit: binding.SyncBase, BaseRoot: binding.SyncBaseRoot,
 			ExpectedHead: *head.CommitID, ExpectedETag: head.ETag, CandidateCommit: prepared.candidateID,
 			CandidateRoot: prepared.root, CandidateData: prepared.candidateData, CapturedCommit: capturedID,
 			CapturedRoot: snapshot.root, CapturedData: capturedData},
-		deleted: deleted, tracked: tracked, requiresDeleteConfirmation: protectedDeletion(deleted, tracked),
+		deletionImpact: compareDeletionPaths(_trackedPathSet(basePaths), prepared.paths),
 	}, nil
 }
 
@@ -148,10 +147,9 @@ func prepareSyncReplacementMerge(ctx context.Context, r _syncPublicationRound, o
 	if old.CandidateCommit != old.CapturedCommit {
 		history = append(history[:len(history):len(history)], old.CandidateData)
 	}
-	deleted, tracked := deletionStats(_trackedPathSet(basePaths), prepared.paths)
 	return _syncReplacementPlan{baseRoot: base.Root, root: prepared.root, commit: prepared.candidateID, data: prepared.candidateData,
 		directories: append(rebuilt.directories, prepared.directories...), history: history,
-		deleted: deleted, tracked: tracked, protected: protectedDeletion(deleted, tracked)}, nil
+		deletionImpact: compareDeletionPaths(_trackedPathSet(basePaths), prepared.paths)}, nil
 }
 
 func _prepareRecursiveMerge(ctx context.Context, options bindOptions, snapshot worktreeSnapshot, baseRoot, localRoot,
@@ -179,6 +177,7 @@ func _prepareRecursiveMerge(ctx context.Context, options bindOptions, snapshot w
 }
 
 type _rebuiltPendingMerge struct {
+	deletionImpact
 	directories []scannedObject
 	snapshot    worktreeSnapshot
 	paths       []checkoutPath
@@ -242,8 +241,8 @@ func _rebuildPendingMerge(ctx context.Context, options bindOptions, binding clie
 	if err != nil {
 		return _rebuiltPendingMerge{}, fmt.Errorf("verify pending recursive merge Base snapshot: %w", err)
 	}
-	deleted, tracked := deletionStats(_trackedPathSet(basePaths), paths)
-	if localRoot != pending.CandidateRoot || deleted != pending.DeletionCount || tracked != pending.TrackedCount {
+	impact := compareDeletionPaths(_trackedPathSet(basePaths), paths)
+	if localRoot != pending.CandidateRoot || int64(len(impact.paths)) != pending.DeletionCount || impact.tracked != pending.TrackedCount {
 		return _rebuiltPendingMerge{}, errors.New("pending recursive merge no longer matches its canonical graph or deletion statistics")
 	}
 	ids := make([]string, 0, len(synthesized))
@@ -255,7 +254,7 @@ func _rebuildPendingMerge(ctx context.Context, options bindOptions, binding clie
 	for _, id := range ids {
 		directories = append(directories, synthesized[id])
 	}
-	return _rebuiltPendingMerge{directories: directories, snapshot: working, paths: paths,
+	return _rebuiltPendingMerge{deletionImpact: impact, directories: directories, snapshot: working, paths: paths,
 		promotions: _movedConflictPromotions(lineage)}, nil
 }
 

@@ -2,7 +2,11 @@
 <header class="list-toolbar"><div class="location">
   <a href="/libraries">{{t "我的资料库"}}</a><span aria-hidden="true">/</span>
   <a href="/libraries/{{.Data.LibraryID}}">{{.Data.LibraryName}}</a><span aria-hidden="true">/</span><h1>{{t "回收站"}}</h1>
-</div>{{if .Data.Entries}}<button type="button" id="trash-delete-selected" class="destructive" aria-haspopup="dialog" aria-controls="trash-delete-dialog" hidden disabled>{{tf "永久删除所选（%d）" 0}}</button>{{end}}</header>
+</div>{{if .Data.Entries}}<div class="trash-batch-tools" hidden>
+  <label title="{{t "Shift 连选，Ctrl 或 ⌘ 加选"}}"><input id="trash-select-all" type="checkbox"> {{t "全选本页"}}</label>
+  <button type="button" id="trash-restore-selected" aria-haspopup="dialog" aria-controls="trash-restore-dialog" disabled>{{tf "恢复所选（%d）" 0}}</button>
+  <button type="button" id="trash-delete-selected" class="destructive" aria-haspopup="dialog" aria-controls="trash-delete-dialog" disabled>{{tf "永久删除所选（%d）" 0}}</button>
+</div>{{end}}</header>
 {{if .Message}}<p class="list-footer" role="status">{{.Message}}</p>{{end}}
 {{if .Data.Entries}}
 <table class="entry-table trash-list">
@@ -11,10 +15,10 @@
   <tbody>{{range .Data.Entries}}
     {{$icon := "file"}}{{$kind := t "文件"}}{{$action := t "恢复文件"}}
     {{if eq .Kind "Directory"}}{{$icon = "folder"}}{{$kind = t "目录"}}{{$action = t "恢复整个目录"}}{{else if eq .Kind "Version"}}{{$icon = "history"}}{{$kind = t "历史版本"}}{{$action = t "放回版本列表"}}{{end}}
-    <tr data-path="{{.Path}}">
+    <tr data-trash-row data-path="{{.Path}}">
       <td><div class="entry-cell">
         <input type="checkbox" class="trash-select" value="{{.ID}}" aria-label="{{tf "选择 %s" .Path}}" hidden>
-        <button type="button" class="entry-link {{if eq .Kind "Directory"}}folder{{end}}" {{if eq .Kind "File"}}data-file-icon{{end}} commandfor="restore-{{.ID}}" command="show-modal" aria-haspopup="dialog">
+        <button type="button" data-trash-name class="entry-link {{if eq .Kind "Directory"}}folder{{end}}" {{if eq .Kind "File"}}data-file-icon{{end}} commandfor="restore-{{.ID}}" command="show-modal" aria-haspopup="dialog">
           {{template "icon" $icon}}<span><span class="entry-name">{{pathBase .Path}}</span>
           <small class="trash-origin">{{$kind}}{{if eq .Kind "Version"}} · <code>{{printf "%.12s" .Source}}</code>{{end}} · {{if eq (pathDir .Path) "."}}{{t "资料库根目录"}}{{else}}{{pathDir .Path}}{{end}}</small></span>
         </button>
@@ -41,12 +45,23 @@
   {{end}}</tbody>
 </table>
 {{template "filter-empty"}}
+<dialog class="panel library-dialog" id="trash-restore-dialog" aria-labelledby="trash-restore-title" aria-describedby="trash-restore-effect">
+  <h2 id="trash-restore-title">{{t "恢复所选条目？"}}</h2>
+  <form class="fields" method="post" action="/libraries/{{.Data.LibraryID}}/trash/restore-selected">
+    <strong class="trash-target"></strong>
+    <p id="trash-restore-effect">{{t "文件和目录将恢复到原位置，历史版本只放回版本列表。遇到同名项目时整批不恢复。"}}</p>
+    <div class="trash-ids" hidden></div>
+    <input type="hidden" name="before" value="{{if .Data.Before}}{{.Data.Before}}{{end}}">
+    <input type="hidden" name="filter">
+    <div class="dialog-actions"><button type="button" autofocus>{{t "取消"}}</button><button type="submit" class="action">{{t "确认恢复"}}</button></div>
+  </form>
+</dialog>
 <dialog class="panel library-dialog" id="trash-delete-dialog" aria-labelledby="trash-delete-title" aria-describedby="trash-delete-effect">
   <h2 id="trash-delete-title">{{t "永久删除回收站条目？"}}</h2>
   <form class="fields" method="post" action="/libraries/{{.Data.LibraryID}}/trash/delete">
-    <strong id="trash-delete-target"></strong>
+    <strong id="trash-delete-target" class="trash-target"></strong>
     <p id="trash-delete-effect">{{t "删除后无法从回收站恢复，当前文件和快照不受影响。"}}</p>
-    <div id="trash-delete-ids" hidden></div>
+    <div id="trash-delete-ids" class="trash-ids" hidden></div>
     <input type="hidden" name="before" value="{{if .Data.Before}}{{.Data.Before}}{{end}}">
     <input type="hidden" name="filter">
     <div class="dialog-actions"><button type="button" autofocus>{{t "取消"}}</button><button type="submit" class="action destructive">{{t "确认永久删除"}}</button></div>

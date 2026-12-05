@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -46,7 +47,7 @@ func TestLibraryStatusReportsLocalOperations(t *testing.T) {
 						confirm = []string{"--confirm-delete", p.CandidateCommit[:12]}
 					}
 				}
-				err = saveSyncPublication(t.Context(), db, binding, &p)
+				err = saveSyncPublication(t.Context(), db, binding, &p, []string{"folder/file"})
 			case "restore", "restore-confirmation":
 				restore.RestoreConfirmed = pending == "restore"
 				if !restore.RestoreConfirmed {
@@ -116,6 +117,71 @@ func TestLibraryStatusReportsLocalOperations(t *testing.T) {
 				t.Fatal("status modified the worktree")
 			}
 		})
+	}
+}
+
+func testDeletionPage(t *testing.T, dir, path, prefix string, offset int64) *deletionPage {
+	t.Helper()
+	var out bytes.Buffer
+	if err := runLibraryStatus(t.Context(), []string{"--client-dir", dir, "--worktree", path, "--deletion-paths", prefix, "--offset", strconv.FormatInt(offset, 10)}, &out, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	var status libraryStatus
+	if err := json.Unmarshal(out.Bytes(), &status); err != nil || status.DeletionPage == nil {
+		t.Fatalf("deletion page: %s, %v", &out, err)
+	}
+	return status.DeletionPage
+}
+
+func TestDeletionListUpgradeAndLocalEdits(t *testing.T) {
+	s := newImportedBinding(t)
+	dir := filepath.Join(s.worktree, "季度报表")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "一月.txt"), []byte("data"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := syncTestWorktree(t, s.clientDir, s.worktree); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	var required *deleteConfirmationRequiredError
+	if err := syncTestWorktree(t, s.clientDir, s.worktree); !errors.As(err, &required) {
+		t.Fatalf("expected deletion protection: %v", err)
+	}
+	prefix := required.candidate[:12]
+	want := []string{"季度报表", "季度报表/一月.txt"}
+	if page := testDeletionPage(t, s.clientDir, s.worktree, prefix, 0); !slices.Equal(page.Paths, want) {
+		t.Fatalf("direct candidate: %q", page.Paths)
+	}
+	db, err := openClientDB(filepath.Join(s.clientDir, _clientDatabaseName), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`DROP TABLE sync_deletion_undos; DROP TABLE sync_deletion_pages; DELETE FROM client_schema_migrations WHERE version>=27`)
+	if err := errors.Join(err, db.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if page := testDeletionPage(t, s.clientDir, s.worktree, prefix, 0); page.Paths != nil {
+		t.Fatalf("pre-upgrade candidate unexpectedly has a list: %q", page.Paths)
+	}
+	if err := syncTestWorktree(t, s.clientDir, s.worktree); !errors.As(err, &required) || required.candidate[:12] != prefix {
+		t.Fatalf("rechecking the old candidate: %v", err)
+	}
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if page := testDeletionPage(t, s.clientDir, s.worktree, prefix, 0); !slices.Equal(page.Paths, want) {
+		t.Fatalf("durable candidate changed with the worktree: %q", page.Paths)
+	}
+	if err := confirmTestDeletion(t, s.clientDir, s.worktree, prefix, libraryClientConfig{}); err == nil {
+		t.Fatal("published despite local edits")
+	}
+	if countClientRows(t, s.clientDir, "sync_deletion_pages", s.worktree) != 0 {
+		t.Fatal("stale candidate kept deletion pages")
 	}
 }
 

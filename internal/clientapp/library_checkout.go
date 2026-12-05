@@ -409,15 +409,15 @@ func downloadTargetCommit(ctx context.Context, options bindOptions, target, owne
 }
 
 func deriveRemotePaths(ctx context.Context, options bindOptions, root string, downloadBlocks bool) ([]checkoutPath, error) {
-	paths, _, err := deriveRemotePathsWithRules(ctx, options, root, downloadBlocks, syncignore.Rules{})
+	paths, _, err := deriveRemotePathsWithRules(ctx, options, root, syncignore.Rules{}, checkoutFileLookup{blocks: downloadBlocks})
 	return paths, err
 }
 
 func downloadCheckoutView(ctx context.Context, options bindOptions, root string) ([]checkoutPath, []checkoutPath, error) {
-	return deriveRemotePathsWithRules(ctx, options, root, true, options.scanConfig.ignore)
+	return deriveRemotePathsWithRules(ctx, options, root, options.scanConfig.ignore, checkoutFileLookup{blocks: true})
 }
 
-func deriveRemotePathsWithRules(ctx context.Context, options bindOptions, root string, downloadBlocks bool, rules syncignore.Rules) ([]checkoutPath, []checkoutPath, error) {
+func deriveRemotePathsWithRules(ctx context.Context, options bindOptions, root string, rules syncignore.Rules, files checkoutFileLookup) ([]checkoutPath, []checkoutPath, error) {
 	paths := make([]checkoutPath, 0)
 	var omitted []checkoutPath
 	filter := newSyncPathFilter(rules)
@@ -461,21 +461,14 @@ func deriveRemotePathsWithRules(ctx context.Context, options bindOptions, root s
 				}
 				continue
 			}
-			fileData, err := cachedRemoteObject(ctx, options, "files", entry.ID)
-			if err != nil {
-				return err
-			}
-			file, err := object.VerifyFile(fileData, entry.ID)
-			if err != nil {
-				return errors.New("remote file is not valid canonical content")
-			}
-			value.size = file.Size
-			if downloadBlocks {
-				for _, block := range file.Blocks {
-					if _, err := cachedRemoteBlock(ctx, options, block); err != nil {
-						return err
-					}
+			if size, known := files.scannedSizes[entry.ID]; known {
+				value.size = size
+			} else {
+				file, err := downloadCheckoutFile(ctx, options, entry.ID, files.blocks)
+				if err != nil {
+					return err
 				}
+				value.size = file.Size
 			}
 			paths = append(paths, value)
 		}
@@ -485,6 +478,41 @@ func deriveRemotePathsWithRules(ctx context.Context, options bindOptions, root s
 		return nil, nil, fmt.Errorf("download checkout tree: %w", err)
 	}
 	return paths, omitted, nil
+}
+
+type checkoutFileLookup struct {
+	blocks bool
+	// Only populated for planning. A File ID covers both the size and the block list.
+	scannedSizes map[string]int64
+}
+
+func scannedCheckoutFiles(paths []checkoutPath) checkoutFileLookup {
+	files := checkoutFileLookup{scannedSizes: make(map[string]int64, len(paths))}
+	for _, p := range paths {
+		if p.kind == "File" {
+			files.scannedSizes[p.id] = p.size
+		}
+	}
+	return files
+}
+
+func downloadCheckoutFile(ctx context.Context, options bindOptions, id string, blocks bool) (object.File, error) {
+	data, err := cachedRemoteObject(ctx, options, "files", id)
+	if err != nil {
+		return object.File{}, err
+	}
+	file, err := object.VerifyFile(data, id)
+	if err != nil {
+		return object.File{}, errors.New("remote file is not valid canonical content")
+	}
+	if blocks {
+		for _, block := range file.Blocks {
+			if _, err := cachedRemoteBlock(ctx, options, block); err != nil {
+				return object.File{}, err
+			}
+		}
+	}
+	return file, nil
 }
 
 func loadRemoteTrackedPaths(ctx context.Context, options bindOptions, binding clientBinding) (map[string]bool, error) {

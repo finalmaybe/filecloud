@@ -21,6 +21,7 @@ import {
   bytes,
   describe,
   attention,
+  lostWorktree,
   status,
   state,
   copy,
@@ -38,6 +39,7 @@ import {
   wizard,
   createLibrary,
   bindLibrary,
+  unbind,
   reviewDelete,
   reviewRestore,
   compare,
@@ -81,6 +83,12 @@ function folderAction(l: LibraryView) {
   return btn("打开文件夹", () => api.OpenWorktree(l.ID), "", "folder");
 }
 function syncRequiredAction(l: LibraryView) {
+  if (lostWorktree(l) && l.Pending === "none") {
+    if (!view.CatalogSession) return btn("登录后重新连接", () => go("login"), "", "lock");
+    return btn("重新连接文件夹", () => mutate(async () => {
+      if (await unbind(l, true)) await bindLibrary(l);
+    }), "", "folder");
+  }
   if (l.Pending === "delete-confirmation")
     return btn("检查删除", () => mutate(() => reviewDelete(l)), "", "shield");
   if (l.Pending === "restore-confirmation")
@@ -347,7 +355,13 @@ function inspector(l: LibraryView) {
       "同步",
       box("sync-controls", inspectorSyncStatus(l), inspectorSyncToggle(l)),
     );
-    if (required) sync.append(box("actions", required));
+    if (lostWorktree(l)) {
+      sync.append(sub(l.Pending === "none"
+        ? "可将原文件夹放回原位置后重试，或重新连接一个空文件夹，从云端下载。"
+        : "原绑定有未完成的操作。请先将原文件夹放回原位置，再继续处理。"));
+    }
+    if (required) sync.append(box("actions", required,
+      ...(lostWorktree(l) && l.Pending === "none" ? [requestSyncAction(l, "原文件夹已还原，重试")] : [])));
     else if (!l.Running && l.Problem)
       sync.append(box("actions", requestSyncAction(l, "立即重试")));
     else if (l.Running && !l.Paused)

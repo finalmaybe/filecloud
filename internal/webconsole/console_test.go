@@ -111,6 +111,7 @@ func TestEmbeddedRoutes(t *testing.T) {
 		{"GET", "/assets/atlas.svg", 200, "", []string{"image/svg+xml"}, "<svg"},
 		{"GET", "/assets/libraries.js", 200, "", javascript, "loadLibraries"},
 		{"GET", "/assets/file-icon.js", 200, "", javascript, "export function fileIcon"},
+		{"GET", "/assets/trash-selection.js", 200, "", javascript, "export function bindTrashSelection"},
 		{"GET", "/assets/local-time.js", 200, "", javascript, "setLocalTime"},
 		{"POST", "/login", 403, "", nil, ""},
 	} {

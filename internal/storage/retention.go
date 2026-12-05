@@ -136,10 +136,9 @@ type TrashEntry struct {
 	Versions             []ArchivedVersion
 }
 type HeadChange struct {
-	DAV         DAVChange
-	Removed     []TrashEntry
-	RestoreID   int64
-	Destination string
+	DAV      DAVChange
+	Removed  []TrashEntry
+	Restored []TrashEntry
 }
 
 func insertTrash(ctx context.Context, tx *sql.Tx, owner, lib string, t TrashEntry, now time.Time) error {
@@ -195,7 +194,10 @@ func scanTrash(row libraryScanner) (TrashEntry, error) {
 	return t, err
 }
 func (s *Store) Trash(ctx context.Context, owner, lib string, now time.Time, before int64) ([]TrashEntry, error) {
-	rows, err := s.db.QueryContext(ctx, trashSelect+`AND (CAST($4 AS BIGINT)=0 OR id<$4) ORDER BY id DESC LIMIT $5`, owner, lib, now.Unix(), before, TrashPageSize+1)
+	return readTrashRows(s.db.QueryContext(ctx, trashSelect+`AND (CAST($4 AS BIGINT)=0 OR id<$4) ORDER BY id DESC LIMIT $5`, owner, lib, now.Unix(), before, TrashPageSize+1))
+}
+
+func readTrashRows(rows *sql.Rows, err error) ([]TrashEntry, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -210,24 +212,28 @@ func (s *Store) Trash(ctx context.Context, owner, lib string, now time.Time, bef
 	}
 	return entries, rows.Err()
 }
-func (s *Store) TrashItem(ctx context.Context, owner, lib string, id int64, now time.Time) (TrashEntry, error) {
-	return scanTrash(s.db.QueryRowContext(ctx, trashSelect+`AND id=$4`, owner, lib, now.Unix(), id))
+func (s *Store) TrashItems(ctx context.Context, owner, lib string, ids []int64, now time.Time) ([]TrashEntry, error) {
+	args, err := trashSelectionArgs(owner, lib, ids, now)
+	if err != nil {
+		return nil, err
+	}
+	// Restore a selected parent before its descendants, independent of click order.
+	items, err := readTrashRows(s.db.QueryContext(ctx, trashSelect+`AND id IN (`+numberedPlaceholders(4, len(ids))+`) ORDER BY path, id`, args...))
+	if err != nil {
+		return nil, err
+	}
+	if len(items) != len(ids) {
+		return nil, ErrLibraryNotFound
+	}
+	return items, nil
 }
 
 // DeleteTrash removes active bin records and their archives, but not the
 // deleted_file_versions markers that keep individually deleted versions hidden.
 func (s *Store) DeleteTrash(ctx context.Context, owner, lib string, ids []int64, now time.Time) error {
-	if len(ids) == 0 || len(ids) > TrashPageSize {
-		return ErrInvalidTrashIDs
-	}
-	seen := make(map[int64]bool, len(ids))
-	args := []any{owner, lib, now.Unix()}
-	for _, id := range ids {
-		if id < 1 || seen[id] {
-			return ErrInvalidTrashIDs
-		}
-		seen[id] = true
-		args = append(args, id)
+	args, err := trashSelectionArgs(owner, lib, ids, now)
+	if err != nil {
+		return err
 	}
 	done := s.UseLibrary(owner, lib)
 	defer done()
@@ -252,24 +258,48 @@ func (s *Store) DeleteTrash(ctx context.Context, owner, lib string, ids []int64,
 	return tx.Commit()
 }
 
-const restoreEntrySQL = `UPDATE trash_entries SET restored=$1 WHERE owner=$2 AND library=$3 AND id=$4 AND restored=0 AND expires_at>$1`
-
-func consumeTrash(ctx context.Context, tx *sql.Tx, owner, lib string, change HeadChange, now time.Time) error {
-	res, err := tx.ExecContext(ctx, restoreEntrySQL, now.Unix(), owner, lib, change.RestoreID)
-	if err != nil {
-		return err
+func trashSelectionArgs(owner, lib string, ids []int64, now time.Time) ([]any, error) {
+	if len(ids) == 0 || len(ids) > TrashPageSize {
+		return nil, ErrInvalidTrashIDs
 	}
-	n, err := res.RowsAffected()
-	if n != 1 && err == nil {
-		return ErrLibraryNotFound
+	seen := make(map[int64]bool, len(ids))
+	args := []any{owner, lib, now.Unix()}
+	for _, id := range ids {
+		if id < 1 || seen[id] {
+			return nil, ErrInvalidTrashIDs
+		}
+		seen[id] = true
+		args = append(args, id)
 	}
-	if err == nil {
-		_, err = tx.ExecContext(ctx, `UPDATE trash_versions SET path=$1 || substr(path,1+(SELECT length(path) FROM trash_entries WHERE id=$2)) WHERE trash_id=$2`, change.Destination, change.RestoreID)
-	}
-	return err
+	return args, nil
 }
 
-func (s *Store) RestoreVersionRecord(ctx context.Context, owner, lib string, t TrashEntry, now time.Time) error {
+const restoreEntrySQL = `UPDATE trash_entries SET restored=$1 WHERE owner=$2 AND library=$3 AND id=$4 AND restored=0 AND expires_at>$1`
+
+func consumeTrash(ctx context.Context, tx *sql.Tx, owner, lib string, items []TrashEntry, now time.Time) error {
+	for _, t := range items {
+		var original string
+		err := tx.QueryRowContext(ctx, restoreEntrySQL+` RETURNING path`, now.Unix(), owner, lib, t.ID).Scan(&original)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrLibraryNotFound
+		}
+		if err != nil {
+			return err
+		}
+		switch {
+		case t.Kind == "Version":
+			_, err = tx.ExecContext(ctx, `DELETE FROM deleted_file_versions WHERE owner_user_id=$1 AND library_id=$2 AND path=$3 AND commit_id=$4`, owner, lib, original, t.Source)
+		case t.Path != original:
+			_, err = tx.ExecContext(ctx, `UPDATE trash_versions SET path=$1 || substr(path,1+(SELECT length(path) FROM trash_entries WHERE id=$2)) WHERE trash_id=$2`, t.Path, t.ID)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) RestoreVersionRecords(ctx context.Context, owner, lib string, items []TrashEntry, now time.Time) error {
 	done := s.UseLibrary(owner, lib)
 	defer done()
 	tx, err := beginMetadataWrite(ctx, s.db)
@@ -277,18 +307,7 @@ func (s *Store) RestoreVersionRecord(ctx context.Context, owner, lib string, t T
 		return err
 	}
 	defer tx.Rollback()
-	res, err := tx.ExecContext(ctx, restoreEntrySQL, now.Unix(), owner, lib, t.ID)
-	if err != nil {
-		return err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if n != 1 {
-		return ErrLibraryNotFound
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM deleted_file_versions WHERE owner_user_id=$1 AND library_id=$2 AND path=$3 AND commit_id=$4`, owner, lib, t.Path, t.Source); err != nil {
+	if err := consumeTrash(ctx, tx, owner, lib, items, now); err != nil {
 		return err
 	}
 	return tx.Commit()

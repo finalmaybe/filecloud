@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/mingming-cn/filecloud/internal/object"
@@ -139,6 +140,10 @@ func (s *Workspace) Unbind(id string) error {
 	if err := s.query(nil, "", "library", "unbind", "--if-idle", "--client-dir", s.clientDir(), "--worktree", b.Worktree); err != nil {
 		return errors.New("解除同步未完成；请先处理未完成的任务。")
 	}
+	if w := s.watches[id]; w != nil {
+		w.stop()
+		delete(s.watches, id)
+	}
 	delete(s.bound, id)
 	delete(s.states, id)
 	delete(s.problems, id)
@@ -178,11 +183,50 @@ func (s *Workspace) reviewDeletion(id string) (*Review, error) {
 	if st.Pending != "delete-confirmation" || st.Confirmation == nil || st.Deletion == nil {
 		return nil, errors.New("删除候选已变化，请重新查看状态。")
 	}
-	v := Review{id, st.Worktree, st.Confirmation.CandidatePrefix, st.Deletion.Deleted, st.Deletion.Tracked}
+	v := Review{id, st.Worktree, st.Confirmation.CandidatePrefix, st.Deletion.Deleted, st.Deletion.Tracked, st.Deletion.UndoStarted}
 	s.review = &v
 	return &v, nil
 }
+
+type DeletionPage struct {
+	Paths      []string
+	NextOffset int64
+}
+
+func (s *Workspace) DeletionPaths(v Review, offset int64) (DeletionPage, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.locked() || s.review == nil || *s.review != v {
+		return DeletionPage{}, commandError("stale_candidate")
+	}
+	var result struct{ DeletionPage DeletionPage }
+	err := s.queryLibrary(v.ID, &result, "", "library", "status", "--client-dir", s.clientDir(), "--worktree", v.Worktree,
+		"--deletion-paths", v.Candidate, "--offset", strconv.FormatInt(offset, 10))
+	return result.DeletionPage, err
+}
+
 func (s *Workspace) CancelReview() { s.mu.Lock(); defer s.mu.Unlock(); s.review = nil }
+
+func (s *Workspace) UndoDeletion(v Review) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	defer s.publish()
+	if s.locked() || s.review == nil || *s.review != v {
+		return commandError("stale_candidate")
+	}
+	s.review = nil
+	b := s.bound[v.ID]
+	s.running = v.ID
+	s.scanDone = false
+	s.publish()
+	defer func() { s.running = "" }()
+	err := s.queryLibrary(v.ID, nil, "", "library", "undo-deletion", "--client-dir", s.clientDir(), "--worktree", b.Worktree, "--candidate", v.Candidate)
+	_, statusErr := s.readStatus(b)
+	if err != nil {
+		return err
+	}
+	return statusErr
+}
 
 func (s *Workspace) ConfirmDeletion(v Review) error {
 	s.mu.Lock()

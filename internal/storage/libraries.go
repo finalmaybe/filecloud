@@ -246,10 +246,8 @@ func (s *Store) PublishHead(ctx context.Context, ownerUserID, libraryID string, 
 			return Library{}, err
 		}
 	}
-	if change.RestoreID != 0 {
-		if err := consumeTrash(ctx, tx, ownerUserID, libraryID, change, now); err != nil {
-			return Library{}, err
-		}
+	if err := consumeTrash(ctx, tx, ownerUserID, libraryID, change.Restored, now); err != nil {
+		return Library{}, err
 	}
 	ret, err = scanLibrary(tx.QueryRowContext(ctx, `
 		SELECT id, owner_user_id, name, head_commit_id, head_version, created_at, updated_at

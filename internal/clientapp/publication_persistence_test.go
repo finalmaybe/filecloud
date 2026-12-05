@@ -35,7 +35,7 @@ func TestPublicationLifecyclePreservesCorruptPendingState(t *testing.T) {
 			} else {
 				session = openTestPublicationSession(t, newImportedBinding(t))
 				pending := testSyncPublicationState(t, session.binding)
-				if err := saveSyncPublication(t.Context(), session.db, session.binding, &pending); err != nil {
+				if err := saveSyncPublication(t.Context(), session.db, session.binding, &pending, nil); err != nil {
 					t.Fatal(err)
 				}
 			}

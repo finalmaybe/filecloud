@@ -39,6 +39,8 @@
   "已将所选版本恢复为当前版本。": "The selected version is now the current version.",
   "文件已与所选版本相同。": "The file already matches the selected version.",
   "已从此文件的版本列表删除所选记录。": "The selected entry was removed from this file’s version history.",
+  "部分条目已不在回收站，本次未恢复。请重新选择。": "Some items are no longer in the trash. Nothing was restored. Select the items again.",
+  "恢复位置有同名项目，本次未恢复。请单独恢复冲突项并修改名称。": "A name is already in use. Nothing was restored. Restore the conflicting item separately with a new name.",
   "已永久删除所选回收站条目。": "The selected items were permanently deleted.",
   "已恢复所选条目。": "The selected item was restored.",
   "无效的回收站条目": "Invalid trash item.",

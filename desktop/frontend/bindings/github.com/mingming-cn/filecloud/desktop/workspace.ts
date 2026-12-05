@@ -61,6 +61,10 @@ export function DeleteTrash(id: string, items: number[] | null): $CancellablePro
     return $Call.ByName("main.Workspace.DeleteTrash", id, items);
 }
 
+export function DeletionPaths(v: $models.Review, offset: number): $CancellablePromise<$models.DeletionPage> {
+    return $Call.ByName("main.Workspace.DeletionPaths", v, offset);
+}
+
 export function DismissConflict(id: string, pair: $models.Conflict): $CancellablePromise<void> {
     return $Call.ByName("main.Workspace.DismissConflict", id, pair);
 }
@@ -149,6 +153,10 @@ export function RequestSync(id: string): $CancellablePromise<void> {
     return $Call.ByName("main.Workspace.RequestSync", id);
 }
 
+export function RestoreSelectedTrash(id: string, items: number[] | null): $CancellablePromise<void> {
+    return $Call.ByName("main.Workspace.RestoreSelectedTrash", id, items);
+}
+
 export function RestoreTrash(id: string, item: number, dest: string): $CancellablePromise<void> {
     return $Call.ByName("main.Workspace.RestoreTrash", id, item, dest);
 }
@@ -210,4 +218,8 @@ export function Trash(id: string, before: number): $CancellablePromise<$models.T
 
 export function Unbind(id: string): $CancellablePromise<void> {
     return $Call.ByName("main.Workspace.Unbind", id);
+}
+
+export function UndoDeletion(v: $models.Review): $CancellablePromise<void> {
+    return $Call.ByName("main.Workspace.UndoDeletion", v);
 }

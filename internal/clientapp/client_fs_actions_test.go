@@ -710,7 +710,7 @@ func TestPendingPublicationV18ThroughV20CapturedDataMigration(t *testing.T) {
 				worktree, testClientUserID, testClientDeviceID, baseCommit, baseRoot, "etag", []byte("token")); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := db.Exec(`ALTER TABLE pending_publications RENAME TO new_pending_publications`); err != nil {
+			if _, err := db.Exec(`DROP TABLE sync_deletion_pages; ALTER TABLE pending_publications RENAME TO new_pending_publications`); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := db.Exec(fixture.createSQL); err != nil {
@@ -931,7 +931,7 @@ func TestPendingPublicationV17DeletionConfirmationMigration(t *testing.T) {
 		worktree, testClientUserID, testClientDeviceID, baseCommit, baseRoot, "etag", []byte("token")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`ALTER TABLE pending_publications RENAME TO new_pending_publications;
+	if _, err := db.Exec(`DROP TABLE sync_deletion_pages; ALTER TABLE pending_publications RENAME TO new_pending_publications;
 		CREATE TABLE pending_publications (worktree TEXT PRIMARY KEY NOT NULL, base_commit TEXT NOT NULL,
 		base_root TEXT NOT NULL, expected_etag TEXT NOT NULL, candidate_commit TEXT NOT NULL,
 		candidate_root TEXT NOT NULL, candidate_data BLOB NOT NULL)`); err != nil {
@@ -1177,8 +1177,8 @@ func TestPublicSyncRejectsRootReplacementAndCorruptJournal(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(state.worktree, "replacement"), []byte("replacement"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := syncTestWorktree(t, state.clientDir, state.worktree); !errors.Is(err, errFSJournalRootChanged) {
-			t.Fatalf("root replacement error=%v", err)
+		if err := syncTestWorktree(t, state.clientDir, state.worktree); !errors.Is(err, errFSJournalRootChanged) || syncErrorCode(err) != "worktree_replaced" {
+			t.Fatalf("root replacement: machine code=%s, err=%v", syncErrorCode(err), err)
 		}
 		if data, err := os.ReadFile(filepath.Join(state.worktree, "replacement")); err != nil || string(data) != "replacement" {
 			t.Fatalf("replacement=%q err=%v", data, err)

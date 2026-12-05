@@ -271,7 +271,7 @@ Web 控制台和 WebDAV 网络盘共用一个公开地址。要在本机启用�
 
 **回收站**：文件或目录旁选「… → 删除」，在「确认删除」弹窗核对路径后点「确认」，条目会移入回收站；设备同步发布的删除也会出现在同一回收站。回收站按行显示名称、原位置、删除时间和到期时间，可按名称或原路径筛选本页。点击名称或从行内「…」选择恢复，在弹窗中核对后确认。整个目录只显示一条记录，包括子目录和空目录。「恢复整个目录」或「恢复文件」会向前发布，其他设备下次同步收到。恢复路径留空表示原路径，已占用时须改名或取消，不会覆盖或合并。随条目保留删除时可见的文件版本，先前已单独移入回收站的版本维持自己的到期日。「放回版本列表」不会替换当前文件。同步协议按路径识别删除；移动或改名后，原路径也可能出现在回收站。
 
-在回收站勾选本页条目，点「永久删除所选」并核对数量；筛选隐藏的条目会取消勾选。只删除一条时，选该行「… → 永久删除」，核对原路径后确认，不影响其他勾选项。文件、目录和版本记录都可删除，确认前可取消。删除后不再能从回收站恢复，但当前文件和历史快照不变；实际空间由日常 GC 按保留和引用情况回收。
+在回收站点「全选本页」或在列表内按 Ctrl+A（macOS：⌘A）选中本页符合筛选的条目。Shift 点击连续选择两项之间的范围；Ctrl 点击（macOS：⌘ 点击）逐项加选或取消。筛选隐藏的条目会取消勾选。点「恢复所选」并确认，文件和目录回到原位置，历史版本只放回版本列表。若目标已占用或有记录已失效，整批不恢复；同名项目可以单独指定新路径恢复。批量恢复和永久删除每次最多 100 项。点「永久删除所选」后仍须核对数量并确认。只删除一条时，选该行「… → 永久删除」，核对原路径后确认，不影响其他勾选项。文件、目录和版本记录都可删除，确认前可取消。删除后不再能从回收站恢复，但当前文件和历史快照不变；实际空间由日常 GC 按保留和引用情况回收。
 
 **保留设置**：创建资料库时，两项留空分别跟随服务端 `serve --trash-days`（初始默认 30）和 `--history-days`（初始默认 60）。全局设置保存在服务端，重启时省略参数会沿用上次设置。管理员缩短全局历史期时，若有跟随默认的资料库，首次启动会输出预计影响；核对后按提示添加 `--confirm-history-preview` 再启动。CLI 创建可用 `--trash-days`、`--history-days` 分别覆盖。进入资料库侧栏「保留设置」可以修改或恢复跟随默认；缩短历史保留期时先核对预计过期的快照和可释放的内容块字节，再确认。回收站倒计时从服务端确认删除开始，修改设置不追溯已有条目。历史快照从服务端发布时算，当前快照不受期限限制。升级前的资料库保持永久历史，须所有者主动取消「永久保留历史」；旧提交没有服务端发布时间，从升级时起计时。升级前已隐藏的版本记录不会凭空获得新的删除日期。
 
@@ -679,7 +679,14 @@ filecloud-client library watch \
 
 ### 大量删除保护
 
-候选提交删除超过 100 个已跟踪路径，或者删除比例达到 10% 时，同步会停止并输出一个 12 位候选前缀。确认工作目录内容无误后，按错误消息给出的前缀重新执行：
+候选提交删除超过 100 个已跟踪路径，或者删除比例达到 10% 时，同步会停止并输出一个 12 位候选前缀。桌面可在「需要处理 → 检查删除」分页核对具体路径；CLI 用同一前缀离线查看：
+
+```bash
+filecloud-client library status --client-dir "$CLIENT_DIR" --worktree "$WORKTREE" \
+  --deletion-paths 0123456789ab
+```
+
+`DeletionPage.Paths` 按资料库相对路径排序，每页最多 50 项。`NextOffset` 非零时，将它作为 `--offset` 传回，并沿用同一候选前缀；零表示已到末页。清单是生成候选时的记录，浏览不会扫描或发布。若候选已变化，请重新查看状态；若升级前的候选返回 `Paths: null`，运行一次不带 `--confirm-delete` 的普通同步重新核对。确认清单无误后，按错误消息给出的前缀执行：
 
 ```bash
 filecloud-client library sync \
@@ -689,6 +696,17 @@ filecloud-client library sync \
 ```
 
 不能使用更短前缀、完整 commit ID 或其他候选的前缀。
+
+**如果是本地误删，不要确认删除。** 在桌面「检查删除」点「恢复到本机」。CLI 的等价命令是：
+
+```bash
+filecloud-client library undo-deletion --client-dir "$CLIENT_DIR" --worktree "$WORKTREE" \
+  --candidate 0123456789ab
+```
+
+这会读取开始恢复时的云端快照，只补回清单里的缺失文件和目录，以及到达它们所需的父目录。已有的本机文件保留；若文件与目录同名，请先移开冲突项再试。若项目在云端当前版本也已删除，请查看云端回收站或历史。旧客户端生成的候选须先生成影响清单。
+
+恢复不提交云端版本，不推进同步基线。安装中断时，原待办保留，普通同步和确认删除都会被阻止。用同一命令重试，或在桌面「检查删除」点「继续恢复」。恢复完成后清除待办；其他本地修改仍参与后续正常同步。
 
 ## 10. 历史浏览与安全恢复
 
@@ -771,7 +789,7 @@ filecloud-client library restore \
 - `library status` 在等待确认时额外给出 `Confirmation.Kind`、`Confirmation.CandidatePrefix`。核对时应保存当时所见候选及计数，不能用刚刷新的前缀代替用户确认。
 - `library sync --output=jsonl` 保留既有目录及确认参数，每行一条 JSON。实际完成初始扫描时发 `scan_completed`；终态 `result` 携带 `outcome`（`ok`、`no_change`、`needs_confirmation`、`failed`）和可选 `code`。进程中断且没有终态时，应重新读 `status`。桌面端额外传入 `--file-changes`，成功轮次会在 `result` 之前输出最多 200 条 `file_changed` 事件：`path` 是库内相对路径，`direction` 是 `upload` / `download`，`change` 是 `added` / `updated` / `deleted`。这些文件名用于本机活动界面，不应写入诊断日志。
 - `library history list --output=json` 返回主线响应（含 `Commits`、`NextPageToken`），不与 `--include-merged` 同用。`library unbind --if-idle` 只在取得锁且没有待处理状态时解绑。
-- `filecloud-client --machine` 前缀用于桌面的一次性查询/操作（`check-server`、`login`、`logout`、`version`，以及 `library` 的 `list/create/inspect/check-directory/bindings/bind/unbind/status/restore/history list`）。`check-server --server URL` 匿名检查 `/healthz`，不提交账号；`library check-directory --worktree PATH` 只读检查文件系统、目录读写权限和本层项目数，不建立绑定。成功时保持子命令原响应，失败时 stdout 返回脱敏 `result` 错误对象并以非零状态退出；不能套用到 `watch`。登录成功的响应仍含敏感凭据，不应写进诊断日志。
+- `filecloud-client --machine` 前缀用于桌面的一次性查询/操作（`check-server`、`login`、`logout`、`version`，以及 `library` 的 `list/create/inspect/check-directory/bindings/bind/unbind/status/undo-deletion/restore/history list`）。`check-server --server URL` 匿名检查 `/healthz`，不提交账号；`library check-directory --worktree PATH` 只读检查文件系统、目录读写权限和本层项目数，不建立绑定。成功时保持子命令原响应，失败时 stdout 返回脱敏 `result` 错误对象并以非零状态退出；不能套用到 `watch`。登录成功的响应仍含敏感凭据，不应写进诊断日志。
 
 ## 11. 解除绑定和注销
 

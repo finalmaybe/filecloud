@@ -26,7 +26,9 @@ import {
   type TrashEntry,
 } from "./ui.js";
 
-const trashSelectionLimit = 100;
+import { bindTrashSelection } from "/trash-selection.js";
+
+const trashBatchLimit = 100;
 
 export function trash(
   l: LibraryView,
@@ -38,70 +40,65 @@ export function trash(
     term = "",
     next = 0,
     inspected: HTMLElement | undefined,
-    rows: TrashEntry[] = [];
-  const table = box(""),
-    tools = box("toolbar trash-tools"),
-    selected = new Set<number>(),
-    checks = new Map<number, { row: HTMLElement; check: HTMLInputElement }>();
+    rows: TrashEntry[] = [],
+    selected: number[] = [];
+  const table = box(""), tools = box("toolbar trash-tools");
+  const all = n("input", "trash-check");
+  all.type = "checkbox";
+  const selectAll = n("label", "checkline", all, "全选已显示项");
+  selectAll.title = "Shift 连选，Ctrl 或 ⌘ 加选";
+  const limitHint = sub(`每次最多恢复或永久删除 ${trashBatchLimit} 项，请减少选择。`);
+  limitHint.setAttribute("role", "status");
+  const restore = btn("恢复所选", () => confirmAction(selected, `已选择 ${selected.length} 个条目`, true), "", "history");
+  restore.setAttribute("aria-haspopup", "dialog");
+  const restoreCount = n("span");
+  restore.append(restoreCount);
   const batch = btn(
     "永久删除所选",
-    () => {
-      updateSelection();
-      const ids = [...selected];
-      if (ids.length) return confirmDelete(ids, `已选择 ${ids.length} 个条目`);
-    },
+    () => confirmAction(selected, `已选择 ${selected.length} 个条目`, false),
     "",
     "trash",
   );
   batch.setAttribute("aria-haspopup", "dialog");
   const count = n("span");
   batch.append(count);
-  const updateSelection = () => {
-    for (const id of selected) {
-      const entry = checks.get(id);
-      if (!entry || entry.row.hidden) selected.delete(id);
-    }
-    const full = selected.size >= trashSelectionLimit;
-    for (const [id, { check }] of checks) {
-      check.checked = selected.has(id);
-      check.disabled = full && !check.checked;
-      check.title = check.disabled
-        ? `每次最多选择 ${trashSelectionLimit} 个条目`
-        : "";
-    }
-    batch.disabled = selected.size === 0;
-    count.textContent = `（${selected.size}）`;
+  const updateSelection = bindTrashSelection(table, all, ids => {
+    selected = ids.map(Number);
+    limitHint.hidden = ids.length <= trashBatchLimit;
+    restore.disabled = batch.disabled = !ids.length || !limitHint.hidden;
+    restoreCount.textContent = count.textContent = `（${ids.length}）`;
+    restore.setAttribute("aria-label", `恢复所选${count.textContent}`);
     batch.setAttribute("aria-label", `永久删除所选${count.textContent}`);
-  };
-  const confirmDelete = async (ids: number[], target: string) => {
+  });
+  const confirmAction = async (ids: number[], target: string, restoring: boolean) => {
+    if (!ids.length || ids.length > trashBatchLimit) return;
     const accepted = await dialog(
-      "永久删除回收站条目？",
+      restoring ? "恢复所选条目？" : "永久删除回收站条目？",
       [
         n("strong", "crumb", target),
-        sub("删除后无法从回收站恢复，当前文件和快照不受影响。"),
+        sub(restoring ? "文件和目录将恢复到原位置，历史版本只放回版本列表。遇到同名项目时整批不恢复。" : "删除后无法从回收站恢复，当前文件和快照不受影响。"),
       ],
-      "确认永久删除",
+      restoring ? "确认恢复" : "确认永久删除",
       {
-        danger: true,
-        symbol: "trash",
-        onAccept: () => api.DeleteTrash(l.ID, ids),
+        danger: !restoring,
+        symbol: restoring ? "history" : "trash",
+        onAccept: () => restoring ? api.RestoreSelectedTrash(l.ID, ids) : api.DeleteTrash(l.ID, ids),
       },
     );
     if (!accepted) return;
-    const deleted = new Set(ids);
-    rows = rows.filter((entry) => !deleted.has(entry.ID));
+    const completed = new Set(ids);
+    rows = rows.filter((entry) => !completed.has(entry.ID));
     draw();
-    tell(`已永久删除 ${ids.length} 个回收站条目。`);
+    if (restoring) changed();
+    tell(`已${restoring ? "恢复" : "永久删除"} ${ids.length} 个回收站条目。`);
   };
   const clear = () => {
     side.hidden = true;
     side.replaceChildren();
-    inspected?.classList.remove("selected");
     inspected = undefined;
   };
   const draw = () => {
     clear();
-    checks.clear();
     tools.replaceChildren(
       tabs(
         ["全部", "文件", "文件夹", "历史版本"],
@@ -118,7 +115,7 @@ export function trash(
         if (inspected?.hidden) clear();
         updateSelection();
       }),
-      batch,
+      selectAll, restore, batch, limitHint,
     );
     table.replaceChildren();
     for (const e of rows) {
@@ -144,8 +141,9 @@ export function trash(
         ),
         expires = n("span", "", days ? `剩余 ${days} 天` : "即将到期");
       expires.title = date(e.ExpiresAt);
-      const check = n("input", "trash-check");
+      const check = n("input", "trash-check trash-select");
       check.type = "checkbox";
+      check.value = String(e.ID);
       check.setAttribute("aria-label", `选择 ${e.Path}`);
       const row = box(
         "trash-cols file-row",
@@ -160,17 +158,9 @@ export function trash(
         expires,
       );
       row.dataset.match = e.Path;
-      checks.set(e.ID, { row, check });
-      check.onchange = () => {
-        if (!check.checked) selected.delete(e.ID);
-        else if (!row.hidden && selected.size < trashSelectionLimit)
-          selected.add(e.ID);
-        updateSelection();
-      };
+      row.dataset.trashRow = "";
       const inspect = () => {
-        inspected?.classList.remove("selected");
         inspected = row;
-        row.classList.add("selected");
         side.hidden = false;
         const name = field("恢复后的名称", "text", leaf),
           dir = field("目录（相对于资料库）", "text", parent),
@@ -274,7 +264,7 @@ export function trash(
       pickRow(row, inspect, e.Path);
       const remove = btn(
         "永久删除",
-        () => confirmDelete([e.ID], e.Path),
+        () => confirmAction([e.ID], e.Path, false),
         "menu-link trash-delete",
         "trash",
       );

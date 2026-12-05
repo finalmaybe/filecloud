@@ -157,6 +157,41 @@ func TestDeleteTrashAtomicallyScopesRecordsAndCascadesArchives(t *testing.T) {
 	}
 }
 
+func TestRestoreVersionRecordsRollsBackStaleSelection(t *testing.T) {
+	s := openAccountStore(t)
+	defer closeAccountStore(t, s)
+	ctx := t.Context()
+	now := time.Now().UTC().Truncate(time.Second)
+	const owner, lib = "mine", "bin"
+	if err := s.CreateUser(ctx, User{ID: owner, Username: "alice", PasswordHash: "hash"}, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.CreateLibrary(ctx, Library{OwnerUserID: owner, ID: lib, Name: lib}, now); err != nil {
+		t.Fatal(err)
+	}
+	var ids []int64
+	for _, path := range []string{"a", "z"} {
+		var id int64
+		if err := s.db.QueryRowContext(ctx, `INSERT INTO trash_entries(owner,library,path,kind,object_id,modified,source,deleted_at,expires_at) VALUES($1,$2,$3,'Version','file','modified','commit',$4,$5) RETURNING id`, owner, lib, path, now.Unix(), now.Add(time.Hour).Unix()).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	items, err := s.TrashItems(ctx, owner, lib, ids, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteTrash(ctx, owner, lib, ids[1:], now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RestoreVersionRecords(ctx, owner, lib, items, now); !errors.Is(err, ErrLibraryNotFound) {
+		t.Fatalf("stale selection: %v", err)
+	}
+	if _, err := s.TrashItems(ctx, owner, lib, ids[:1], now); err != nil {
+		t.Fatalf("first restore was not rolled back: %v", err)
+	}
+}
+
 func TestMigrationKeepsExistingLibraryHistoryPermanent(t *testing.T) {
 	ctx := t.Context()
 	db, err := openDB(filepath.Join(t.TempDir(), "old.db"))

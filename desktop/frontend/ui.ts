@@ -203,6 +203,10 @@ const labels: Record<string, string> = {
   ignore_rules_changed: "有待写入的冲突文件未参与同步。请暂时勾选冲突文件所在目录（根目录下的文件可选「整个资料库」），或移除匹配的忽略规则，完成同步后再调整。",
   delete_confirmation: "等待删除确认",
   stale_candidate: "确认已失效，请重新核对。",
+  undo_in_progress: "正在撤销本次删除，请在「检查删除」中点「继续恢复」。",
+  undo_list_missing: "旧候选没有影响清单，请先点「重新检查」。",
+  undo_source_missing: "清单中的项目已不在云端当前版本。请查看资料库历史或回收站。",
+  undo_occupied: "本机有路径与待恢复项目冲突。请先移开冲突项，再继续恢复。",
   permission_denied: "没有读写权限，请选择可读写的本机文件夹。",
   sync_first: "本机、同步基线与远端尚未一致。请先同步，再预览恢复。",
   auth_required: "登录已过期，本地文件已保留。请重新登录并刷新绑定凭据。",
@@ -221,6 +225,8 @@ const labels: Record<string, string> = {
   unsupported_fs:
     "不支持此文件系统。请选择本机 ext4、APFS 或固定 NTFS 文件夹。",
   status_unavailable: "本机状态不可读，请检查工作目录。",
+  worktree_replaced: "此路径已换成另一个文件夹，自动同步已停止。",
+  worktree_missing: "找不到原来的同步文件夹，自动同步已停止。",
   sync: "等待继续同步",
   checkout: "等待继续落盘",
   restore: "等待继续恢复",
@@ -228,6 +234,9 @@ const labels: Record<string, string> = {
   "restore-confirmation": "历史恢复待确认",
 };
 export const describe = (s: string) => labels[s] || s;
+export function lostWorktree(l: LibraryView) {
+  return l.Problem === "worktree_missing" || l.Problem === "worktree_replaced";
+}
 export function attention(l: LibraryView) {
   return Boolean(
     l.Problem ||
@@ -238,6 +247,7 @@ export function attention(l: LibraryView) {
 }
 export function state(l: LibraryView): [Icon, string, string] {
   if (l.Running) return ["sync", "正在同步…", "blue spinning"];
+  if (lostWorktree(l)) return ["issue", describe(l.Problem), "orange"];
   if (l.Pending.endsWith("-confirmation") || l.Problem)
     return [
       "issue",
@@ -428,18 +438,14 @@ export function dialog(
     danger?: boolean;
     valid?: () => boolean;
     onAccept?: () => Promise<void>;
-    wide?: boolean;
-    sheet?: boolean;
+    layout?: "wide" | "review-sheet" | "deletion-review";
     symbol?: Icon;
     frame?: (actions: HTMLButtonElement[]) => HTMLElement;
     cancel?: string;
   } = {},
 ) {
   return new Promise<boolean>((resolve) => {
-    const d = n(
-      "dialog",
-      opts.wide ? "wide" : opts.sheet ? "review-sheet" : "",
-    );
+    const d = n("dialog", opts.layout);
     d.setAttribute("aria-label", title);
     const no = btn(opts.cancel || "取消", () => d.close("no")),
       yes = btn(

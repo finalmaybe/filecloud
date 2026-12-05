@@ -1093,6 +1093,17 @@ func TestLibraryUnbindMissingWorktreeRemovesPendingPublication(t *testing.T) {
 	if err := os.RemoveAll(state.worktree); err != nil {
 		t.Fatal(err)
 	}
+	var statusOut bytes.Buffer
+	if err := runTest(t.Context(), []string{"library", "status", "--client-dir", state.clientDir, "--worktree", state.worktree}, nil, &statusOut, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	var st libraryStatus
+	if err := json.Unmarshal(statusOut.Bytes(), &st); err != nil || st.Pending != "sync" {
+		t.Fatalf("missing folder lost pending status: %+v, %v", st, err)
+	}
+	if err := runTest(t.Context(), []string{"library", "unbind", "--if-idle", "--client-dir", state.clientDir, "--worktree", state.worktree}, nil, io.Discard, io.Discard); err == nil {
+		t.Fatal("reconnect discarded pending publication")
+	}
 	for _, message := range []string{"library unbound: ", "library not bound: "} {
 		var output bytes.Buffer
 		err := runTest(t.Context(), []string{"library", "unbind", "--client-dir", state.clientDir, "--worktree", state.worktree}, nil, &output, io.Discard)
@@ -1560,7 +1571,7 @@ type libraryCLIEnvironment struct {
 	token   string
 }
 
-func newLibraryCLIEnvironment(t *testing.T, config libraryapi.Config) libraryCLIEnvironment {
+func newLibraryCLIEnvironment(t testing.TB, config libraryapi.Config) libraryCLIEnvironment {
 	t.Helper()
 	dataDir := filepath.Join(t.TempDir(), "server")
 	if err := storage.InitWithBackend(t.Context(), dataDir, pgtest.Backend(t)); err != nil {

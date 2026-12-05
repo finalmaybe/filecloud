@@ -391,7 +391,10 @@ func bindFSJournalRoot(ctx context.Context, db *sql.DB, worktree string, root *o
 	if err := db.QueryRowContext(ctx, `SELECT root_device, root_inode, journal_format FROM fs_journal_bindings WHERE worktree = ?`, worktree).Scan(&device, &inode, &format); err != nil {
 		return fmt.Errorf("read filesystem journal root: %w", err)
 	}
-	if device != root.device || inode != root.inode || format != fsJournalFormat {
+	if format != fsJournalFormat {
+		return errors.New("unsupported worktree journal format")
+	}
+	if device != root.device || inode != root.inode {
 		return errFSJournalRootChanged
 	}
 	return nil

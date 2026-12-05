@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/mingming-cn/filecloud/internal/auth"
+	"github.com/mingming-cn/filecloud/internal/library"
 	"github.com/mingming-cn/filecloud/internal/storage"
 )
 
@@ -87,6 +88,88 @@ func TestDeleteTrashFormRequiresBrowserSessionAndOrigin(t *testing.T) {
 	if left := list(); len(left) != 1 || left[0].ID != items[0].ID || left[0].Path != "keep.txt" {
 		t.Fatal("deleted an unselected record", left)
 	}
+}
+
+func TestRestoreSelectedTrashMixedAndConflict(t *testing.T) {
+	d := newDrive(t)
+	ctx := t.Context()
+	base := "/libraries/" + d.lib + "/trash"
+	head := func() storage.Library {
+		t.Helper()
+		l, err := d.db.GetLibrary(ctx, d.owner, d.lib)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	move := func(path string) {
+		t.Helper()
+		w := d.req("POST", base+"/move", url.Values{"path": {path}, "commit": {*head().HeadCommitID}})
+		if w.Code != 303 {
+			t.Fatalf("move %s: %d", path, w.Code)
+		}
+	}
+	d.call(201, "PUT", "live", "old")
+	old := library.VersionTarget{LibraryID: d.lib, Path: "live", CommitID: *head().HeadCommitID}
+	tag := d.call(200, "HEAD", "live", "").Header().Get("ETag")
+	d.call(204, "PUT", "live", "current", "If-Match", tag)
+	if err := d.config.Catalog.DeleteFileVersion(ctx, d.owner, old, *head().HeadCommitID); err != nil {
+		t.Fatal(err)
+	}
+	d.call(201, "MKCOL", "dir/", "")
+	d.call(201, "PUT", "dir/child", "nested")
+	move("dir/child")
+	move("dir")
+	d.call(201, "PUT", "z", "last")
+	move("z")
+	items, err := d.config.Catalog.ListTrash(ctx, d.owner, d.lib, 0)
+	if err != nil || len(items) != 4 {
+		t.Fatalf("fixture items: %d, %v", len(items), err)
+	}
+	form := url.Values{"before": {"999"}, "filter": {"sample"}}
+	for i := len(items) - 1; i >= 0; i-- {
+		form.Add("id", strconv.FormatInt(items[i].ID, 10))
+	}
+	post := func(form url.Values, want int) {
+		t.Helper()
+		w := d.req("POST", base+"/restore-selected", form)
+		if w.Code != want {
+			t.Fatalf("restore: %d, want %d", w.Code, want)
+		}
+		if want == 303 && w.Header().Get("Location") != base+"?before=999&filter=sample&restored=1" {
+			t.Fatal("lost page or filter")
+		}
+	}
+	post(url.Values{"id": {form["id"][0], form["id"][0]}}, 400)
+	post(url.Values{"id": {form["id"][0], "999999"}}, 404)
+	d.call(201, "PUT", "Z", "occupied")
+	before := head()
+	post(form, 409)
+	if after := head(); after.HeadVersion != before.HeadVersion {
+		t.Fatal("collision changed Head")
+	}
+	d.call(404, "GET", "dir/child", "")
+	if left, err := d.config.Catalog.ListTrash(ctx, d.owner, d.lib, 0); err != nil || len(left) != 4 {
+		t.Fatal("collision consumed records", left, err)
+	}
+	move("Z")
+	before = head()
+	post(form, 303)
+	if after := head(); after.HeadVersion != before.HeadVersion+1 {
+		t.Fatal("mixed restore did not publish exactly once")
+	}
+	for path, want := range map[string]string{"dir/child": "nested", "z": "last", "live": "current"} {
+		if got := d.call(200, "GET", path, "").Body.String(); got != want {
+			t.Fatalf("%s: %q", path, got)
+		}
+	}
+	if _, err := d.config.Catalog.OpenFileVersion(ctx, d.owner, old); err != nil {
+		t.Fatalf("version not restored: %v", err)
+	}
+	if left, err := d.config.Catalog.ListTrash(ctx, d.owner, d.lib, 0); err != nil || len(left) != 1 || left[0].Path != "Z" {
+		t.Fatal("unexpected remaining trash", left, err)
+	}
+	post(form, 404)
 }
 
 func TestLibraryRetentionCreationPreviewAndDefaults(t *testing.T) {

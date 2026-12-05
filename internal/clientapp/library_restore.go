@@ -91,7 +91,7 @@ func runRestorePublication(ctx context.Context, clientDir, worktree string, requ
 		if err != nil {
 			return err
 		}
-		return continueSyncCheckout(ctx, session.db, options, session.binding, *outcome.checkout, stdout, session.config)
+		return continueSyncCheckout(ctx, session.db, options, session.binding, *outcome.checkout, nil, stdout, session.config)
 	default:
 		return _errPublicationRequestInvalid
 	}

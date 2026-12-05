@@ -1,6 +1,7 @@
 import {t} from './i18n.js';
 import {fileIcon} from './file-icon.js';
 import {setLocalTime} from './local-time.js';
+import {bindTrashSelection} from './trash-selection.js';
 
 for (const time of document.querySelectorAll('time[datetime]')) setLocalTime(time);
 for (const file of document.querySelectorAll('.trash-list [data-file-icon]')) {
@@ -49,35 +50,34 @@ if (entries) {
   filter.addEventListener('input', updateFilter);
   if (entries.closest('.trash-list')) {
     updateFilter();
-    enableTrashDeletion(entries, filter);
+    enableTrashActions(entries, filter);
   }
 }
 
-function enableTrashDeletion(entries, filter) {
+function enableTrashActions(entries, filter) {
   const batch = document.getElementById('trash-delete-selected');
-  const dialog = document.getElementById('trash-delete-dialog');
-  const form = dialog.querySelector('form');
-  const target = document.getElementById('trash-delete-target');
-  const ids = document.getElementById('trash-delete-ids');
+  const restore = document.getElementById('trash-restore-selected');
+  const deleteDialog = document.getElementById('trash-delete-dialog');
+  const restoreDialog = document.getElementById('trash-restore-dialog');
   const checks = [...entries.querySelectorAll('.trash-select')];
   let opener;
 
-  const selected = () => checks.filter(check => check.checked && !check.closest('tr').hidden);
-  const updateSelection = () => {
-    for (const check of checks) {
-      if (check.closest('tr').hidden) check.checked = false;
-    }
-    const count = selected().length;
-    batch.disabled = count === 0;
-    batch.textContent = t('永久删除所选（%s）', count);
-  };
-  const confirmDelete = (items, label, trigger) => {
-    target.textContent = label;
-    ids.replaceChildren(...items.map(check => {
+  const all = document.getElementById('trash-select-all');
+  let selected = [];
+  const updateSelection = bindTrashSelection(entries, all, items => {
+    selected = items;
+    restore.disabled = batch.disabled = !items.length;
+    restore.textContent = t('恢复所选（%s）', items.length);
+    batch.textContent = t('永久删除所选（%s）', items.length);
+  });
+  const confirm = (dialog, items, label, trigger) => {
+    const form = dialog.querySelector('form');
+    form.querySelector('.trash-target').textContent = label;
+    form.querySelector('.trash-ids').replaceChildren(...items.map(id => {
       const input = document.createElement('input');
       input.type = 'hidden';
       input.name = 'id';
-      input.value = check.value;
+      input.value = id;
       return input;
     }));
     form.elements.namedItem('filter').value = filter.value;
@@ -94,19 +94,19 @@ function enableTrashDeletion(entries, filter) {
       menu.open = false;
       const summary = menu.querySelector('summary');
       summary.focus({preventScroll: true});
-      confirmDelete([row.querySelector('.trash-select')], row.dataset.path, summary);
+      confirm(deleteDialog, [row.querySelector('.trash-select').value], row.dataset.path, summary);
     });
   }
-  batch.hidden = false;
-  batch.addEventListener('click', () => {
-    const items = selected();
-    if (items.length) confirmDelete(items, t('已选择 %s 个条目', items.length), batch);
-  });
-  entries.addEventListener('change', updateSelection);
+  batch.closest('.trash-batch-tools').hidden = false;
+  for (const [button, dialog] of [[restore, restoreDialog], [batch, deleteDialog]]) {
+    button.addEventListener('click', () => {
+      if (selected.length) confirm(dialog, selected, t('已选择 %s 个条目', selected.length), button);
+    });
+    dialog.querySelector('button[type="button"]').addEventListener('click', () => dialog.close());
+    dialog.addEventListener('close', () => opener?.focus({preventScroll: true}));
+  }
   filter.addEventListener('input', updateSelection);
   updateSelection();
-  dialog.querySelector('button[type="button"]').addEventListener('click', () => dialog.close());
-  dialog.addEventListener('close', () => opener?.focus({preventScroll: true}));
 }
 
 for (const image of document.querySelectorAll('.avatar-badge img')) {

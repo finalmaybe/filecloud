@@ -19,11 +19,10 @@ var (
 
 // A prepared candidate carries policy decisions for just the session that observed them.
 type _preparedSyncPublication struct {
-	session                    *_lockedBoundWorktreeSession
-	snapshot                   worktreeSnapshot
-	candidate                  _publicationCandidate
-	deleted, tracked           int64
-	requiresDeleteConfirmation bool
+	session   *_lockedBoundWorktreeSession
+	snapshot  worktreeSnapshot
+	candidate _publicationCandidate
+	deletionImpact
 }
 
 type _syncPublicationRoundOptions struct {
@@ -60,9 +59,8 @@ func (r _syncPublicationRound) start(ctx context.Context, prepared _preparedSync
 	candidate.CapturedData = bytes.Clone(candidate.CapturedData)
 	candidate.CandidateData = bytes.Clone(candidate.CandidateData)
 	pending := _syncPublicationState{_publicationCandidate: candidate,
-		_syncPublicationFields: _syncPublicationFields{DeletionCount: prepared.deleted, TrackedCount: prepared.tracked,
-			RequiresDeleteConfirmation: prepared.requiresDeleteConfirmation}}
-	if err := saveSyncPublication(ctx, r.db, r.binding, &pending); err != nil {
+		_syncPublicationFields: prepared.fields()}
+	if err := saveSyncPublication(ctx, r.db, r.binding, &pending, prepared.paths); err != nil {
 		return _publicationOutcome{}, err
 	}
 	if pending.RequiresDeleteConfirmation {
@@ -129,22 +127,29 @@ func (r _syncPublicationRound) resume(ctx context.Context, snapshot worktreeSnap
 		}
 		return _publicationOutcome{kind: _publicationOutcomeRerunSync}, staleSyncCandidate(message)
 	}
+	var verifiedImpact *deletionImpact
 	if pending.LegacyRevalidationRequired {
-		deleted, tracked := deletionStats(r.options.scanConfig.trackedPaths, snapshot.paths)
-		if err := revalidateLegacySyncPublication(ctx, r.db, r.binding.Worktree, &pending, deleted, tracked); err != nil {
+		impact := compareDeletionPaths(r.options.scanConfig.trackedPaths, snapshot.paths)
+		if err := revalidateLegacySyncPublication(ctx, r.db, r.binding.Worktree, &pending, int64(len(impact.paths)), impact.tracked); err != nil {
 			return _publicationOutcome{}, err
 		}
+		verifiedImpact = &impact
 	}
 	if pending.CandidateCommit != pending.CapturedCommit {
-		if _, err := _rebuildPendingMerge(ctx, r.options, r.binding, snapshot, pending, r.budget); err != nil {
+		rebuilt, err := _rebuildPendingMerge(ctx, r.options, r.binding, snapshot, pending, r.budget)
+		if err != nil {
 			return _publicationOutcome{}, fmt.Errorf("revalidate pending recursive merge: %w", err)
 		}
+		verifiedImpact = &rebuilt.deletionImpact
 	}
 	if r.options.confirmDeleteSet && r.options.confirmDelete != pending.CandidateCommit[:deleteCandidatePrefixLen] {
 		return _publicationOutcome{}, _errWrongDeletePrefix
 	}
 	if pending.RequiresDeleteConfirmation && !pending.DeleteConfirmed {
 		if !r.options.confirmDeleteSet {
+			if err := r.completeDeletionList(ctx, pending, snapshot, verifiedImpact); err != nil {
+				return _publicationOutcome{}, err
+			}
 			return _publicationOutcome{kind: _publicationOutcomeConfirmationRequired}, deletionConfirmationError(pending)
 		}
 		if err := confirmSyncPublication(ctx, r.db, r.binding.Worktree, &pending); err != nil {
