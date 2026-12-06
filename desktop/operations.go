@@ -326,6 +326,12 @@ func (s *Workspace) syncOne(id, prefix string) error {
 		code = "interrupted"
 	}
 	now := time.Now()
+	if w := s.watches[id]; w != nil {
+		w.lastUnchanged = time.Time{}
+		if code == "" && result == "no_change" {
+			w.lastUnchanged = now
+		}
+	}
 	stamp := now.UTC().Format(time.RFC3339Nano)
 	delay := fallbackSyncInterval
 	if code == "offline" || code == "retry_later" {
@@ -415,7 +421,11 @@ func (s *Workspace) tick(ctx context.Context, now time.Time) {
 	s.updateWatches(ctx)
 	var next string
 	for id, w := range s.watches {
-		if s.due[id].After(now) && (s.problems[id] != "" || !w.changed(now, s.states[id].SyncBase)) {
+		changed := w.changed(now, s.states[id].SyncBase)
+		if !s.due[id].IsZero() && !changed && w.localAt.Load() == 0 && s.problems[id] == "" && w.localReady.Load() && w.remoteReady.Load() && now.Before(w.lastUnchanged.Add(idleVerificationInterval)) {
+			continue
+		}
+		if s.due[id].After(now) && (s.problems[id] != "" || !changed) {
 			continue
 		}
 		if next == "" || s.due[id].Before(s.due[next]) {

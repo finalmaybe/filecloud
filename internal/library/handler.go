@@ -61,6 +61,7 @@ type Config struct {
 }
 
 type handler struct {
+	verifiedBlocks           blockVerificationCache
 	store                    *storage.Store
 	logger                   *log.Logger
 	now                      func() time.Time

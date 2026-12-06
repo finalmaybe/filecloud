@@ -142,6 +142,13 @@ func (r _syncPublicationRound) resume(ctx context.Context, snapshot worktreeSnap
 		if err != nil {
 			return _publicationOutcome{}, fmt.Errorf("revalidate pending recursive merge: %w", err)
 		}
+		if rebuilt.tracked != pending.TrackedCount || int64(len(rebuilt.deletionImpact.paths)) != pending.DeletionCount {
+			// Candidates created with older counting rules must be reviewed afresh.
+			if err := discardPendingPublication(ctx, r.db, r.binding.Worktree, pending); err != nil {
+				return _publicationOutcome{}, err
+			}
+			return _publicationOutcome{kind: _publicationOutcomeRerunSync}, staleSyncCandidate("deletion scope changed; rerun sync")
+		}
 		verifiedImpact = &rebuilt.deletionImpact
 	}
 	if r.options.confirmDeleteSet && r.options.confirmDelete != pending.CandidateCommit[:deleteCandidatePrefixLen] {

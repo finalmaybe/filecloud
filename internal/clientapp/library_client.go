@@ -407,6 +407,14 @@ func bindLibrary(ctx context.Context, options bindOptions, stdout io.Writer, con
 		return err
 	}
 	defer func() { retErr = errors.Join(retErr, db.Close()) }()
+	if err := claimWorktree(ctx, options.clientDir, options.worktree); err != nil {
+		return err
+	}
+	defer func() {
+		if retErr != nil {
+			retErr = errors.Join(retErr, releaseUnusedClaim(context.WithoutCancel(ctx), options.clientDir, options.worktree))
+		}
+	}()
 	options.scanConfig.ignore, err = checkoutIgnoreRules(ctx, db, options.worktree, options.scanConfig.ignore)
 	if err != nil {
 		return err
@@ -970,13 +978,6 @@ func runLibrarySync(ctx context.Context, args []string, stdout, stderr io.Writer
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if config.watchLocks == nil {
-		rules, err := files.load()
-		if err != nil {
-			return err
-		}
-		config.ignoreRules = rules
-	}
 	switch *output {
 	case "jsonl":
 		stream := syncStream{writer: stdout}
@@ -994,6 +995,13 @@ func runLibrarySync(ctx context.Context, args []string, stdout, stderr io.Writer
 	case "text":
 	default:
 		return errors.New("unknown sync output format")
+	}
+	if config.watchLocks == nil {
+		rules, err := files.load()
+		if err != nil {
+			return errors.Join(errInvalidSyncRules, err)
+		}
+		config.ignoreRules = rules
 	}
 	confirmDeleteSet := false
 	flags.Visit(func(value *flag.Flag) { confirmDeleteSet = confirmDeleteSet || value.Name == "confirm-delete" })
@@ -1244,7 +1252,13 @@ func runLibraryUnbind(ctx context.Context, args []string, stdout, stderr io.Writ
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit unbind: %w", err)
 	}
+	if err := releaseWorktreeClaim(ctx, canonicalClientDir, canonicalWorktree); err != nil {
+		fmt.Fprintf(stderr, "warning: worktree unbound; release local claim: %v\n", err)
+	}
 	if bindingsChanged+intentsChanged+checkoutsChanged > 0 {
+		if err := pruneUnusedBlockCache(ctx, db, canonicalClientDir, canonicalWorktree); err != nil {
+			fmt.Fprintf(stderr, "warning: worktree unbound; clean unused block cache: %v\n", err)
+		}
 		_, err = fmt.Fprintf(stdout, "library unbound: %s\n", canonicalWorktree)
 	} else {
 		_, err = fmt.Fprintf(stdout, "library not bound: %s\n", canonicalWorktree)

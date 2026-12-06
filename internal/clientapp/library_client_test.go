@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -1607,6 +1608,15 @@ type libraryCLIEnvironment struct {
 
 func newLibraryCLIEnvironment(t testing.TB, config libraryapi.Config) libraryCLIEnvironment {
 	t.Helper()
+	configRoot := t.TempDir()
+	switch runtime.GOOS {
+	case "darwin":
+		t.Setenv("HOME", configRoot)
+	case "windows":
+		t.Setenv("AppData", configRoot)
+	default:
+		t.Setenv("XDG_CONFIG_HOME", configRoot)
+	}
 	dataDir := filepath.Join(t.TempDir(), "server")
 	if err := storage.InitWithBackend(t.Context(), dataDir, pgtest.Backend(t)); err != nil {
 		t.Fatalf("Init: %v", err)

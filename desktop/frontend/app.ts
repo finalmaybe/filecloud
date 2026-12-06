@@ -806,7 +806,7 @@ function settings() {
           "sync",
           "自动检查",
           btn(
-            "每轮结束 30 秒后",
+            "变更时同步，空闲时定期核对",
             () => {
               activityTab = "进行中";
               go("activity");
@@ -1182,6 +1182,11 @@ async function update(force = false, onSnapshot?: (next: View) => void) {
     view.SignedIn !== next.SignedIn ||
     view.LogoutPending !== next.LogoutPending;
   const notice = next.Notice !== view?.Notice ? next.Notice : "";
+  const detail = main.querySelector(".detail-host");
+  if (detail && !sessionChanged && !force) {
+    const library = next.Libraries?.find((l) => l.ID === selected);
+    if (library) detail.dispatchEvent(new CustomEvent("library-state", { detail: library }));
+  }
   if (
     !force &&
     !sessionChanged &&
@@ -1230,7 +1235,7 @@ async function update(force = false, onSnapshot?: (next: View) => void) {
       match?.focus({ preventScroll: true });
     }
   } else if (!sidebar.hidden) {
-    if (filesChanged) main.querySelector(".detail-host")?.dispatchEvent(new Event("library-synced"));
+    if (filesChanged) detail?.dispatchEvent(new Event("library-synced"));
     drawSidebar();
     updateSessionWarning();
   }

@@ -3,8 +3,6 @@ package library
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/mingming-cn/filecloud/internal/object"
 	"github.com/mingming-cn/filecloud/internal/storage"
@@ -485,6 +484,11 @@ func (state *validationState) validateRoot(root string) error {
 			continue
 		}
 		for _, entry := range directory.Entries {
+			// Checkout rollback timestamps are stored as signed Unix nanoseconds.
+			stamp, err := time.Parse(time.RFC3339, entry.ModifiedAt)
+			if err != nil || !time.Unix(0, stamp.UnixNano()).Equal(stamp) {
+				return errInvalidSnapshot
+			}
 			pathBytes := len(entry.Name)
 			if work.path != "" {
 				pathBytes += len(work.path) + 1
@@ -615,14 +619,9 @@ func (state *validationState) validateFile(fileID string) error {
 			if err != nil {
 				return err
 			}
-			hash := sha256.New()
-			_, copyErr := io.Copy(hash, contextReader{ctx: state.ctx, reader: reader})
-			closeErr := reader.Close()
-			if copyErr != nil || closeErr != nil {
-				return errors.Join(copyErr, closeErr)
-			}
-			if hex.EncodeToString(hash.Sum(nil)) != blockID || actualSize < 1 || actualSize > object.MaxBlockSize {
-				return errCorruptObject
+			verifyErr := state.h.verifiedBlocks.verify(state.ctx, reader, blockID, actualSize)
+			if err := errors.Join(verifyErr, reader.Close()); err != nil {
+				return err
 			}
 			block = blockResult{size: actualSize, found: true}
 			state.blocks[blockID] = block

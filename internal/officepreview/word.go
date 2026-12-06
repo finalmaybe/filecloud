@@ -38,13 +38,19 @@ func readWord(archive *zip.Reader) Document {
 
 	var namespace string
 	var seenBody, inBody, seenParagraph bool
-	var paragraphs, textDepth int
+	var paragraphs, textDepth, excludedDepth int
 	var alternatives wordAlternatives
 	var text strings.Builder
 	budget := textBudget{remaining: textLimit}
 	appendText := func(value string) { text.WriteString(budget.take(value)) }
 	valid := walkXML(r, func(token xml.Token, depth int) bool {
 		if !alternatives.visible(token, depth) {
+			return true
+		}
+		if excludedDepth != 0 {
+			if _, end := token.(xml.EndElement); end && depth == excludedDepth {
+				excludedDepth = 0
+			}
 			return true
 		}
 		switch token := token.(type) {
@@ -63,6 +69,10 @@ func readWord(archive *zip.Reader) Document {
 				seenBody, inBody = true, true
 			}
 			if !inBody {
+				return true
+			}
+			if token.Name.Local == "moveFrom" || token.Name.Local == "del" {
+				excludedDepth = depth
 				return true
 			}
 			if token.Name.Local == "p" {

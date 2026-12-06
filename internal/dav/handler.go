@@ -333,7 +333,16 @@ func (q *request) change(w http.ResponseWriter) error {
 			return failure(428)
 		}
 		if method == "MKCOL" && r.ContentLength != 0 {
-			return failure(415)
+			if r.ContentLength > 0 {
+				return failure(415)
+			}
+			var first [1]byte
+			if _, err := io.ReadFull(r.Body, first[:]); err != io.EOF {
+				if err != nil {
+					return err
+				}
+				return failure(415)
+			}
 		}
 		if method == "PUT" && attempt == 0 {
 			if r.ContentLength > object.MaxFileSize {

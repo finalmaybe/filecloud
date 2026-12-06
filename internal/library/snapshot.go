@@ -197,15 +197,21 @@ func (c *Catalog) directory(ctx context.Context, owner, lib, id string) (object.
 
 func (c *Catalog) metadata(ctx context.Context, owner, lib, kind, id string, maxSize int64) ([]byte, error) {
 	f, n, err := c.core.store.GetObject(ctx, owner, lib, kind, id)
-	if err != nil {
+	if errors.Is(err, storage.ErrObjectNotFound) {
 		return nil, errHistoryCorrupt
+	}
+	if err != nil {
+		return nil, errors.Join(errHistoryUnavailable, err)
 	}
 	defer f.Close()
 	if n > maxSize {
 		return nil, errHistoryCorrupt
 	}
 	data, err := io.ReadAll(io.LimitReader(f, maxSize+1))
-	if err != nil || int64(len(data)) != n {
+	if err != nil {
+		return nil, errors.Join(errHistoryUnavailable, err)
+	}
+	if int64(len(data)) != n {
 		return nil, errHistoryCorrupt
 	}
 	return data, nil

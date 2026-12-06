@@ -182,12 +182,18 @@ func (c *Catalog) restoreTrashItems(ctx context.Context, owner, lib string, ids 
 
 // A preflight walks the same case-folded path as restore, without writing directory objects.
 func (c *Catalog) placeTrashPath(ctx context.Context, owner, lib, root string, parts []string, entry object.DirectoryEntry, now time.Time, checkOnly bool) (string, error) {
+	parent := object.DirectoryEntry{ID: root}
+	err := c.insertTrashChild(ctx, owner, lib, &parent, parts, entry, now.UTC().Format(time.RFC3339), checkOnly)
+	return parent.ID, err
+}
+
+func (c *Catalog) insertTrashChild(ctx context.Context, owner, lib string, parent *object.DirectoryEntry, parts []string, entry object.DirectoryEntry, stamp string, checkOnly bool) error {
 	var dir object.Directory
 	var err error
-	if root != "" {
-		dir, err = c.directory(ctx, owner, lib, root)
+	if parent.ID != "" {
+		dir, err = c.directory(ctx, owner, lib, parent.ID)
 		if err != nil {
-			return "", err
+			return err
 		}
 	}
 	name := parts[0]
@@ -198,34 +204,35 @@ func (c *Catalog) placeTrashPath(ctx context.Context, owner, lib, root string, p
 		key := fold.String(name)
 		for _, e := range dir.Entries {
 			if fold.String(e.Name) == key {
-				return "", ErrRestoreOccupied
+				return ErrRestoreOccupied
 			}
 		}
 	}
 	child := entry
 	child.Name = name
 	if len(parts) > 1 {
-		child = object.DirectoryEntry{Name: name, Type: "Directory", ModifiedAt: now.UTC().Truncate(time.Second).Format(time.RFC3339)}
+		child = object.DirectoryEntry{Name: name, Type: "Directory", ModifiedAt: stamp}
 		if exists {
 			child = dir.Entries[index]
 			if child.Type != "Directory" {
-				return "", ErrRestoreOccupied
+				return ErrRestoreOccupied
 			}
 		}
-		child.ID, err = c.placeTrashPath(ctx, owner, lib, child.ID, parts[1:], entry, now, checkOnly)
-		if err != nil {
-			return "", err
+		if err := c.insertTrashChild(ctx, owner, lib, &child, parts[1:], entry, stamp, checkOnly); err != nil {
+			return err
 		}
 	} else if exists {
-		return "", ErrRestoreOccupied
+		return ErrRestoreOccupied
 	}
 	if checkOnly {
-		return "", nil
+		return nil
 	}
 	if !exists {
+		parent.ModifiedAt = stamp
 		dir.Entries = append(dir.Entries, object.DirectoryEntry{})
 		copy(dir.Entries[index+1:], dir.Entries[index:])
 	}
 	dir.Entries[index] = child
-	return c.putVersionObject(ctx, owner, lib, "directories", dir.Bytes())
+	parent.ID, err = c.putVersionObject(ctx, owner, lib, "directories", dir.Bytes())
+	return err
 }

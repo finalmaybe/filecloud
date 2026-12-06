@@ -200,6 +200,7 @@ const labels: Record<string, string> = {
     "本地文件夹和资料库中有仅大小写不同的名称。请先改名，再同步。",
   merge_history_unavailable:
     "无法核对资料库的历史版本。请保留已有文件夹，选择新的空文件夹同步。",
+  invalid_sync_rules: "无法读取同步规则，请检查忽略规则和本机同步范围配置。",
   ignore_blocked: "本地与云端的内容冲突。请先移开或重命名本地的同名项，再同步。",
   ignore_rules_changed: "有待写入的冲突文件未参与同步。请暂时勾选冲突文件所在目录（根目录下的文件可选「整个资料库」），或移除匹配的忽略规则，完成同步后再调整。",
   delete_confirmation: "等待删除确认",

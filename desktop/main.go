@@ -96,6 +96,9 @@ func run() error {
 		win.OnWindowEvent(events.Common.WindowClosing, func(*application.WindowEvent) { go app.Quit() })
 		return app.Run()
 	}
+	syncCtx, stopSync := context.WithCancel(context.Background())
+	defer stopSync()
+	s.lifetime = syncCtx
 	app.RegisterService(application.NewService(s))
 	prefs := &Preferences{app: app, startup: app.Autostart, notifications: notifications.New()}
 	// An AppImage's mounted executable disappears on exit; register the outer image instead.
@@ -136,8 +139,6 @@ func run() error {
 	menu.AddSeparator()
 	menu.Add("退出 Filecloud").OnClick(func(*application.Context) { app.Quit() })
 	tray.SetMenu(menu)
-	syncCtx, stopSync := context.WithCancel(context.Background())
-	defer stopSync()
 	ns := prefs.notifications
 	s.notify = func(id string) {
 		if prefs.ready.Load() {

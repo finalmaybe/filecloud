@@ -40,6 +40,14 @@ export function libraryDetail(
   let filePage: HTMLElement | undefined;
   let refreshFiles: (() => Promise<void>) | undefined;
   let filesStale = false;
+  let updateBinding: ((current: LibraryView) => void) | undefined;
+  root.addEventListener("library-state", (event) => {
+    const current = (event as CustomEvent<LibraryView>).detail;
+    const phaseChanged = l.Phase !== current.Phase;
+    l = current;
+    if (phaseChanged && updateBinding) select("设置");
+    else updateBinding?.(current);
+  });
   const refresh = () => {
     filesStale = false;
     void refreshFiles?.().catch((err) => {
@@ -53,6 +61,7 @@ export function libraryDetail(
   });
   const select = (tab: string) => {
     remember(tab);
+    updateBinding = undefined;
     if (tab === "文件" && filePage) {
       root.replaceChildren(filePage);
       if (filesStale) refresh();
@@ -96,7 +105,7 @@ export function libraryDetail(
       trash(l, inside, side, () => {
         filePage = undefined;
       });
-    else retention(l, inside, view, changed);
+    else updateBinding = retention(l, inside, view, changed);
   };
   select(initial);
   return root;
@@ -151,8 +160,8 @@ function retention(
   changed: () => Promise<void>,
 ) {
   const policy = section("资料库保留设置");
-  const bound = l.Phase === "bound",
-    idle = bound && !l.Running && l.Pending === "none";
+  const bound = l.Phase === "bound";
+  let updateBinding = (_current: LibraryView) => {};
   const binding = section(
     "资料库同步",
     line(
@@ -172,11 +181,14 @@ function retention(
     const remove = btn("解除同步", async () => {
       if (await unbind(l)) await changed();
     });
-    remove.disabled = !idle;
+    const hint = sub("有未完成操作，请先完成当前任务，再解除同步。");
+    updateBinding = (current) => {
+      remove.disabled = current.Running || current.Pending !== "none";
+      hint.hidden = !remove.disabled;
+    };
+    updateBinding(l);
     actions.append(remove);
-    binding.append(selectionField(l), actions);
-    if (!idle)
-      binding.append(sub("有未完成操作，请先完成当前任务，再解除同步。"));
+    binding.append(selectionField(l), actions, hint);
   } else
     binding.append(
       btn(
@@ -277,4 +289,5 @@ function retention(
     );
   };
   load(form, show);
+  return updateBinding;
 }

@@ -14,14 +14,17 @@ import (
 )
 
 const fallbackSyncInterval = 30 * time.Second
+const idleVerificationInterval = 10 * time.Minute
 
 // Each subscription belongs to one binding. Its goroutines only record hints;
 // the scheduler retains the binding lock, pause, confirmation and retry rules.
 type bindingWatch struct {
-	worktree, token string
-	stop            context.CancelFunc
-	localAt         atomic.Int64
-	remoteHead      atomic.Pointer[string]
+	worktree, token         string
+	stop                    context.CancelFunc
+	lastUnchanged           time.Time // scheduler only
+	localReady, remoteReady atomic.Bool
+	localAt                 atomic.Int64
+	remoteHead              atomic.Pointer[string]
 }
 
 func (s *Workspace) runAutoSync(ctx context.Context) {
@@ -103,6 +106,8 @@ func (w *bindingWatch) watchLocal(ctx context.Context) {
 		}
 	}
 	// Changes made while recursive watches were being installed need a scan too.
+	w.localReady.Store(true)
+	defer w.localReady.Store(false)
 	w.localAt.Store(time.Now().UnixMilli())
 	for {
 		select {
@@ -121,6 +126,7 @@ func (w *bindingWatch) watchRemote(ctx context.Context, server, id, after string
 	}
 	for ctx.Err() == nil {
 		head, status := waitForHead(ctx, endpoint, w.token, after)
+		w.remoteReady.Store(status == http.StatusNoContent || status == http.StatusOK)
 		switch {
 		case status == http.StatusNoContent:
 			continue

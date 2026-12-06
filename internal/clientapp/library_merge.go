@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -107,7 +108,7 @@ func prepareSyncMergePublication(ctx context.Context, session *_lockedBoundWorkt
 	if err != nil || verified.root != snapshot.root {
 		return _preparedSyncPublication{}, errors.New("worktree changed while preparing recursive merge")
 	}
-	basePaths, err := _verifiedRemotePaths(ctx, options, binding.SyncBaseRoot, budget)
+	impact, err := mergeDeletionImpact(ctx, options, binding.SyncBaseRoot, remote.Root, prepared.paths, budget)
 	if err != nil {
 		return _preparedSyncPublication{}, fmt.Errorf("verify merge Base snapshot: %w", baselineReadError(err))
 	}
@@ -116,7 +117,7 @@ func prepareSyncMergePublication(ctx context.Context, session *_lockedBoundWorkt
 			ExpectedHead: *head.CommitID, ExpectedETag: head.ETag, CandidateCommit: prepared.candidateID,
 			CandidateRoot: prepared.root, CandidateData: prepared.candidateData, CapturedCommit: capturedID,
 			CapturedRoot: snapshot.root, CapturedData: capturedData},
-		deletionImpact: compareDeletionPaths(_trackedPathSet(basePaths), prepared.paths),
+		deletionImpact: impact,
 	}, nil
 }
 
@@ -143,7 +144,7 @@ func prepareSyncReplacementMerge(ctx context.Context, r _syncPublicationRound, o
 	if err != nil {
 		return _syncReplacementPlan{}, err
 	}
-	basePaths, err := _verifiedRemotePaths(ctx, r.options, base.Root, r.budget)
+	impact, err := mergeDeletionImpact(ctx, r.options, base.Root, remote.Root, prepared.paths, r.budget)
 	if err != nil {
 		return _syncReplacementPlan{}, fmt.Errorf("verify replacement Base snapshot: %w", err)
 	}
@@ -153,7 +154,7 @@ func prepareSyncReplacementMerge(ctx context.Context, r _syncPublicationRound, o
 	}
 	return _syncReplacementPlan{baseRoot: base.Root, root: prepared.root, commit: prepared.candidateID, data: prepared.candidateData,
 		directories: append(rebuilt.directories, prepared.directories...), history: history,
-		deletionImpact: compareDeletionPaths(_trackedPathSet(basePaths), prepared.paths)}, nil
+		deletionImpact: impact}, nil
 }
 
 func _prepareRecursiveMerge(ctx context.Context, options bindOptions, snapshot worktreeSnapshot, baseRoot, localRoot,
@@ -241,13 +242,12 @@ func _rebuildPendingMerge(ctx context.Context, options bindOptions, binding clie
 		baseCommit, baseRoot, localRoot, paths = entry.commit.Parents[0], remote.Root, root, mergedPaths
 		localSeedID, localSeed = entry.id, entry.commit
 	}
-	basePaths, err := _verifiedRemotePaths(ctx, options, pending.BaseRoot, budget)
+	impact, err := mergeDeletionImpact(ctx, options, pending.BaseRoot, baseRoot, paths, budget)
 	if err != nil {
 		return _rebuiltPendingMerge{}, fmt.Errorf("verify pending recursive merge Base snapshot: %w", err)
 	}
-	impact := compareDeletionPaths(_trackedPathSet(basePaths), paths)
-	if localRoot != pending.CandidateRoot || int64(len(impact.paths)) != pending.DeletionCount || impact.tracked != pending.TrackedCount {
-		return _rebuiltPendingMerge{}, errors.New("pending recursive merge no longer matches its canonical graph or deletion statistics")
+	if localRoot != pending.CandidateRoot {
+		return _rebuiltPendingMerge{}, errors.New("pending recursive merge no longer matches its canonical graph")
 	}
 	ids := make([]string, 0, len(synthesized))
 	for id := range synthesized {
@@ -274,12 +274,37 @@ func _verifiedRemotePaths(ctx context.Context, options bindOptions, root string,
 	return merger.paths(root, "", 0)
 }
 
-func _trackedPathSet(paths []checkoutPath) map[string]bool {
-	result := make(map[string]bool, len(paths))
-	for _, path := range paths {
-		result[path.path] = true
+func mergeDeletionImpact(ctx context.Context, options bindOptions, baseRoot, headRoot string, merged []checkoutPath, budget *_replayBudget) (deletionImpact, error) {
+	base, err := _verifiedRemotePaths(ctx, options, baseRoot, budget)
+	if err != nil {
+		return deletionImpact{}, err
 	}
-	return result
+	tracked := make(map[string]bool, len(base))
+	for _, p := range base {
+		if !ignoreSyncPath(options.scanConfig.ignore, p.path) {
+			tracked[p.path] = true
+		}
+	}
+	impact := compareDeletionPaths(tracked, merged)
+	if len(impact.paths) == 0 || baseRoot == headRoot {
+		return impact, nil
+	}
+	// A path already removed from the first parent is not deleted by this publication.
+	head, err := _verifiedRemotePaths(ctx, options, headRoot, budget)
+	if err != nil {
+		return deletionImpact{}, err
+	}
+	present := make(map[string]bool, len(head))
+	for _, p := range head {
+		present[p.path] = true
+	}
+	for p := range tracked {
+		if !present[p] {
+			impact.tracked--
+		}
+	}
+	impact.paths = slices.DeleteFunc(impact.paths, func(p string) bool { return !present[p] })
+	return impact, nil
 }
 
 func _capturedFileLineage(paths []checkoutPath) map[string]_conflictPromotion {
@@ -404,7 +429,8 @@ func _authoritativePromotionReplay(ctx context.Context, options bindOptions, bin
 
 	var candidateChain []_pendingMergeCommit
 	firstParent := target
-	for firstParent != "" {
+	// No ancestor of Captured's first parent can contain Captured as a merge source.
+	for firstParent != "" && firstParent != captured.commit.Parents[0] {
 		if err := walk(firstParent); err != nil {
 			return err
 		}
@@ -592,15 +618,9 @@ func (merger *_treeMerger) merge(baseID, localID, remoteID, path string, depth i
 	localEntries := _entriesByName(local)
 	remoteEntries := _entriesByName(remote)
 	names := make(map[string]bool, len(baseEntries)+len(localEntries)+len(remoteEntries))
-	folded := make(map[string]string, len(names))
 	for _, directory := range []object.Directory{base, local, remote} {
 		for _, entry := range directory.Entries {
 			names[entry.Name] = true
-			fold := cases.Fold().String(entry.Name)
-			if previous, exists := folded[fold]; exists && previous != entry.Name {
-				return "", fmt.Errorf("structural merge boundary: canonical name collision between %q and %q", previous, entry.Name)
-			}
-			folded[fold] = entry.Name
 		}
 	}
 	ordered := make([]string, 0, len(names))

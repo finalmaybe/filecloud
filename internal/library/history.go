@@ -355,7 +355,7 @@ func (h *handler) readHistoryCommitObject(ctx context.Context, owner, libraryID,
 }
 
 func (h *handler) historyFailure(w http.ResponseWriter, err error, objectID string) {
-	if objectID != "" {
+	if objectID != "" && errors.Is(err, errHistoryCorrupt) {
 		maskedID := "invalid"
 		if object.ValidID(objectID) {
 			maskedID = objectID[:8]

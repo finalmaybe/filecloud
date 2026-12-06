@@ -167,7 +167,7 @@ func writeLibraryCommandResponse(ctx context.Context, operation string, request 
 		}
 		if status == http.StatusTooManyRequests || status == http.StatusServiceUnavailable {
 			if attempt+1 == _headUpdateAttempts {
-				return fmt.Errorf("%s failed after %d attempts: server returned %s", operation, _headUpdateAttempts, http.StatusText(status))
+				return remoteResponseError(fmt.Sprintf("%s failed after %d attempts: server returned %s", operation, _headUpdateAttempts, http.StatusText(status)), status)
 			}
 			if err := waitTransientRetry(ctx, headers.Get("Retry-After"), time.Now()); err != nil {
 				return fmt.Errorf("wait to retry %s: %w", operation, err)

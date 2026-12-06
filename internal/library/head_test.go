@@ -590,6 +590,10 @@ func TestUpdateHeadRejectsAuthorParentMissingAndCorruptObjects(t *testing.T) {
 			}
 			return putCommit(t, store, _ownerID, nil, root)
 		}},
+		{name: "mtime outside checkout range", code: 1000, build: func(t *testing.T, store *storage.Store, root string) string {
+			id := putMetadata(t, store, "directories", string(object.Directory{Entries: []object.DirectoryEntry{{Name: "legacy", Type: "Directory", ID: root, ModifiedAt: "1601-01-01T00:00:00Z"}}}.Bytes()))
+			return putCommit(t, store, _ownerID, nil, id)
+		}},
 		{name: "path over limit", code: 1000, build: func(t *testing.T, store *storage.Store, root string) string {
 			child := root
 			for range 5 {

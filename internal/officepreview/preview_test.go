@@ -132,6 +132,14 @@ func TestReadWordBody(t *testing.T) {
 	}
 }
 
+func TestWordTrackedMoveShowsOnlyDestination(t *testing.T) {
+	body := `<w:p><w:moveFrom w:id="1"><w:r><w:t>text</w:t></w:r></w:moveFrom><w:r><w:t>prefix </w:t></w:r><w:moveTo w:id="2"><w:r><w:t>text</w:t></w:r></w:moveTo></w:p>`
+	got := readPreview(t, Word, makeZIP(t, map[string]string{wordPart: wordXML(wordNamespace, body)}))
+	if got.Text != "prefix text" {
+		t.Fatalf("moved text = %q", got.Text)
+	}
+}
+
 func TestWordAlternateContentUsesFallbackOnce(t *testing.T) {
 	body := `<w:p><mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml"><mc:Choice Requires="w14"><w:r><w:t>extended</w:t></w:r></mc:Choice><mc:Fallback><w:r><w:t>portable</w:t></w:r></mc:Fallback></mc:AlternateContent><w:r><w:t> text</w:t></w:r></w:p>`
 	got := readPreview(t, Word, makeZIP(t, map[string]string{wordPart: wordXML(wordNamespace, body)}))

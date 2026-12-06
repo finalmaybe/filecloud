@@ -202,7 +202,7 @@ stateDiagram-v2
 
 恢复 pending publication 时先读取远端 Head，并重新扫描工作目录。未上传的递归候选从持久化 CapturedData 和稳定扫描对象开始，按 CandidateHistory 再到当前 Candidate 的顺序逐步重放；每一步只读取已发布的远端 first parent，并把前一步生成的本地根和合成目录直接提供给下一步，不依赖旧 Candidate 已上传。重建逐项核对 Candidate root、规范正文、parents 和相对三方 Base 树计算的删除统计；重验只执行 GET 和本地 SQLite 操作。若 Candidate 已成为 Head 或其可达祖先，且扫描仍等于 Captured：CandidateRoot 等于 CapturedRoot 时直接完成普通发布；根不同时，在一个事务中把绑定和索引推进到 Captured、建立指向已观察 Head 的 pending checkout 并精确删除 pending publication，随后由既有文件系统 journal checkout。若 CAS 后扫描已变化，同一事务只把绑定和索引推进到 Captured、清除 publication pending，不覆盖工作目录，并要求重跑同步。若远端仍等于 ExpectedHead，才允许在扫描等于 Captured 时重试 CAS；否则进入三方合并。Candidate 的第二 parent 链必须在 1024 个提交内无环地到达 Captured，Captured 再到达绑定 Sync Base；链上提交必须是同一所有者和本地 Device。
 
-每次 `HeadConflict` 都以前一次请求的 ExpectedHead 作为新 Base、以上一次候选作为 Local、以最新 Head 作为 Remote 重新合并；替换后的 `Base/BaseRoot` 精确记录旧 `ExpectedHead` 及其已验证根，`ExpectedHead/ExpectedETag` 精确记录最新 Head CAS 对，合并 Commit 的 parents 固定为 `[最新 Head, 旧 Candidate]`。客户端先在本地重建合并图和统计并原子替换 pending publication，同时清除旧候选的删除确认；新候选未受保护或获得精确确认后才上传新合成目录和新 Candidate。删除统计按旧 ExpectedHead 树与新合并树重算，保护阈值命中时必须重新确认。不得一直使用最初 Sync Base 重放合并。只有 Sync Base 推进后才能清除 pending 状态。
+每次 `HeadConflict` 都以前一次请求的 ExpectedHead 作为新 Base、以上一次候选作为 Local、以最新 Head 作为 Remote 重新合并；替换后的 `Base/BaseRoot` 精确记录旧 `ExpectedHead` 及其已验证根，`ExpectedHead/ExpectedETag` 精确记录最新 Head CAS 对，合并 Commit 的 parents 固定为 `[最新 Head, 旧 Candidate]`。客户端先在本地重建合并图和统计并原子替换 pending publication，同时清除旧候选的删除确认；新候选未受保护或获得精确确认后才上传新合成目录和新 Candidate。删除保护只统计本机同步范围内、基线已跟踪且新 Head 仍保留的路径；比较合并结果时排除远端已经删除的路径。保护阈值命中时必须重新确认。不得一直使用最初 Sync Base 重放合并。只有 Sync Base 推进后才能清除 pending 状态。
 
 ### 下载与 checkout
 
@@ -250,7 +250,7 @@ mtime 规则：只有一侧路径状态改变时采用该侧；双方 FileId 或
 
 删除与修改、目录删除与子树修改以及文件/目录类型冲突按同一三方规则处理：Remote 决定原路径，Local 的不同完整对象或子树使用确定冲突名；Local 删除而 Remote 修改时只保留 Remote，双方删除时路径消失。双方 FileId 相同但 mtime 不同时只保留一项并取较大规范时间；双方 Directory 始终递归，Base 不是 Directory 时以规范空目录作为递归 Base。结构目录副本通过前缀重映射其全部捕获文件 lineage，目录和空目录由 Candidate 路径及 mtime 重建，不增加 Directory promotion 或持久化 schema。重复同步已收敛树时不再生成冲突副本。重命名仍仅由树差异表现为删除加新增，不做 rename 检测。
 
-同目录出现大小写折叠或规范名称碰撞仍作为结构边界失败。若原父路径连完整冲突 marker 都无法容纳，递归阶段只收集请求并先完成正常根合并；第二阶段按 source 规范路径字节排序，把 Local 完整对象插入根冲突目录。根目录依次尝试 exact NFC `Filecloud Conflicts`、`Filecloud Conflicts 2` 至 `9999`：exact Directory 可复用并保留原项，exact 非 Directory 或只有 case-fold alias 时跳到下一项。fallback leaf 为 `<NamingSeedCommitId前12位>-<truncated-original-NFC-leaf> (Filecloud conflict <n>)>`，`n` 从 1 起始且始终显式存在，不保留特殊扩展名语义。每次分配更新 exact/case-fold occupancy；目录请求保留完整子树并做 lineage prefix remap。fallback 根 entry mtime 取旧 entry 与全部插入 Local mtime 的最大值。任一 root/leaf ordinal 或预算耗尽都在 pending、PUT、CAS 前失败。
+同一合并结果目录中出现大小写折叠或规范名称碰撞仍作为结构边界失败。只在旧基线出现的拼写不阻止单边改名。若原父路径连完整冲突 marker 都无法容纳，递归阶段只收集请求并先完成正常根合并；第二阶段按 source 规范路径字节排序，把 Local 完整对象插入根冲突目录。根目录依次尝试 exact NFC `Filecloud Conflicts`、`Filecloud Conflicts 2` 至 `9999`：exact Directory 可复用并保留原项，exact 非 Directory 或只有 case-fold alias 时跳到下一项。fallback leaf 为 `<NamingSeedCommitId前12位>-<truncated-original-NFC-leaf> (Filecloud conflict <n>)>`，`n` 从 1 起始且始终显式存在，不保留特殊扩展名语义。每次分配更新 exact/case-fold occupancy；目录请求保留完整子树并做 lineage prefix remap。fallback 根 entry mtime 取旧 entry 与全部插入 Local mtime 的最大值。任一 root/leaf ordinal 或预算耗尽都在 pending、PUT、CAS 前失败。
 
 协议 mtime 唯一形式是 UTC 整秒 `2006-01-02T15:04:05Z`；格式化先转 UTC 并 truncate 到秒，解析只接受 exact round-trip。扫描始终完整哈希内容，因此同一整秒内的文件系统亚秒差异不改变 DirectoryId/CommitId，而保留 mtime 的字节变化仍改变 FileId。rollback root 的原始时间是实际文件系统恢复证据，不进入协议 mtime helper；Linux 保留纳秒，Darwin 的 fd `futimes` 边界规范到微秒。
 
@@ -299,7 +299,7 @@ JCS 本身不做 Unicode 规范化，因此进入目录对象的名称必须已�
 
 全部已发布 Commit 及祖先仍是同步基线元数据（Commit、Directory、File）的 GC roots。内容块单独按当前快照、未过期快照和回收站记录及其随附版本取并集标记。GC 在删除前持久化已清理的快照边界，延长保留期不会复活已清理的内容。未发布上传残留也要经过安全宽限期才可删除。参见[保留设置与回收站](../operations/deployment-and-client.md#12-服务端维护)。`serve` 每日在线 GC 与离线命令共用标记、候选筛选和过期边界。在线任务一次只扫描一个 `(OwnerUserId, LibraryId)`；前台操作会取消同库扫描，删除时在每次 unlink 前核对取消状态。同库请求最多等正在进行的 unlink，不必等整批目录 fsync 或整库遍历。跨请求对象传输还留有空闲窗口，批量查重命中和重复 PUT 都刷新对象宽限期；这只改变服务端对象文件的时间，不改变快照中的文件修改时间。手动离线命令仍需取得与 `serve` 互斥的数据目录独占锁。管理员使用 `filecloud-server gc --data-dir <path> --dry-run` 预览，再去掉 `--dry-run` 执行；默认宽限期为 24 小时，可用 `--grace-period` 显式延长。
 
-Head 发布验证当前 Root；合并提交还验证第二 parent 首次引入发布历史的子图，但不重复验证已经发布的祖先。完整性检查独立于 GC，但同样是离线管理员命令并取得与 `serve` 互斥的数据目录独占锁；它遍历每个 Head 历史，重算元数据和 block 摘要并报告缺失/损坏，第一阶段不自动修复或改写 Head。
+Head 发布验证当前 Root；合并提交还验证第二 parent 首次引入发布历史的子图，但不重复验证已经发布的祖先。发布时仍打开每个引用的内容块并核对大小；同一服务进程最多缓存 4,096 个已通过 SHA-256 校验的块，5 分钟失效。路径、设备、inode、大小、mtime、ctime 必须与上次校验一致，缺少可靠标识或缓存未命中时重新读盘计算摘要。离线完整性检查不使用此缓存。完整性检查独立于 GC，但同样是离线管理员命令并取得与 `serve` 互斥的数据目录独占锁；它遍历每个 Head 历史，重算元数据和 block 摘要并报告缺失/损坏，第一阶段不自动修复或改写 Head。
 
 ## 后续客户端边界
 

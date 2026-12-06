@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
@@ -101,6 +102,7 @@ type workspaceSnapshot struct {
 }
 
 type Workspace struct {
+	lifetime                                  context.Context
 	mu                                        sync.Mutex
 	readMu                                    sync.Mutex
 	published                                 workspaceSnapshot
@@ -236,17 +238,24 @@ func (s *Workspace) SetIgnoreRules(rules syncignore.Rules) error {
 	if err := saveJSON(s.ignoreFile(), rules); err != nil {
 		return errors.New("无法保存同步忽略规则，请检查桌面配置目录的写入权限。")
 	}
+	s.mu.Lock()
+	clear(s.due)
+	s.mu.Unlock()
 	return nil
 }
 
 func (s *Workspace) cliCommand(id string, args ...string) *exec.Cmd {
-	cmd := exec.Command(s.cli, args...)
+	ctx := s.lifetime
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	cmd := exec.CommandContext(ctx, s.cli, args...)
 	selection := ""
 	if id != "" {
 		selection = s.selectionFile(id)
 	}
 	cmd.Env = append(cmd.Environ(), syncignore.Env+"="+s.ignoreFile(), syncignore.SelectionEnv+"="+selection)
-	hideConsole(cmd)
+	configureCLIProcess(cmd)
 	return cmd
 }
 

@@ -103,9 +103,17 @@ func (s *Workspace) finishLogin(server, username, device string, session desktop
 	if err := s.save(); err != nil {
 		return err
 	}
+	var warnings []string
+	if s.notice != "" {
+		warnings = append(warnings, s.notice)
+	}
 	if err := s.loadBindings(); err != nil {
-		return err
+		warnings = append(warnings, "已登录，本地绑定暂时无法读取。请刷新资料库。")
 	}
 	s.publish()
-	return s.catalog(false)
+	if err := s.catalog(false); err != nil {
+		warnings = append(warnings, "已登录，资料库列表暂时无法加载。请刷新资料库。")
+	}
+	s.notice = strings.Join(warnings, " ")
+	return nil
 }

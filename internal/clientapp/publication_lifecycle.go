@@ -235,6 +235,10 @@ func openLockedBoundWorktreeSession(ctx context.Context, clientDir, worktree str
 	if err := root.validateIdentity(); err != nil {
 		return nil, errors.Join(fmt.Errorf("%w: %v", _errPublicationSessionWorktreeMismatch, err), root.Close())
 	}
+	// Adopt bindings from clients that predate cross-profile worktree claims.
+	if err := claimWorktree(ctx, canonicalClientDir, canonicalWorktree); err != nil {
+		return nil, errors.Join(err, root.Close())
+	}
 	session.lockNames = lockNames
 	session.binding = binding
 	session.token = bytes.Clone(token)

@@ -128,9 +128,12 @@ func bindExistingFolder(ctx context.Context, options bindOptions, owner string, 
 		return err
 	}
 	defer func() { retErr = errors.Join(retErr, db.Close()) }()
+	if err := claimWorktree(ctx, options.clientDir, options.worktree); err != nil {
+		return err
+	}
 	binding := clientBinding{ServerURL: options.serverURL, LibraryID: options.libraryID, Worktree: options.worktree, UserID: owner, DeviceID: options.deviceID, SyncBase: headID, SyncBaseRoot: commit.Root, HeadETag: latest.ETag}
 	if err := saveFolderBinding(ctx, db, binding, options.token, paths, !preview.Identical); err != nil {
-		return err
+		return errors.Join(err, releaseUnusedClaim(context.WithoutCancel(ctx), options.clientDir, options.worktree))
 	}
 	_, err = fmt.Fprintln(out, "library bound; run library sync to synchronize the folder")
 	return err

@@ -200,6 +200,7 @@ func runLibraryBindings(ctx context.Context, args []string, out, stderr io.Write
 }
 
 var (
+	errInvalidSyncRules  = errors.New("cannot load sync rules")
 	errSyncBusy          = errors.New("binding synchronization is already running")
 	errNonemptyWorktree  = errors.New("local worktree is non-empty; local import requires --import-local (issue #8)")
 	errSyncBeforeRestore = errors.New("worktree is not converged with Sync Base and Head; run sync first")
@@ -304,6 +305,8 @@ func syncErrorCode(err error) string {
 		return "no_common_base"
 	case errors.As(err, &del):
 		return "delete_confirmation"
+	case errors.Is(err, errInvalidSyncRules):
+		return "invalid_sync_rules"
 	case errors.Is(err, errSyncIgnoreBlocked):
 		return "ignore_blocked"
 	case errors.Is(err, errCheckoutIgnoreRulesChanged):

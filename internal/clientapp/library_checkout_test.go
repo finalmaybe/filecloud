@@ -1730,8 +1730,8 @@ func TestLibraryBindCheckoutPinsHeadAndRejectsSymlinkParent(t *testing.T) {
 		clientDir, worktree := newClientPaths(t)
 		args := bindArgs(clientDir, proxy.URL, testClientLibraryID, worktree, testOtherDeviceID)
 		err = runTest(t.Context(), args, strings.NewReader(environment.token+"\n"), io.Discard, io.Discard)
-		if err == nil || !strings.Contains(err.Error(), "Head advanced") {
-			t.Fatalf("advanced Head checkout error=%v", err)
+		if err != nil {
+			t.Fatalf("binding the pinned Head failed: %v", err)
 		}
 		binding := readTestBinding(t, clientDir, worktree)
 		if !advanced.Load() || binding.SyncBase != target || binding.SyncBaseRoot != targetRoot {

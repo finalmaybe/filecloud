@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mingming-cn/filecloud/internal/object"
+	"github.com/mingming-cn/filecloud/internal/xmltext"
 )
 
 type element struct {
@@ -34,7 +35,7 @@ func (e element) has(name string) bool {
 }
 func readXML(w http.ResponseWriter, r *http.Request) (element, error) {
 	var root element
-	dec := xml.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+	dec := xmltext.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
 	var stack []*element
 	nodes := 0
 	for {

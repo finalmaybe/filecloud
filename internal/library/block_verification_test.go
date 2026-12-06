@@ -1,0 +1,81 @@
+package library
+
+import (
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/mingming-cn/filecloud/internal/object"
+)
+
+func TestVerifiedBlockRejectsChangedBytes(t *testing.T) {
+	data := []byte("first")
+	id := object.ID(data)
+	path := filepath.Join(t.TempDir(), id)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var cache blockVerificationCache
+	verify := func() error {
+		t.Helper()
+		f, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		return cache.verify(t.Context(), f, id, int64(len(data)))
+	}
+	if err := verify(); err != nil {
+		t.Fatal(err)
+	}
+	if err := verify(); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Millisecond * 2)
+	if err := os.WriteFile(path, []byte("other"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if err := verify(); !errors.Is(err, errCorruptObject) {
+		t.Fatalf("changed same-sized block with original mtime: %v", err)
+	}
+}
+
+func BenchmarkBlockVerification(b *testing.B) {
+	data := make([]byte, object.MaxBlockSize)
+	id := object.ID(data)
+	path := filepath.Join(b.TempDir(), id)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		b.Fatal(err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer f.Close()
+	for _, mode := range []string{"cold", "warm"} {
+		b.Run(mode, func(b *testing.B) {
+			var cache blockVerificationCache
+			for b.Loop() {
+				if mode == "cold" {
+					cache.slots = [4096]verifiedBlock{}
+				}
+				if _, err := f.Seek(0, io.SeekStart); err != nil {
+					b.Fatal(err)
+				}
+				if err := cache.verify(b.Context(), f, id, int64(len(data))); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
