@@ -65,6 +65,6 @@ Web 用 host-only、`Path=/`、`HttpOnly`、`SameSite=Lax` 的会话 cookie；HT
 
 ## 验收与原设计归档
 
-文件列表、预览、单文件版本恢复和删除见[文件版本界面验收记录](../acceptance/web-console/file-versions.md)。构建归档仍按[发布门禁](../distribution.md)执行。
+资料库文件名搜索的范围、续页和固定快照见[搜索验收记录](../acceptance/web-console/library-search.md)。文件列表、预览、单文件版本恢复和删除见[文件版本界面验收记录](../acceptance/web-console/file-versions.md)。构建归档仍按[发布门禁](../distribution.md)执行。
 
 原阶段规格（[#57](https://github.com/finalmaybe/filecloud/issues/57)，基线 `8f484e9`）采用「图谱」：选择资料库主线提交或合并来源，检查快照，再复制命令交给绑定设备恢复。这套工作台已由文件列表和版本栏取代。[离线原型](./web-console-prototype/README.md)、[旧版浏览器走查](../acceptance/web-console/browser.md)和[候选版发布记录](../acceptance/web-console/release.md)保留当时的页面与验收结果。
