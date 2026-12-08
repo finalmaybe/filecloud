@@ -212,11 +212,13 @@ LibraryId 由客户端生成 UUID，并只在当前认证用户的所有者作�
 
 `GET /v1/libraries/{LibraryId}/files` 返回当前发布版本的根目录。可选查询参数：`CommitId` 固定已发布提交，`Path` 指定规范相对目录（默认 `.`），`Offset` 是从零开始的目录项偏移量（默认 0）。
 
-响应包含 `RetCode`、`Message` 和 `Directory`。`Directory` 含 `CommitId`、`Path`、`Parent`、`Entries`（每项含 `Name`、`Type`、`ModifiedAt`、`Size`）和 `NextOffset`。`Size` 是十进制字节数字符串：文件为逻辑长度，目录为该快照下所有子文件长度之和（递归、按路径计数），空文件和空目录均为 `"0"`。每页最多 50 项；翻页沿用返回的 `CommitId` 和 `Path`，传入 `NextOffset`；零表示结束。尚未发布的资料库根目录返回 `CommitId: null` 和 `Entries: []`；已发布的空目录返回实际提交 ID 和空数组。未知库、他人资料库、未发布的提交和不存在的目录（包括该路径现为文件）返回 `404/2000`；非法参数或超出目录长度的偏移返回 `400/1000`。只读取元数据，不下载文件内容。网页与桌面浏览时发送 `Filecloud-Directory-Sizes: deferred`，目录项 `Size` 返回空字符串，文件大小不变；需要某个目录的大小时再单独查询。
+响应包含 `RetCode`、`Message` 和 `Directory`。`Directory` 含 `CommitId`、`Path`、`Parent`、`Entries`（每项含 `Name`、`Type`、`ModifiedAt`、`Size`）和 `NextOffset`。`Size` 是十进制字节数字符串：文件为逻辑长度，目录为该快照下所有子文件长度之和（递归、按路径计数），空文件和空目录均为 `"0"`。每页最多 50 项；翻页沿用返回的 `CommitId` 和 `Path`，传入 `NextOffset`；零表示结束。尚未发布的资料库根目录返回 `CommitId: null` 和 `Entries: []`；已发布的空目录返回实际提交 ID 和空数组。未知库、他人资料库、未发布的提交和不存在的目录（包括该路径现为文件）返回 `404/2000`；非法参数或超出目录长度的偏移返回 `400/1000`。只读取元数据，不下载文件内容。网页与桌面浏览、搜索时发送 `Filecloud-Directory-Sizes: deferred`。列表直接返回已知目录的 `Size`，未知目录返回 `""`（不同于空目录的 `"0"`），不启动也不等待子树遍历。正常浏览时，两端只对进入视口的未知目录按该行 `CommitId`、`Path` 查询 `/size`；搜索不触发补算。未携带该请求头时仍返回完整大小。
 
 ## GetLibrarySize
 
 `GET /v1/libraries/{LibraryId}/size?CommitId=…` 返回 `RetCode`、`Message`、`Size` 与 `Items`。`Items` 是快照内文件和子目录的路径总数（十进制字符串，不含根目录）。`Size` 为该已发布快照根目录的逻辑字节总数（十进制字符串），包含全部子目录，每个文件路径分别计数，不叠加其他版本或回收站。可附加 `Path` 指定该快照内的目录，仅统计其子树。网页先显示资料库列表，再按各行的 `HeadCommitId` 读取大小；没有 Head 的库直接显示 `0 B`。
+
+服务进程按所有者、资料库和不可变目录对象 ID 复用最近完成的 4096 个子树总量。同一子树的并发请求合并，失败不入缓存。发布改动后，变化的目录及其祖先产生新 ID；未变子树仍可直接取值。缓存淘汰或进程重启后按需重算；SQLite 和 PostgreSQL 共用这一行为，无需迁移或重新索引。
 
 ## GetFileHistory
 

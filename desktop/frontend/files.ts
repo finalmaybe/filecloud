@@ -27,6 +27,7 @@ import {
 } from "./ui.js";
 import { previewBody, showPreview, type PreviewItem } from "./preview.js";
 import { searchPages } from "./file-search.js";
+import { visibleFolderSizes } from "./folder-sizes.js";
 
 type ListedEntry = FileEntry & { Path?: string };
 
@@ -41,6 +42,7 @@ export function files(
 ) {
   const listPane = host.closest<HTMLElement>(".pane")!,
     detail = listPane.closest(".detail-host")!;
+  const folderSizes = visibleFolderSizes();
   let grid = false;
   let pageObserver: IntersectionObserver | undefined;
   let refreshCurrent: () => Promise<void>;
@@ -56,12 +58,14 @@ export function files(
     const lifetime = new MutationObserver(() => {
       if (detail.parentElement === parent) return;
       pageObserver?.disconnect();
+      folderSizes.reset();
       lifetime.disconnect();
     });
     lifetime.observe(parent, { childList: true });
   });
   const nav = (dir: string, commit: string, term = "") => {
     pageObserver?.disconnect();
+    folderSizes.reset();
     window.clearTimeout(searchTimer);
     changeQuery = query => {
       if (query !== term) nav(dir, "", query);
@@ -244,6 +248,7 @@ export function files(
         const inspectorHidden = side.hidden;
 
         clearSelection();
+        folderSizes.reset();
         anchor = first.CommitId;
         entries.length = 0;
         results.replaceChildren();
@@ -281,7 +286,9 @@ export function files(
                 load: () => api.LocalPreview(l.ID, path),
               },
             ]);
-        const sizeCell = n("span", "", e.Size ? bytes(e.Size) : "—");
+        const sizeCell = n("span", "", e.Size ? bytes(e.Size) : "统计中…");
+        if (e.Size) sizeCell.title = `${e.Size} 字节`;
+        let summary: HTMLElement | undefined;
         const row = box(
           "file-cols file-row",
           box("identity", icon(kind.icon, kind.color), e.Path
@@ -306,14 +313,7 @@ export function files(
             ),
             details = box("");
           side.replaceChildren(details);
-          const summary = sub(e.Size ? kind.label + " · " + bytes(e.Size) : kind.label);
-          if (folder && !e.Size) {
-            void api.DirectorySize(l.ID, anchor, path).then(size => {
-              e.Size = size;
-              sizeCell.textContent = bytes(size);
-              summary.textContent = kind.label + " · " + bytes(size);
-            }).catch(() => { summary.textContent = kind.label + " · 大小暂不可用"; });
-          }
+          summary = sub(kind.label + " · " + sizeCell.textContent);
           details.append(
             cover,
             n("h2", "", e.Name),
@@ -408,6 +408,17 @@ export function files(
             void Promise.resolve(open()).catch((e) => tell(errorText(e)));
         };
         results.append(row);
+        if (folder && !e.Size) {
+          const commit = anchor;
+          folderSizes.watch(row, () => api.DirectorySize(l.ID, commit, path), size => {
+            sizeCell.textContent = size === undefined ? "大小暂不可用" : bytes(size);
+            if (size !== undefined) {
+              e.Size = size;
+              sizeCell.title = `${size} 字节`;
+            }
+            if (summary) summary.textContent = kind.label + " · " + sizeCell.textContent;
+          });
+        }
         if (e.Name === selectedName) inspect();
       }
       if (!entries.length)

@@ -1,6 +1,7 @@
 import {t} from './i18n.js';
 import {setByteSize} from './byte-size.js';
 import {fileIcon} from './file-icon.js';
+import {visibleFolderSizes} from './folder-sizes.js';
 import {searchPages} from './file-search.js';
 import {setLocalTime} from './local-time.js';
 
@@ -13,6 +14,7 @@ const footer = browse.querySelector('.list-footer');
 const search = document.querySelector('#file-search');
 const deleteDialog = document.querySelector('#delete-dialog');
 deleteDialog.querySelector('button[type="button"]').addEventListener('click', () => deleteDialog.close());
+const folderSizes = visibleFolderSizes();
 let nextPage;
 const observer = new IntersectionObserver(entries => {
   if (entries.some(entry => entry.isIntersecting) && nextPage && !browse.hidden) loadDirectory(nextPage);
@@ -184,22 +186,16 @@ function appendEntry(table, commit, path, entry, showPath = false) {
   const cell = row.querySelector('.entry-size');
   if (entry.Size !== '') setByteSize(cell, entry.Size);
   else {
-    const measure = document.createElement('button');
-    measure.type = 'button';
-    measure.textContent = t('计算大小');
-    measure.onclick = async () => {
-      measure.disabled = true;
-      try {
-        const query = new URLSearchParams({CommitId: commit, Path: path});
-        const response = await fetch(`${workspace.dataset.api.replace(/\/files$/, '/size')}?${query}`, {redirect: 'error'});
-        if (!response.ok) throw new Error();
-        setByteSize(cell, (await response.json()).Size);
-      } catch {
-        measure.disabled = false;
-        measure.textContent = t('重试');
-      }
-    };
-    cell.append(measure);
+    cell.textContent = t('统计中…');
+    folderSizes.watch(cell.closest('tr'), async () => {
+      const query = new URLSearchParams({CommitId: commit, Path: path});
+      const response = await fetch(`${workspace.dataset.api.replace(/\/files$/, '/size')}?${query}`, {redirect: 'error'});
+      if (!response.ok) throw new Error();
+      return (await response.json()).Size;
+    }, size => {
+      if (size !== undefined) setByteSize(cell, size);
+      else cell.textContent = t('大小暂不可用');
+    });
   }
   const query = '?' + new URLSearchParams({commit, path});
   row.querySelector('.entry-link').href = folder ? query : `${directoryPath}/file-preview${query}`;

@@ -23,9 +23,15 @@ func TestFileListSizesFollowSnapshotPaths(t *testing.T) {
 	d.call(201, "COPY", "docs/sub/", "", "Destination", "/dav/"+d.lib+"/docs/copy/")
 	d.call(201, "MKCOL", "empty/", "")
 	d.call(201, "PUT", "zero", "")
-	check := func(query string, sizes map[string]string) string {
+	check := func(query string, deferred bool, sizes map[string]string) string {
 		t.Helper()
-		w := d.libraryAPI("GET", "/"+d.lib+"/files"+query, "")
+		req := httptest.NewRequest("GET", origin+"/v1/libraries/"+d.lib+"/files"+query, nil)
+		req.AddCookie(d.cookie)
+		if deferred {
+			req.Header.Set("Filecloud-Directory-Sizes", "deferred")
+		}
+		w := httptest.NewRecorder()
+		d.config.Catalog.ServeHTTP(w, req)
 		var result struct {
 			Directory struct {
 				CommitID string `json:"CommitId"`
@@ -43,34 +49,28 @@ func TestFileListSizesFollowSnapshotPaths(t *testing.T) {
 		return result.Directory.CommitID
 	}
 	root := map[string]string{"docs": "12", "empty": "0", "zero": "0"}
-	commit := check("", root)
-	req := httptest.NewRequest("GET", origin+"/v1/libraries/"+d.lib+"/files", nil)
-	req.AddCookie(d.cookie)
-	req.Header.Set("Filecloud-Directory-Sizes", "deferred")
-	w := httptest.NewRecorder()
-	d.config.Catalog.ServeHTTP(w, req)
-	var fast struct {
-		Directory struct {
-			Entries []struct{ Name, Type, Size string }
-		}
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &fast); err != nil || len(fast.Directory.Entries) != 3 {
-		t.Fatalf("deferred listing status %d: %v", w.Code, err)
-	}
-	for _, e := range fast.Directory.Entries {
-		if e.Type == "Directory" && e.Size != "" || e.Type == "File" && e.Size != "0" {
-			t.Fatalf("deferred size: %+v", e)
-		}
-	}
-	w = d.libraryAPI("GET", "/"+d.lib+"/size?CommitId="+commit+"&Path=docs", "")
+	commit := check("", true, map[string]string{"docs": "", "empty": "", "zero": "0"})
+	check("?Path=docs", true, map[string]string{"sub": "", "copy": ""}) // Name search does not warm either subtree.
+	w := d.libraryAPI("GET", "/"+d.lib+"/size?CommitId="+commit+"&Path=docs", "")
 	var size struct{ Size string }
 	if err := json.Unmarshal(w.Body.Bytes(), &size); err != nil || size.Size != "12" {
 		t.Fatalf("folder size: %q %v", size.Size, err)
 	}
-	check("?Path=docs/sub", map[string]string{"a": "3", "b": "3"})
+	check("", true, map[string]string{"docs": "12", "empty": "", "zero": "0"})
+	check("?Path=docs", true, map[string]string{"sub": "6", "copy": "6"})
+	check("?Path=docs/sub", true, map[string]string{"a": "3", "b": "3"})
+	check("", false, root) // Legacy eager API also warms the empty directory.
 	d.call(201, "PUT", "docs/sub/c", "another")
-	check("?CommitId="+commit, root)
-	check("", map[string]string{"docs": "19", "empty": "0", "zero": "0"})
+	aTag := d.call(200, "HEAD", "docs/sub/a", "").Header().Get("ETag")
+	d.call(204, "PUT", "docs/sub/a", "12345", "If-Match", aTag)
+	bTag := d.call(200, "HEAD", "docs/sub/b", "").Header().Get("ETag")
+	d.call(204, "DELETE", "docs/sub/b", "", "If-Match", bTag)
+	check("?CommitId="+commit, true, root)
+	check("", true, map[string]string{"docs": "", "empty": "0", "zero": "0"})
+	check("?Path=docs", true, map[string]string{"sub": "", "copy": "6"})
+	check("", false, map[string]string{"docs": "18", "empty": "0", "zero": "0"})
+	check("?Path=docs", true, map[string]string{"sub": "12", "copy": "6"})
+	t.Log("deferred folder hits: cold root 0/2; after measuring docs 2/2 inside docs; after add/modify/delete 1/2 inside docs (unchanged copy); after refill 2/2")
 }
 
 func TestFileListOpensFileScopedVersions(t *testing.T) {

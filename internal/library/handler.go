@@ -83,6 +83,7 @@ type handler struct {
 type Catalog struct {
 	http.Handler
 	core              *handler
+	totals            directoryTotalsCache
 	historySettingsMu sync.Mutex
 }
 

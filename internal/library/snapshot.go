@@ -92,7 +92,11 @@ func (c *Catalog) snapshot(ctx context.Context, owner, lib, commit, filePath str
 	sizes := make(map[string]entryTotals)
 	for _, entry := range d.Entries[offset:end] {
 		item := SnapshotEntry{Name: entry.Name, Type: entry.Type, ModifiedAt: entry.ModifiedAt}
-		if directorySizes || entry.Type == "File" {
+		if entry.Type == "Directory" && !directorySizes {
+			if size, ok := c.totals.lookup(directoryKey{owner, lib, entry.ID}); ok {
+				item.Size = size.bytes.String()
+			}
+		} else {
 			size, err := c.measureEntry(ctx, owner, lib, entry, sizes)
 			if err != nil {
 				return v, err
@@ -117,29 +121,42 @@ func (c *Catalog) measureEntry(ctx context.Context, owner, lib string, entry obj
 	if size, ok := sizes[entry.ID]; ok {
 		return size, nil
 	}
-	size := entryTotals{new(big.Int), big.NewInt(1)}
+	var size entryTotals
 	if entry.Type == "File" {
 		file, err := c.openEntryFile(ctx, owner, lib, entry)
 		if err != nil {
 			return entryTotals{}, err
 		}
-		size.bytes.SetInt64(file.Size)
+		size = entryTotals{big.NewInt(file.Size), big.NewInt(1)}
 	} else {
-		dir, err := c.directory(ctx, owner, lib, entry.ID)
+		var err error
+		key := directoryKey{owner, lib, entry.ID}
+		size, err = c.totals.measure(ctx, key, func() (entryTotals, error) {
+			return c.sumDirectory(ctx, key, sizes)
+		})
 		if err != nil {
 			return entryTotals{}, err
-		}
-		for _, child := range dir.Entries {
-			childSize, err := c.measureEntry(ctx, owner, lib, child, sizes)
-			if err != nil {
-				return entryTotals{}, err
-			}
-			size.bytes.Add(size.bytes, childSize.bytes)
-			size.items.Add(size.items, childSize.items)
 		}
 	}
 	sizes[entry.ID] = size
 	return size, nil
+}
+
+func (c *Catalog) sumDirectory(ctx context.Context, key directoryKey, sizes map[string]entryTotals) (entryTotals, error) {
+	dir, err := c.directory(ctx, key.owner, key.library, key.id)
+	if err != nil {
+		return entryTotals{}, err
+	}
+	sum := entryTotals{new(big.Int), big.NewInt(1)}
+	for _, child := range dir.Entries {
+		part, err := c.measureEntry(ctx, key.owner, key.library, child, sizes)
+		if err != nil {
+			return entryTotals{}, err
+		}
+		sum.bytes.Add(sum.bytes, part.bytes)
+		sum.items.Add(sum.items, part.items)
+	}
+	return sum, nil
 }
 
 func (c *Catalog) publishedEntry(ctx context.Context, owner, lib, commit, filePath string) (object.DirectoryEntry, error) {

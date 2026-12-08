@@ -1672,7 +1672,7 @@ dialog.wide {
   .file-cols {
     grid-template-columns: minmax(90px, 1.3fr) minmax(65px, 1fr) 22px;
   }
-  .file-cols > :nth-child(3),
+  .file-cols > :nth-child(2),
   .file-cols > :nth-child(4),
   .trash-cols > :nth-child(2),
   .trash-cols > :nth-child(3) {
