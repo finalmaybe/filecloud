@@ -299,10 +299,13 @@ func TestDesktopTwoDevices(t *testing.T) {
 	}
 	// A historical preview must never authorize a different candidate, including after cancellation.
 	old := h.Commits[1].CommitId
-	files, err := a.Files(id, old, ".", 0)
+	files, err := a.Files(id, old, ".", 0, "-name")
 	must(t, err)
 	if files.CommitId != old || len(files.Entries) != 10 {
 		t.Fatal("snapshot selection drifted")
+	}
+	if files.Entries[0].Name != "9" || files.Entries[9].Name != "0" {
+		t.Fatal("desktop file list did not use the requested name order")
 	}
 	preview, err := a.PreviewFile(id, old, "0")
 	must(t, err)

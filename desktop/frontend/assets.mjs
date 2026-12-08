@@ -2,7 +2,7 @@ import { cp, mkdir } from "node:fs/promises";
 const dist = new URL("./dist/", import.meta.url);
 await mkdir(dist, { recursive: true });
 await cp(new URL("./public/", import.meta.url), dist, { recursive: true });
-for (const name of ["file-icon.js", "file-search.js", "folder-sizes.js", "trash-selection.js", "page-end.js", "i18n.js", "office-preview.css"]) {
+for (const name of ["file-icon.js", "file-search.js", "file-sort.js", "folder-sizes.js", "trash-selection.js", "page-end.js", "i18n.js", "office-preview.css"]) {
   await cp(
     new URL(`../../internal/webconsole/assets/${name}`, import.meta.url),
     new URL(name, dist),

@@ -890,6 +890,25 @@ dialog > .actions > button {
 .toolbar .search {
   margin-left: auto;
 }
+.file-cols .file-sort {
+  min-width: 44px;
+  justify-content: flex-start;
+  gap: 4px;
+  padding-inline: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+}
+.file-sort:is(:hover, :focus-visible), .file-sort span {
+  color: var(--blue);
+}
+.file-cols.grid-sort {
+  display: flex;
+  gap: 20px;
+}
+.grid-sort > :not([data-sort]) {
+  display: none;
+}
 .crumb {
   color: var(--sub);
   overflow-wrap: anywhere;
@@ -1668,11 +1687,13 @@ dialog.wide {
   .tools {
     gap: 5px;
   }
-  .trash-cols,
-  .file-cols {
+  .trash-cols {
     grid-template-columns: minmax(90px, 1.3fr) minmax(65px, 1fr) 22px;
   }
-  .file-cols > :nth-child(2),
+  .file-cols {
+    grid-template-columns: minmax(0, 1fr) minmax(5.5rem, 0.8fr) minmax(3.5rem, 0.5fr) 22px;
+    gap: 6px;
+  }
   .file-cols > :nth-child(4),
   .trash-cols > :nth-child(2),
   .trash-cols > :nth-child(3) {

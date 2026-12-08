@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -84,6 +85,7 @@ type Catalog struct {
 	http.Handler
 	core              *handler
 	totals            directoryTotalsCache
+	sizeOrder         atomic.Pointer[sizeSortedDirectory]
 	historySettingsMu sync.Mutex
 }
 

@@ -20,14 +20,14 @@ type directoryListing struct {
 func (c *Catalog) listFiles(w http.ResponseWriter, r *http.Request) {
 	h := c.core
 	lib := r.PathValue("LibraryId")
-	commit, path, offset, err := parseDirectoryQuery(r.URL.RawQuery)
+	q, err := parseDirectoryQuery(r.URL.RawQuery)
 	if err != nil || !validUUID(lib) {
 		h.invalid(w)
 		return
 	}
 	owner, _ := auth.UserID(r.Context())
 	w.Header().Add("Vary", "Filecloud-Directory-Sizes")
-	page, err := c.snapshot(r.Context(), owner, lib, commit, path, offset, r.Header.Get("Filecloud-Directory-Sizes") != "deferred")
+	page, err := c.snapshot(r.Context(), owner, lib, q, r.Header.Get("Filecloud-Directory-Sizes") != "deferred")
 	if err != nil {
 		h.writeBrowseError(w, err)
 		return
@@ -95,32 +95,45 @@ func (c *Catalog) getLibrarySize(w http.ResponseWriter, r *http.Request) {
 	}{0, "success", size.bytes.String(), new(big.Int).Sub(size.items, big.NewInt(1)).String()})
 }
 
-func parseDirectoryQuery(raw string) (commit, path string, offset int, err error) {
-	q, err := url.ParseQuery(raw)
+type directoryQuery struct {
+	commit, path, sort string
+	offset             int
+}
+
+func parseDirectoryQuery(raw string) (directoryQuery, error) {
+	q := directoryQuery{path: "."}
+	params, err := url.ParseQuery(raw)
 	if err != nil {
-		return "", "", 0, err
+		return q, err
 	}
-	path = "."
-	for key, values := range q {
+	for key, values := range params {
 		if len(values) != 1 || values[0] == "" {
-			return "", "", 0, ErrInvalidPage
+			return q, ErrInvalidPage
 		}
+		value := values[0]
 		switch key {
 		case "CommitId":
-			commit = values[0]
-			if !object.ValidID(commit) {
-				return "", "", 0, ErrInvalidPage
+			if !object.ValidID(value) {
+				return q, ErrInvalidPage
 			}
+			q.commit = value
 		case "Path":
-			path = values[0]
+			q.path = value
 		case "Offset":
-			offset, err = strconv.Atoi(values[0])
-			if err != nil || strconv.Itoa(offset) != values[0] {
-				return "", "", 0, ErrInvalidPage
+			q.offset, err = strconv.Atoi(value)
+			if err != nil || strconv.Itoa(q.offset) != value {
+				return q, ErrInvalidPage
+			}
+		case "Sort":
+			switch value {
+			case "name", "-name", "size", "-size", "modified", "-modified":
+				q.sort = value
+			default:
+				return q, ErrInvalidPage
 			}
 		default:
-			return "", "", 0, ErrInvalidPage
+			return q, ErrInvalidPage
 		}
 	}
-	return commit, path, offset, nil
+	return q, nil
 }

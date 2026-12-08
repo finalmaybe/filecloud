@@ -138,7 +138,7 @@ async function selectContent(library: LibraryView, scope: Selection) {
       nextOffset = 0;
       footer.replaceChildren(sub("正在读取云端目录…"));
       try {
-        const data = await api.Files(library.ID, anchor, dir, offset);
+        const data = await api.Files(library.ID, anchor, dir, offset, "name");
         if (!list.isConnected) return;
         anchor = data.CommitId;
         for (const entry of data.Entries || []) {

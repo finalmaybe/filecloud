@@ -180,8 +180,11 @@ func (s *Workspace) catalogJSON(id, endpoint string, q url.Values, body, dst any
 	}
 	return nil
 }
-func (s *Workspace) Files(id, commit, dir string, offset int) (Directory, error) {
+func (s *Workspace) Files(id, commit, dir string, offset int, order string) (Directory, error) {
 	q := url.Values{"Path": {dir}, "Offset": {strconv.Itoa(offset)}}
+	if order != "" && order != "name" {
+		q.Set("Sort", order)
+	}
 	if commit != "" {
 		q.Set("CommitId", commit)
 	}

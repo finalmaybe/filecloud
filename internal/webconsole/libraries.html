@@ -121,7 +121,7 @@
 {{define "file-table"}}
 <table class="entry-table files" hidden>
   <caption class="sr">{{.}}</caption>
-  <thead><tr><th scope="col">{{t "名称"}}</th><th scope="col" class="entry-size">{{t "大小"}}</th><th scope="col">{{t "修改时间"}}</th></tr></thead>
+  <thead><tr><th scope="col" data-sort="name">{{t "名称"}}</th><th scope="col" data-sort="size" class="entry-size">{{t "大小"}}</th><th scope="col" data-sort="modified">{{t "修改时间"}}</th></tr></thead>
   <tbody></tbody>
 </table>
 {{end}}

@@ -63,7 +63,7 @@ export function history(
     const branch = (dir: string, container: HTMLElement) => {
       const children = box("tree-children");
       const page = async (offset: number) => {
-        const d = await api.Files(l.ID, c.CommitId, dir, offset);
+        const d = await api.Files(l.ID, c.CommitId, dir, offset, "name");
         if (!offset) container.replaceChildren(children);
         for (const e of d.Entries || [])
           children.append(item(childPath(dir, e.Name), e));

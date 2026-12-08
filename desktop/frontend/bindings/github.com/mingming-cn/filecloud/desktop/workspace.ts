@@ -81,8 +81,8 @@ export function FileVersions(id: string, commit: string, file: string, cursor: s
     return $Call.ByName("main.Workspace.FileVersions", id, commit, file, cursor);
 }
 
-export function Files(id: string, commit: string, dir: string, offset: number): $CancellablePromise<$models.Directory> {
-    return $Call.ByName("main.Workspace.Files", id, commit, dir, offset);
+export function Files(id: string, commit: string, dir: string, offset: number, order: string): $CancellablePromise<$models.Directory> {
+    return $Call.ByName("main.Workspace.Files", id, commit, dir, offset, order);
 }
 
 export function FinishRestore(v: $models.RestoreImpact, confirm: boolean): $CancellablePromise<void> {

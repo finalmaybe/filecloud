@@ -210,9 +210,9 @@ LibraryId 由客户端生成 UUID，并只在当前认证用户的所有者作�
 
 ## ListFiles
 
-`GET /v1/libraries/{LibraryId}/files` 返回当前发布版本的根目录。可选查询参数：`CommitId` 固定已发布提交，`Path` 指定规范相对目录（默认 `.`），`Offset` 是从零开始的目录项偏移量（默认 0）。
+`GET /v1/libraries/{LibraryId}/files` 返回当前发布版本的根目录。可选查询参数：`CommitId` 固定已发布提交，`Path` 指定规范相对目录（默认 `.`），`Offset` 是从零开始的目录项偏移量（默认 0）。`Sort` 可取 `name`（默认）、`size`、`modified`，前缀 `-` 表示降序。先对整个目录排序，再分页；翻页时保持 `Sort` 不变。大小或修改时间相同时按同方向的名称顺序排列。
 
-响应包含 `RetCode`、`Message` 和 `Directory`。`Directory` 含 `CommitId`、`Path`、`Parent`、`Entries`（每项含 `Name`、`Type`、`ModifiedAt`、`Size`）和 `NextOffset`。`Size` 是十进制字节数字符串：文件为逻辑长度，目录为该快照下所有子文件长度之和（递归、按路径计数），空文件和空目录均为 `"0"`。每页最多 50 项；翻页沿用返回的 `CommitId` 和 `Path`，传入 `NextOffset`；零表示结束。尚未发布的资料库根目录返回 `CommitId: null` 和 `Entries: []`；已发布的空目录返回实际提交 ID 和空数组。未知库、他人资料库、未发布的提交和不存在的目录（包括该路径现为文件）返回 `404/2000`；非法参数或超出目录长度的偏移返回 `400/1000`。只读取元数据，不下载文件内容。网页与桌面浏览、搜索时发送 `Filecloud-Directory-Sizes: deferred`。列表直接返回已知目录的 `Size`，未知目录返回 `""`（不同于空目录的 `"0"`），不启动也不等待子树遍历。正常浏览时，两端只对进入视口的未知目录按该行 `CommitId`、`Path` 查询 `/size`；搜索不触发补算。未携带该请求头时仍返回完整大小。
+响应包含 `RetCode`、`Message` 和 `Directory`。`Directory` 含 `CommitId`、`Path`、`Parent`、`Entries`（每项含 `Name`、`Type`、`ModifiedAt`、`Size`）和 `NextOffset`。`Size` 是十进制字节数字符串：文件为逻辑长度，目录为该快照下所有子文件长度之和（递归、按路径计数），空文件和空目录均为 `"0"`。每页最多 50 项；翻页沿用返回的 `CommitId` 和 `Path`，传入 `NextOffset`；零表示结束。尚未发布的资料库根目录返回 `CommitId: null` 和 `Entries: []`；已发布的空目录返回实际提交 ID 和空数组。未知库、他人资料库、未发布的提交和不存在的目录（包括该路径现为文件）返回 `404/2000`；非法参数或超出目录长度的偏移返回 `400/1000`。只读取元数据，不下载文件内容。网页与桌面浏览、搜索时发送 `Filecloud-Directory-Sizes: deferred`。按大小排序时会先统计当前目录所有条目的实际大小。其他排序下，列表直接返回已知目录的 `Size`，未知目录返回 `""`（不同于空目录的 `"0"`），不启动也不等待子树遍历。正常浏览时，两端只对进入视口的未知目录按该行 `CommitId`、`Path` 查询 `/size`；搜索不触发补算。未携带该请求头时仍返回完整大小。
 
 ## GetLibrarySize
 

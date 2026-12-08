@@ -93,7 +93,7 @@ func TestCatalogReadsDuringSync(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		if d, err := s.Files("lib", "", ".", 0); err != nil || d.CommitId != "head" {
+		if d, err := s.Files("lib", "", ".", 0, ""); err != nil || d.CommitId != "head" {
 			t.Errorf("directory = %+v, err = %v", d, err)
 		}
 		if h, err := s.FileVersions("lib", "head", "a.txt", ""); err != nil || len(h.Versions) != 1 || h.Versions[0].CommitId != "prior" {
@@ -128,12 +128,12 @@ func TestCatalogReadsDuringSync(t *testing.T) {
 	if !s.Snapshot().CatalogSession {
 		t.Fatal("new session inherited an earlier expiration")
 	}
-	if _, err := s.Files("unlisted", "", ".", 0); !errors.Is(err, errSession) {
+	if _, err := s.Files("unlisted", "", ".", 0, ""); !errors.Is(err, errSession) {
 		t.Fatal("unlisted library admitted", err)
 	}
 	s.active.LogoutPending = true
 	s.publish()
-	if _, err := s.Files("lib", "", ".", 0); !errors.Is(err, errSession) {
+	if _, err := s.Files("lib", "", ".", 0, ""); !errors.Is(err, errSession) {
 		t.Fatal("pending logout admitted a catalog read", err)
 	}
 	if _, err := s.RestoreVersion("lib", strings.Repeat("a", 64), "a.txt", "head"); !errors.Is(err, errSession) {

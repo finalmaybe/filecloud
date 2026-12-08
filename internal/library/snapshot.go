@@ -1,11 +1,13 @@
 package library
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
 	"math/big"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 
@@ -14,6 +16,8 @@ import (
 )
 
 var ErrInvalidPath = errors.New("invalid snapshot path")
+
+const directoryPageSize = 50
 
 type Snapshot struct {
 	LibraryID, CommitID, Path, Parent, Kind, ID, ModifiedAt string
@@ -30,11 +34,12 @@ type SnapshotEntry struct {
 
 // Snapshot resolves from a verified published root; callers cannot select object IDs or disk paths.
 func (c *Catalog) Snapshot(ctx context.Context, owner, lib, commit, filePath string, offset int) (Snapshot, error) {
-	return c.snapshot(ctx, owner, lib, commit, filePath, offset, true)
+	return c.snapshot(ctx, owner, lib, directoryQuery{commit: commit, path: filePath, offset: offset}, true)
 }
 
-func (c *Catalog) snapshot(ctx context.Context, owner, lib, commit, filePath string, offset int, directorySizes bool) (Snapshot, error) {
-	v := Snapshot{LibraryID: lib, CommitID: commit, Path: filePath, Parent: path.Dir(filePath)}
+func (c *Catalog) snapshot(ctx context.Context, owner, lib string, q directoryQuery, directorySizes bool) (Snapshot, error) {
+	filePath, offset := q.path, q.offset
+	v := Snapshot{LibraryID: lib, CommitID: q.commit, Path: filePath, Parent: path.Dir(filePath)}
 	if !object.ValidPath(filePath) || offset < 0 {
 		return v, ErrInvalidPath
 	}
@@ -43,7 +48,7 @@ func (c *Catalog) snapshot(ctx context.Context, owner, lib, commit, filePath str
 		return v, err
 	}
 	defer done()
-	if commit == "" {
+	if v.CommitID == "" {
 		item, err := c.core.store.GetLibrary(ctx, owner, lib)
 		if err != nil {
 			return v, err
@@ -87,10 +92,66 @@ func (c *Catalog) snapshot(ctx context.Context, owner, lib, commit, filePath str
 	if offset > len(d.Entries) {
 		return v, ErrInvalidPage
 	}
-	end := min(offset+50, len(d.Entries))
-	v.Entries = make([]SnapshotEntry, 0, end-offset)
+	end := min(offset+directoryPageSize, len(d.Entries))
+	if end < len(d.Entries) {
+		v.Next = end
+	}
+	desc := strings.HasPrefix(q.sort, "-")
+	switch q.sort {
+	case "size", "-size":
+		entries, err := c.entriesBySize(ctx, directoryKey{owner, lib, v.ID}, d.Entries)
+		if err != nil {
+			return v, err
+		}
+		v.Entries = orderedPage(entries, offset, end, desc)
+		return v, nil
+	case "modified", "-modified":
+		// Verified timestamps are fixed-width UTC; entries start in name order.
+		slices.SortStableFunc(d.Entries, func(a, b object.DirectoryEntry) int {
+			return strings.Compare(a.ModifiedAt, b.ModifiedAt)
+		})
+	}
+	v.Entries, err = c.snapshotEntries(ctx, owner, lib, orderedPage(d.Entries, offset, end, desc), directorySizes)
+	return v, err
+}
+
+func orderedPage[T any](items []T, start, end int, desc bool) []T {
+	if !desc {
+		return items[start:end]
+	}
+	page := slices.Clone(items[len(items)-end : len(items)-start])
+	slices.Reverse(page)
+	return page
+}
+
+type sizeSortedDirectory struct {
+	key     directoryKey
+	entries []SnapshotEntry
+}
+
+func (c *Catalog) entriesBySize(ctx context.Context, key directoryKey, entries []object.DirectoryEntry) ([]SnapshotEntry, error) {
+	if cached := c.sizeOrder.Load(); cached != nil && cached.key == key {
+		return cached.entries, nil
+	}
+	rows, err := c.snapshotEntries(ctx, key.owner, key.library, entries, true)
+	if err != nil {
+		return nil, err
+	}
+	slices.SortStableFunc(rows, func(a, b SnapshotEntry) int {
+		// Canonical unsigned decimals: compare digit count before digits, without rounding.
+		return cmp.Or(cmp.Compare(len(a.Size), len(b.Size)), strings.Compare(a.Size, b.Size))
+	})
+	// Keep only the last multi-page size order, so scrolling does not reread every file.
+	if len(rows) > directoryPageSize {
+		c.sizeOrder.Store(&sizeSortedDirectory{key: key, entries: rows})
+	}
+	return rows, nil
+}
+
+func (c *Catalog) snapshotEntries(ctx context.Context, owner, lib string, entries []object.DirectoryEntry, directorySizes bool) ([]SnapshotEntry, error) {
+	rows := make([]SnapshotEntry, 0, len(entries))
 	sizes := make(map[string]entryTotals)
-	for _, entry := range d.Entries[offset:end] {
+	for _, entry := range entries {
 		item := SnapshotEntry{Name: entry.Name, Type: entry.Type, ModifiedAt: entry.ModifiedAt}
 		if entry.Type == "Directory" && !directorySizes {
 			if size, ok := c.totals.lookup(directoryKey{owner, lib, entry.ID}); ok {
@@ -99,16 +160,13 @@ func (c *Catalog) snapshot(ctx context.Context, owner, lib, commit, filePath str
 		} else {
 			size, err := c.measureEntry(ctx, owner, lib, entry, sizes)
 			if err != nil {
-				return v, err
+				return nil, err
 			}
 			item.Size = size.bytes.String()
 		}
-		v.Entries = append(v.Entries, item)
+		rows = append(rows, item)
 	}
-	if end < len(d.Entries) {
-		v.Next = end
-	}
-	return v, nil
+	return rows, nil
 }
 
 // Shared objects need only one read per page, but contribute once for each path.

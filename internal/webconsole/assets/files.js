@@ -3,6 +3,7 @@ import {setByteSize} from './byte-size.js';
 import {fileIcon} from './file-icon.js';
 import {visibleFolderSizes} from './folder-sizes.js';
 import {searchPages} from './file-search.js';
+import {bindFileSort} from './file-sort.js';
 import {setLocalTime} from './local-time.js';
 
 const directoryPath = location.pathname;
@@ -16,6 +17,28 @@ const search = document.querySelector('#file-search');
 const deleteDialog = document.querySelector('#delete-dialog');
 deleteDialog.querySelector('button[type="button"]').addEventListener('click', () => deleteDialog.close());
 const folderSizes = visibleFolderSizes();
+const table = browse.querySelector('.files');
+const requestedOrder = page.get('sort');
+let order = /^-?(name|size|modified)$/.test(requestedOrder) ? requestedOrder : 'name';
+let directoryRequest = new AbortController();
+let directoryCommit = page.get('commit');
+bindFileSort(table.tHead, order, next => {
+  order = next;
+  directoryRequest.abort();
+  directoryRequest = new AbortController();
+  folderSizes.reset();
+  if (!document.querySelector('#version-sidebar').hidden) {
+    document.querySelector('#close-versions').click();
+    table.tHead.querySelector('[aria-sort] button').focus({preventScroll: true});
+  }
+  table.tBodies[0].replaceChildren();
+  document.querySelector('#directory-count').hidden = true;
+  const url = new URL(location.href);
+  url.searchParams.set('sort', order);
+  url.searchParams.delete('offset');
+  history.replaceState(null, '', url);
+  loadDirectory(directoryURL(directoryCommit, page.get('path') ?? '.', 0, order));
+});
 let nextPage;
 const observer = new IntersectionObserver(entries => {
   if (entries.some(entry => entry.isIntersecting) && nextPage && !browse.hidden) loadDirectory(nextPage);
@@ -23,26 +46,20 @@ const observer = new IntersectionObserver(entries => {
 workspace.hidden = false;
 search.closest('label').hidden = false;
 enableSearch();
-loadDirectory(initialURL());
+loadDirectory(directoryURL(page.get('commit'), page.get('path') ?? '.', page.get('offset'), order));
 
 function directoryLink(path) {
   const query = new URLSearchParams({path});
   if (page.has('commit')) query.set('commit', page.get('commit'));
+  if (order !== 'name') query.set('sort', order);
   return `${directoryPath}?${query}`;
 }
 
-function initialURL() {
-  const query = new URLSearchParams();
-  for (const [key, param] of [['commit', 'CommitId'], ['path', 'Path'], ['offset', 'Offset']]) {
-    if (page.has(key)) query.set(param, page.get(key));
-  }
-  return `${workspace.dataset.api}?${query}`;
-}
-
-function directoryURL(commit, path, offset) {
+function directoryURL(commit, path, offset, sort = 'name') {
   const query = new URLSearchParams({Path: path});
   if (commit) query.set('CommitId', commit);
   if (offset) query.set('Offset', offset);
+  if (sort !== 'name') query.set('Sort', sort);
   return `${workspace.dataset.api}?${query}`;
 }
 
@@ -62,8 +79,11 @@ async function loadDirectory(url) {
   retry.hidden = true;
   retry.onclick = () => loadDirectory(url);
   status.textContent = t('正在读取目录项…');
+  const {signal} = directoryRequest;
   try {
-    const {CommitId, Path, Parent, Entries, NextOffset} = await readDirectory(url);
+    const {CommitId, Path, Parent, Entries, NextOffset} = await readDirectory(url, signal);
+    if (signal.aborted) return;
+    directoryCommit = CommitId;
     status.textContent = '';
     if (!CommitId) { document.querySelector('#unpublished').hidden = false; return; }
     if (Path !== '.') {
@@ -75,7 +95,6 @@ async function loadDirectory(url) {
       document.querySelector('#directory-title').textContent = Path;
     }
     if (!Entries.length) { document.querySelector('#empty-directory').hidden = false; return; }
-    const table = browse.querySelector('.files');
     for (const entry of Entries) {
       const path = Path === '.' ? entry.Name : `${Path}/${entry.Name}`;
       appendEntry(table, CommitId, path, entry);
@@ -83,10 +102,11 @@ async function loadDirectory(url) {
     document.querySelector('#visible-count').textContent = table.tBodies[0].rows.length;
     document.querySelector('#directory-count').hidden = table.hidden = false;
     if (NextOffset) {
-      nextPage = directoryURL(CommitId, Path, NextOffset);
+      nextPage = directoryURL(CommitId, Path, NextOffset, order);
       if (!browse.hidden) observer.observe(footer);
     } else status.textContent = t('已到目录末尾');
   } catch (error) {
+    if (signal.aborted) return;
     status.textContent = directoryError(error);
     retry.hidden = false;
   }

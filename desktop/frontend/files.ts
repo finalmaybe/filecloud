@@ -27,6 +27,7 @@ import {
 } from "./ui.js";
 import { previewBody, showPreview, type PreviewItem } from "./preview.js";
 import { searchPages } from "./file-search.js";
+import { bindFileSort } from "./file-sort.js";
 import { visibleFolderSizes } from "./folder-sizes.js";
 
 type ListedEntry = FileEntry & { Path?: string };
@@ -43,7 +44,14 @@ export function files(
   const listPane = host.closest<HTMLElement>(".pane")!,
     detail = listPane.closest(".detail-host")!;
   const folderSizes = visibleFolderSizes();
-  let grid = false;
+  const directoryHeader = fileHeader(), content = box("");
+  host.replaceChildren(directoryHeader, content);
+  let order = "name", grid = false;
+  let reloadSortedDirectory: () => void;
+  bindFileSort(directoryHeader, order, next => {
+    order = next;
+    reloadSortedDirectory();
+  });
   let pageObserver: IntersectionObserver | undefined;
   let refreshCurrent: () => Promise<void>;
   let changeQuery: (query: string) => void;
@@ -75,12 +83,7 @@ export function files(
       results = box(""),
       pageEnd = box("file-page-end", box("file-page-trigger")),
       pageStatus = box(""),
-      header = box(
-        "file-cols table-head",
-        ...["名称", "修改时间", "大小", "类型", ""].map((t) =>
-          n("span", "", t),
-        ),
-      );
+      header = term ? fileHeader() : directoryHeader;
     const entries: ListedEntry[] = [];
     const pathOf = (e: ListedEntry) => e.Path ?? childPath(dir, e.Name);
     let anchor = commit,
@@ -90,7 +93,7 @@ export function files(
       pageFailed = false,
       pageRevision = 0,
       chosen: HTMLElement | undefined;
-    const isCurrentDirectory = () => pane.parentElement === host && detail.isConnected;
+    const isCurrentDirectory = () => pane.parentElement === content && detail.isConnected;
     const trigger = pageEnd.firstElementChild!;
     const observer = new IntersectionObserver(([entry]) => {
       if (entry?.isIntersecting && trigger.isConnected) void loadNextPage();
@@ -128,7 +131,9 @@ export function files(
     function layout(on: boolean) {
       grid = on;
       results.classList.toggle("file-grid", on);
-      header.hidden = on;
+      directoryHeader.hidden = !!term;
+      directoryHeader.classList.toggle("grid-sort", on);
+      if (term) header.hidden = on;
       for (const [b, active] of [
         [list, !on],
         [tiles, on],
@@ -165,6 +170,7 @@ export function files(
         breadcrumb,
       );
     }
+    reloadSortedDirectory = () => nav(dir, anchor);
     controls.replaceChildren(box("segments view-modes", list, tiles), info);
     if (l.Phase === "bound")
       controls.append(
@@ -176,7 +182,7 @@ export function files(
           true,
         ),
       );
-    host.replaceChildren(pane);
+    content.replaceChildren(pane);
     side.hidden = true;
     side.replaceChildren();
     const quick = (e: ListedEntry) => {
@@ -197,7 +203,7 @@ export function files(
       paging = true;
       observeNextPage();
       try {
-        const d = await api.Files(l.ID, anchor, dir, nextOffset);
+        const d = await api.Files(l.ID, anchor, dir, nextOffset, order);
         if (!isCurrentDirectory() || revision !== pageRevision) return;
         appendEntries(d.Entries || [], d.NextOffset);
         pageFailed = false;
@@ -219,13 +225,13 @@ export function files(
       pageRevision++;
       observeNextPage();
       try {
-        const first = await api.Files(l.ID, "", dir, 0);
+        const first = await api.Files(l.ID, "", dir, 0, order);
         if (!isCurrentDirectory() || first.CommitId === anchor) return;
         const updated = [...(first.Entries || [])];
         let next = first.NextOffset;
         // Keep the old list visible until its loaded range is ready at the new head.
         while (next && updated.length < entries.length) {
-          const page = await api.Files(l.ID, first.CommitId, dir, next);
+          const page = await api.Files(l.ID, first.CommitId, dir, next, order);
           if (!isCurrentDirectory()) return;
           updated.push(...(page.Entries || []));
           next = page.NextOffset;
@@ -428,7 +434,7 @@ export function files(
         );
     }
     if (term) {
-      const next = searchPages((head, path, offset) => api.Files(l.ID, head, path, offset), term);
+      const next = searchPages((head, path, offset) => api.Files(l.ID, head, path, offset, "name"), term);
       const searchPage = async () => {
         const page = await next(isCurrentDirectory);
         if (!page) return;
@@ -451,10 +457,10 @@ export function files(
       return;
     }
     const firstPage = async () => {
-      const d = await api.Files(l.ID, anchor, dir, 0);
+      const d = await api.Files(l.ID, anchor, dir, 0, order);
       if (!isCurrentDirectory()) return;
       anchor = d.CommitId;
-      pane.replaceChildren(header, results, pageEnd, pageStatus);
+      pane.replaceChildren(results, pageEnd, pageStatus);
       appendEntries(d.Entries || [], d.NextOffset);
       observeNextPage();
     };
@@ -472,6 +478,16 @@ export function files(
   };
   nav(".", "");
   return () => refreshCurrent();
+}
+
+function fileHeader() {
+  const header = box("file-cols table-head");
+  for (const [label, key] of [["名称", "name"], ["修改时间", "modified"], ["大小", "size"], ["类型", ""], ["", ""]]) {
+    const cell = n("span", "", label);
+    if (key) cell.dataset.sort = key;
+    header.append(cell);
+  }
+  return header;
 }
 
 function fileHistory(
