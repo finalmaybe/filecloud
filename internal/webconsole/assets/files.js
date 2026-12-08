@@ -6,6 +6,7 @@ import {searchPages} from './file-search.js';
 import {setLocalTime} from './local-time.js';
 
 const directoryPath = location.pathname;
+const page = new URLSearchParams(location.search);
 const workspace = document.querySelector('.file-workspace');
 const browse = document.querySelector('#browse-list');
 const status = document.querySelector('#directory-status');
@@ -24,8 +25,13 @@ search.closest('label').hidden = false;
 enableSearch();
 loadDirectory(initialURL());
 
+function directoryLink(path) {
+  const query = new URLSearchParams({path});
+  if (page.has('commit')) query.set('commit', page.get('commit'));
+  return `${directoryPath}?${query}`;
+}
+
 function initialURL() {
-  const page = new URLSearchParams(location.search);
   const query = new URLSearchParams();
   for (const [key, param] of [['commit', 'CommitId'], ['path', 'Path'], ['offset', 'Offset']]) {
     if (page.has(key)) query.set(param, page.get(key));
@@ -63,8 +69,8 @@ async function loadDirectory(url) {
     if (Path !== '.') {
       const root = document.querySelector('#directory-root');
       const parent = document.querySelector('#directory-parent');
-      root.href = '?' + new URLSearchParams({commit: CommitId, path: '.'});
-      parent.href = '?' + new URLSearchParams({commit: CommitId, path: Parent});
+      root.href = directoryLink('.');
+      parent.href = directoryLink(Parent);
       root.hidden = parent.hidden = document.querySelector('#path-separator').hidden = false;
       document.querySelector('#directory-title').textContent = Path;
     }
@@ -198,7 +204,7 @@ function appendEntry(table, commit, path, entry, showPath = false) {
     });
   }
   const query = '?' + new URLSearchParams({commit, path});
-  row.querySelector('.entry-link').href = folder ? query : `${directoryPath}/file-preview${query}`;
+  row.querySelector('.entry-link').href = folder ? directoryLink(path) : `${directoryPath}/file-preview${query}`;
   const label = showPath ? path : entry.Name;
   row.querySelector('summary').setAttribute('aria-label', t('%s 的更多操作', label));
   row.querySelector('.move-trash').addEventListener('click', event => {
