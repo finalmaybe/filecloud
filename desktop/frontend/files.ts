@@ -8,8 +8,6 @@ import {
   section,
   empty,
   search,
-  filterRows,
-  noMatch,
   bytes,
   date,
   dialog,
@@ -28,6 +26,9 @@ import {
   nextPage,
 } from "./ui.js";
 import { previewBody, showPreview, type PreviewItem } from "./preview.js";
+import { searchPages } from "./file-search.js";
+
+type ListedEntry = FileEntry & { Path?: string };
 
 const fileHistoryLabel = "历史版本";
 
@@ -43,6 +44,11 @@ export function files(
   let grid = false;
   let pageObserver: IntersectionObserver | undefined;
   let refreshCurrent: () => Promise<void>;
+  let changeQuery: (query: string) => void;
+  let searchTimer: number | undefined;
+  const location = box("tools"), controls = box("tools"),
+    filter = search("在此资料库搜索文件名", "", v => changeQuery(v.trim()));
+  bar.replaceChildren(location, filter, controls);
   // The file tab is cached; stop observing only when its detail page is discarded.
   queueMicrotask(() => {
     const parent = detail.parentElement;
@@ -54,8 +60,13 @@ export function files(
     });
     lifetime.observe(parent, { childList: true });
   });
-  const nav = (dir: string, commit: string) => {
+  const nav = (dir: string, commit: string, term = "") => {
     pageObserver?.disconnect();
+    window.clearTimeout(searchTimer);
+    changeQuery = query => {
+      if (query !== term) nav(dir, "", query);
+    };
+    if (!term) filter.querySelector("input")!.value = "";
     const pane = box(""),
       results = box(""),
       pageEnd = box("file-page-end", box("file-page-trigger")),
@@ -66,9 +77,9 @@ export function files(
           n("span", "", t),
         ),
       );
-    const entries: FileEntry[] = [];
+    const entries: ListedEntry[] = [];
+    const pathOf = (e: ListedEntry) => e.Path ?? childPath(dir, e.Name);
     let anchor = commit,
-      term = "",
       refreshing = false,
       nextOffset = 0,
       paging = false,
@@ -85,8 +96,7 @@ export function files(
     function observeNextPage() {
       observer.takeRecords();
       observer.disconnect();
-      // Filtering is limited to already loaded entries, not the whole directory.
-      if (isCurrentDirectory() && nextOffset && !term.trim() && !refreshing && !paging && !pageFailed)
+      if (isCurrentDirectory() && nextOffset && !refreshing && !paging && !pageFailed)
         observer.observe(trigger);
     }
     const info = btn(
@@ -109,12 +119,6 @@ export function files(
       info.disabled = true;
       info.setAttribute("aria-pressed", "false");
     };
-    const filter = search("筛选已加载项目", "", (v) => {
-      term = v;
-      filterRows(results, v);
-      if (chosen?.hidden) clearSelection();
-      observeNextPage();
-    });
     const list = btn("列表视图", () => layout(false), "square", "list", true),
       tiles = btn("网格视图", () => layout(true), "square", "grid", true);
     function layout(on: boolean) {
@@ -144,17 +148,22 @@ export function files(
         breadcrumb.append(btn(name, () => nav(target, anchor), "bare link"));
       }
     });
-    bar.replaceChildren(
-      dir === "."
-        ? btn("返回资料库", back, "", "back", true)
-        : btn("上一级", () => nav(parentPath(dir), anchor), "", "back", true),
-      breadcrumb,
-      filter,
-      box("segments view-modes", list, tiles),
-      info,
-    );
+    if (term) {
+      location.replaceChildren(
+        btn("返回文件列表", () => nav(dir, ""), "", "back", true),
+        box("crumb file-crumb", l.Name, icon("chevron"), n("strong", "", "搜索结果")),
+      );
+    } else {
+      location.replaceChildren(
+        dir === "."
+          ? btn("返回资料库", back, "", "back", true)
+          : btn("上一级", () => nav(parentPath(dir), anchor), "", "back", true),
+        breadcrumb,
+      );
+    }
+    controls.replaceChildren(box("segments view-modes", list, tiles), info);
     if (l.Phase === "bound")
-      bar.append(
+      controls.append(
         btn(
           "打开本地文件夹",
           () => api.OpenWorktree(l.ID),
@@ -166,20 +175,15 @@ export function files(
     host.replaceChildren(pane);
     side.hidden = true;
     side.replaceChildren();
-    const quick = (e: FileEntry) => {
+    const quick = (e: ListedEntry) => {
       const group =
         fileType(e.Name, e.Type).icon === "image"
-          ? entries.filter(
-              (x) =>
-                x.Type === "File" &&
-                fileType(x.Name).icon === "image" &&
-                x.Name.toLowerCase().includes(term.trim().toLowerCase()),
-            )
+          ? entries.filter(x => x.Type === "File" && fileType(x.Name).icon === "image")
           : [e];
       const items: PreviewItem[] = group.map((x) => ({
-        name: x.Name,
+        name: x.Path ?? x.Name,
         size: x.Size,
-        load: () => api.PreviewFile(l.ID, anchor, childPath(dir, x.Name)),
+        load: () => api.PreviewFile(l.ID, anchor, pathOf(x)),
       }));
       return showPreview(items, group.indexOf(e));
     };
@@ -261,13 +265,12 @@ export function files(
         observeNextPage();
       }
     }
-    function appendEntries(batch: FileEntry[], next: number, selectedName?: string) {
+    function appendEntries(batch: ListedEntry[], next: number, selectedName?: string) {
       nextOffset = next;
-      results.querySelector(".no-match")?.remove();
       for (const e of batch) {
         entries.push(e);
         const folder = e.Type === "Directory",
-          path = childPath(dir, e.Name),
+          path = pathOf(e),
           kind = fileType(e.Name, e.Type);
         const download = () => api.DownloadFile(l.ID, anchor, path),
           open = () => (folder ? nav(path, anchor) : quick(e)),
@@ -281,12 +284,14 @@ export function files(
         const sizeCell = n("span", "", e.Size ? bytes(e.Size) : "—");
         const row = box(
           "file-cols file-row",
-          box("identity", icon(kind.icon, kind.color), n("strong", "", e.Name)),
+          box("identity", icon(kind.icon, kind.color), e.Path
+            ? box("", n("strong", "", e.Name), n("div", "sub selectable", path))
+            : n("strong", "", e.Name)),
           n("span", "", date(e.ModifiedAt)),
           sizeCell,
           n("span", "", kind.label),
         );
-        row.dataset.match = e.Name;
+        row.dataset.match = e.Path ?? e.Name;
         const inspect = (showHistory = false) => {
           chosen?.classList.remove("selected");
           chosen = row;
@@ -351,7 +356,7 @@ export function files(
             );
           const versions = section(fileHistoryLabel);
           details.append(versions);
-          fileHistory(l, anchor, path, e.ModifiedAt, versions, refreshDirectory);
+          fileHistory(l, anchor, path, e.ModifiedAt, versions, refreshCurrent);
           if (showHistory) {
             versions.tabIndex = -1;
             versions.setAttribute("aria-label", fileHistoryLabel);
@@ -384,8 +389,9 @@ export function files(
             ),
           );
         }
-        row.append(menu(e.Name + "的更多操作", options));
-        pickRow(row, inspect, e.Name);
+        const label = e.Path ?? e.Name;
+        row.append(menu(label + "的更多操作", options));
+        pickRow(row, inspect, label);
         row.title = folder ? "双击打开文件夹" : "空格键快速预览";
         row.addEventListener(
           "keydown",
@@ -406,15 +412,32 @@ export function files(
       }
       if (!entries.length)
         results.replaceChildren(
-          empty(
-            "此目录为空",
-            "此处显示已发布的资料库文件，不是本地未同步的修改。",
-          ),
+          term ? empty("没有匹配的文件", "试试文件名中的其他文字。", "search")
+            : empty("此目录为空", "此处显示已发布的资料库文件，不是本地未同步的修改。"),
         );
-      else {
-        results.append(noMatch());
-        filterRows(results, term);
-      }
+    }
+    if (term) {
+      const next = searchPages((head, path, offset) => api.Files(l.ID, head, path, offset), term);
+      const searchPage = async () => {
+        const page = await next(isCurrentDirectory);
+        if (!page) return;
+        anchor = page.commit;
+        if (results.parentElement !== pane) pane.replaceChildren(pageStatus, header, results);
+        appendEntries(page.hits, 0);
+        pageStatus.replaceChildren(sub(page.more
+          ? `已找到 ${entries.length} 个匹配文件，滚动到底部继续搜索。`
+          : `搜索完成，共 ${entries.length} 个匹配文件。`));
+        if (page.more) pane.append(nextPage(searchPage));
+      };
+      pane.replaceChildren(sub("正在搜索此资料库…"));
+      searchTimer = window.setTimeout(() => {
+        if (isCurrentDirectory()) load(pane, searchPage);
+      }, 250);
+      refreshCurrent = async () => {
+        const info = await api.LibraryInfo(l.ID);
+        if (isCurrentDirectory() && info.HeadCommitId !== anchor) nav(dir, "", term);
+      };
+      return;
     }
     const firstPage = async () => {
       const d = await api.Files(l.ID, anchor, dir, 0);
