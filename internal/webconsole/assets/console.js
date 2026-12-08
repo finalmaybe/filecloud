@@ -58,8 +58,8 @@ if (retentionForm) {
 }
 
 const entries = document.querySelector('.entry-table tbody');
-if (entries) {
-  const filter = document.querySelector('#list-filter');
+const filter = document.querySelector('#list-filter');
+if (entries && filter) {
   filter.closest('label').hidden = entries.closest('table').hidden;
   const updateFilter = () => {
     const query = filter.value.trim().toLowerCase();
@@ -263,7 +263,7 @@ function enableVersionSidebar(sidebar) {
     content.replaceChildren();
     sidebar.hidden = true;
     selectedRow.classList.remove('viewing-versions');
-    (selectedRow.hidden ? document.querySelector('#list-filter') : opener).focus();
+    opener.focus({preventScroll: true});
   });
   sidebar.addEventListener('keydown', event => {
     if (event.key === 'Escape' && !sidebar.querySelector(':popover-open')) close.click();

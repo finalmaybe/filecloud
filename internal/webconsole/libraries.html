@@ -43,7 +43,7 @@
 {{end}}
 
 {{define "library"}}
-<header class="list-toolbar">
+<header class="list-toolbar" id="directory-heading">
   <div class="location">
     <a href="/libraries">{{t "我的资料库"}}</a><span aria-hidden="true">/</span>
     <a id="directory-root" hidden>{{.Name}}</a><span id="path-separator" aria-hidden="true" hidden>/</span><h1 id="directory-title">{{.Name}}</h1>
@@ -51,8 +51,10 @@
   <a class="tool-link" id="directory-parent" hidden>{{t "上一级目录"}}</a>
 </header>
 <noscript>{{t "请启用 JavaScript 以浏览文件列表。"}}</noscript>
-<div class="empty" id="unpublished" hidden>{{template "icon" "folder"}}<h2>{{t "还没有同步过文件"}}</h2><p>{{t "请在设备上绑定文件夹并完成首次同步。"}}</p></div>
-<div class="empty" id="empty-directory" hidden>{{template "icon" "folder"}}<h2>{{t "此目录为空。"}}</h2></div>
+<header class="list-toolbar" id="search-heading" hidden>
+  <div class="location"><span>{{.Name}}</span><span aria-hidden="true">/</span><h1>{{t "搜索结果"}}</h1></div>
+  <button type="button" id="clear-search">{{t "返回文件列表"}}</button>
+</header>
 {{template "library-files" .}}
 <dialog id="delete-dialog" class="panel library-dialog" aria-labelledby="delete-title" aria-describedby="delete-target delete-effect">
   <h2 id="delete-title">{{t "确认删除"}}</h2>
@@ -87,20 +89,24 @@
 
 {{define "library-files"}}
 <div class="file-workspace" data-api="/v1/libraries/{{.ID}}/files" hidden>
-<div class="directory-list">
-<table class="entry-table files" hidden>
-  <caption class="sr">{{t "文件列表"}}</caption>
-  <thead><tr><th scope="col">{{t "名称"}}</th><th scope="col" class="entry-size">{{t "大小"}}</th><th scope="col">{{t "修改时间"}}</th></tr></thead>
-  <tbody></tbody>
-</table>
+<div class="directory-list" id="browse-list">
+<div class="empty" id="unpublished" hidden>{{template "icon" "folder"}}<h2>{{t "还没有同步过文件"}}</h2><p>{{t "请在设备上绑定文件夹并完成首次同步。"}}</p></div>
+<div class="empty" id="empty-directory" hidden>{{template "icon" "folder"}}<h2>{{t "此目录为空。"}}</h2></div>
+{{template "file-table" (t "文件列表")}}
 <template id="folder-row">{{template "file-list-row" "Directory"}}</template>
 <template id="file-row">{{template "file-list-row" "File"}}</template>
-<p id="filter-empty" class="empty" hidden>{{t "已加载的目录项中没有匹配的名称。"}}</p>
 <footer class="list-footer">
   <span id="directory-count" role="status" hidden>{{t "当前显示的目录项数："}}<b id="visible-count"></b></span>
   <span id="directory-status" role="status"></span>
   <button type="button" id="directory-retry" hidden>{{t "重试"}}</button>
 </footer>
+</div>
+<div class="directory-list" id="search-list" hidden>
+  {{template "file-table" (t "搜索结果")}}
+  <footer class="list-footer">
+    <span id="search-status" role="status"></span>
+    <button type="button" id="search-more" hidden>{{t "继续搜索"}}</button>
+  </footer>
 </div>
 <aside id="version-sidebar" data-api="/v1/libraries/{{.ID}}/file-history" aria-label="{{t "文件历史版本"}}" hidden>
   {{template "version-sidebar-templates"}}
@@ -112,10 +118,18 @@
 </div>
 {{end}}
 
+{{define "file-table"}}
+<table class="entry-table files" hidden>
+  <caption class="sr">{{.}}</caption>
+  <thead><tr><th scope="col">{{t "名称"}}</th><th scope="col" class="entry-size">{{t "大小"}}</th><th scope="col">{{t "修改时间"}}</th></tr></thead>
+  <tbody></tbody>
+</table>
+{{end}}
+
 {{define "file-list-row"}}
 <tr>
   <td><div class="entry-cell">{{if eq . "Directory"}}<a class="entry-link folder">{{template "icon" "folder"}}<span class="sr">{{t "目录："}}</span><span class="entry-name"></span></a>
-    {{else}}<a class="entry-link open-preview" aria-haspopup="dialog">{{template "icon" "file"}}<span class="entry-name"></span></a>{{end}}
+    {{else}}<a class="entry-link open-preview" aria-haspopup="dialog">{{template "icon" "file"}}<span><span class="entry-name"></span><small class="entry-path" hidden></small></span></a>{{end}}
       <details class="row-actions" name="row-actions">
         {{if eq . "Directory"}}{{template "row-actions-toggle" (t "目录")}}{{else}}{{template "row-actions-toggle" (t "文件")}}{{end}}
         <div class="action-list">{{if ne . "Directory"}}<a class="open-versions" aria-controls="version-sidebar">{{template "icon" "history"}}{{t "版本历史"}}</a>{{end}}<button type="button" class="move-trash destructive" aria-haspopup="dialog" aria-controls="delete-dialog">{{template "icon" "trash"}}{{t "删除"}}</button></div>

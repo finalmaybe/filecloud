@@ -28,8 +28,8 @@
     </div>
     <span class="app-label">{{if $adminView}}{{t "管理设置"}}{{else if $userSettingsView}}{{t "用户设置"}}{{else}}{{t "工作空间"}}{{end}}</span>
     {{if $listView}}
-    {{$label := t "按名称筛选"}}{{if eq .View "library"}}{{$label = t "筛选已加载的目录项"}}{{else if eq .View "trash"}}{{$label = t "按名称或原路径筛选已加载项"}}{{else if eq .View "accounts"}}{{$label = t "按用户名筛选"}}{{end}}
-    <label class="page-filter" hidden>{{template "icon" "search"}}<input type="search" id="list-filter" aria-label="{{$label}}" placeholder="{{$label}}" autocomplete="off"{{if eq .View "trash"}} value="{{.Data.Filter}}" maxlength="512"{{end}}></label>
+    {{$label := t "按名称筛选"}}{{if eq .View "library"}}{{$label = t "在此资料库搜索文件名"}}{{else if eq .View "trash"}}{{$label = t "按名称或原路径筛选已加载项"}}{{else if eq .View "accounts"}}{{$label = t "按用户名筛选"}}{{end}}
+    <label class="page-filter" hidden>{{template "icon" "search"}}<input type="search" id="{{if eq .View "library"}}file-search{{else}}list-filter{{end}}" aria-label="{{$label}}" placeholder="{{$label}}" autocomplete="off"{{if eq .View "trash"}} value="{{.Data.Filter}}" maxlength="512"{{end}}></label>
     {{end}}
     <details class="account-menu">
       <summary aria-label="{{t "账号菜单"}}" title="{{t "账号菜单"}}">{{template "account-avatar" .HasAvatar}}</summary>

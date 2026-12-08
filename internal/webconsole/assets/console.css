@@ -101,8 +101,8 @@ main.explorer { padding-block: 0 32px; }
 .files th:last-child { width: 11rem; }
 .trash-list th:not(:first-child) { width: clamp(9rem, 16vw, 12rem); }
 :is(.trash-list, .credential-list) .entry-link { justify-content: flex-start; border: 0; background: transparent; padding: 4px 0; text-align: left; }
-.trash-list .entry-link > span { min-width: 0; }
-.trash-origin { display: block; color: var(--quiet); font-size: 13px; font-weight: 400; }
+:is(.files, .trash-list) .entry-link > span { min-width: 0; }
+.entry-path, .trash-origin { display: block; color: var(--quiet); font-size: 13px; font-weight: 400; }
 .trash-list .action-list { width: 10rem; }
 .trash-batch-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .trash-batch-tools label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }

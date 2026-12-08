@@ -20,12 +20,12 @@ function enableViewer(viewer, body) {
   const next = viewer.querySelector('.viewer-next');
   let links = [], index, opener, request;
 
-  document.querySelector('.files').addEventListener('click', event => {
+  document.querySelector('.file-workspace').addEventListener('click', event => {
     const link = event.target.closest('.open-preview');
     if (!link || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     opener = link;
-    links = [...document.querySelectorAll('.files tr:not([hidden]) .open-preview')];
+    links = [...link.closest('.files').querySelectorAll('.open-preview')];
     history.pushState({fileViewer: true}, '', link.href);
     show(links.indexOf(link));
   });
