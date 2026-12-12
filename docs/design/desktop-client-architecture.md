@@ -1,6 +1,6 @@
 # Filecloud 桌面客户端技术方案 · 首版
 
-**状态：已进入开发预览，正式发布验收未完成。** [构建与验证](../../desktop/README.md)。 基线 `eb3902c`，2026-11-22。需求编号 D1–D7、验收 A1–A6 见 [PRD](desktop-client-prd.md)。本文记录首版架构；当前界面与恢复交互见[新版桌面设计稿](desktop-mockups/filecloud-desktop-design.pdf)和[实现说明](../../desktop/README.md)，[三端官方资料](../research/desktop-platform-design.md)说明系统差异。
+**状态：已进入开发预览，正式发布验收未完成。** [构建与验证](../../desktop/README.md)。 基线 `eb3902c`，2026-11-22。需求编号 D1–D7、验收 A1–A6 见 [PRD](desktop-client-prd.md)。本文记录首版架构；当前界面与恢复交互见[新版桌面设计稿](desktop-mockups/filecloud-desktop-design.pdf)和[实现说明](../../desktop/README.md)，[三端官方资料](../research/2026-11-22-desktop-platform-design.md)说明系统差异。
 
 ## 1. 决策：窗口不是同步引擎
 
@@ -71,7 +71,7 @@ flowchart LR
 
 ## 5. 原生交付与验证
 
-锁定 [Wails v3.1.0 稳定标签](https://github.com/wailsapp/wails/releases/tag/v3.1.0)，常规后端；桌面 CLI、Go module 和前端 runtime 同步锁定版本。三端差异集中在唤起、凭据、通知、选择/打开目录和打包。优先使用 Wails 的原生能力，设计参考不是要求另写三套 GTK/WinUI/AppKit 界面。版本选择依据见[Wails 调研](../research/wails-desktop.md)。
+锁定 [Wails v3.1.0 稳定标签](https://github.com/wailsapp/wails/releases/tag/v3.1.0)，常规后端；桌面 CLI、Go module 和前端 runtime 同步锁定版本。三端差异集中在唤起、凭据、通知、选择/打开目录和打包。优先使用 Wails 的原生能力，设计参考不是要求另写三套 GTK/WinUI/AppKit 界面。版本选择依据见[Wails 调研](../research/2026-11-22-wails-desktop.md)。
 
 | 桌面首发目标（拟） | 安装/验收重点 |
 |---|---|

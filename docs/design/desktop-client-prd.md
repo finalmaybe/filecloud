@@ -1,6 +1,6 @@
 # Filecloud 桌面客户端 PRD · 首版
 
-**状态：已进入开发预览，正式发布验收未完成。** [实现与试用](../../desktop/README.md)。 基线：`eb3902c`（2026-11-22），此文保留首版范围；当前界面与交互以[桌面设计稿](desktop-mockups/filecloud-desktop-design.pdf)为准。配套：[技术方案](desktop-client-architecture.md) · [三端设计资料与取舍](../research/desktop-platform-design.md)。本文描述拟交付产品，正式排期按仓库 GitHub Issues 流程推进。
+**状态：已进入开发预览，正式发布验收未完成。** [实现与试用](../../desktop/README.md)。 基线：`eb3902c`（2026-11-22），此文保留首版范围；当前界面与交互以[桌面设计稿](desktop-mockups/filecloud-desktop-design.pdf)为准。配套：[技术方案](desktop-client-architecture.md) · [三端设计资料与取舍](../research/2026-11-22-desktop-platform-design.md)。本文描述拟交付产品，正式排期按仓库 GitHub Issues 流程推进。
 
 ## 1. 给谁用，解决什么问题
 
@@ -35,7 +35,7 @@
 - **Linux：** 标题栏保留少量操作，资料库列表与详情并排；无 GNOME 托盘扩展时仍可从应用菜单重开，不能把「退出」藏在托盘里。
 - **Windows：** 保留系统标题栏、缩放和贴靠；侧栏收起仍可访问三个入口，长路径可查看完整值。系统通知区域与开始菜单能回到同一实例。
 - **macOS：** 关闭最后一个窗口不等于退出 App；Dock 重开原窗口。核对面板附属于发起窗口，保留资料库上下文；⌘W、⌘Q 和 Esc 按各自语义处理。
-- **三端共同：** 普通操作采用品牌蓝，警示用图标加文字，破坏性操作独立命名。Tab 能走通绑定和核对；打开面板不把删除设为默认动作，取消后焦点回到「查看影响」。状态变化可由读屏读出；200% 缩放下数量、后果和两个按钮均可访问。规范来源与实机检查见[调研矩阵](../research/desktop-platform-design.md)。
+- **三端共同：** 普通操作采用品牌蓝，警示用图标加文字，破坏性操作独立命名。Tab 能走通绑定和核对；打开面板不把删除设为默认动作，取消后焦点回到「查看影响」。状态变化可由读屏读出；200% 缩放下数量、后果和两个按钮均可访问。规范来源与实机检查见[调研矩阵](../research/2026-11-22-desktop-platform-design.md)。
 
 ## 5. 什么算交付成功
 

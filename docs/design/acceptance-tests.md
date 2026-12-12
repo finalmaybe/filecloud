@@ -185,11 +185,11 @@ go test ./internal/clientapp -run '^TestCrossPlatformAcceptanceMatrix$' -count=1
 
 macOS 门禁在仓库所在挂载创建专用根，通过 held worktree fd 的 `fstatfs` 确认 `Fstypename=apfs` 与 `MNT_LOCAL`，再通过 `fgetattrlist(ATTR_VOL_CAPABILITIES)` 要求 `VOL_CAP_INT_RENAME_EXCL` 和 `VOL_CAP_INT_FLOCK` 同时 valid/supported。无法确认、网络卷或缺失能力时直接失败。随后复用完整公共 required-pass 清单、全仓 `go test -json ./...`、故障注入点和结构化 Oracle。
 
-APFS 的公共 `filesystem-primitives` 证明实测 no-follow、文件身份、`RENAME_EXCL` 与 hard link 不覆盖、卷的大小写 lookup 模式、同目录 rename、目录 fd 同步、独立进程排他锁和旧 fd 行为。旧 fd 在 pathname 被 checkout 替换后仍写入旧 inode，活动路径不受影响；若旧 inode 已无目录项，最后一个 fd 关闭后该延迟写可能消失，因此该行为属于明确警告边界，不是第一阶段绝对无损保证。详细 spike 与来源见 [macOS/APFS 文件系统原语 spike](../research/macos-apfs-primitives.md)。APFS 门禁证明进程崩溃恢复，不证明物理断电、控制器缓存或硬件故障下的持久性。
+APFS 的公共 `filesystem-primitives` 证明实测 no-follow、文件身份、`RENAME_EXCL` 与 hard link 不覆盖、卷的大小写 lookup 模式、同目录 rename、目录 fd 同步、独立进程排他锁和旧 fd 行为。旧 fd 在 pathname 被 checkout 替换后仍写入旧 inode，活动路径不受影响；若旧 inode 已无目录项，最后一个 fd 关闭后该延迟写可能消失，因此该行为属于明确警告边界，不是第一阶段绝对无损保证。详细 spike 与来源见 [macOS/APFS 文件系统原语 spike](../research/2026-08-13-macos-apfs-primitives.md)。APFS 门禁证明进程崩溃恢复，不证明物理断电、控制器缓存或硬件故障下的持久性。
 
 ## Windows/NTFS 平台边界
 
-绑定从已打开的目录句柄读取卷信息，只接受 `NTFS`、`DRIVE_FIXED` 和 reparse point、hard-link、persistent ACL、Unicode 能力齐全的卷；网络盘、映射盘及无法确认能力的卷直接拒绝。每个工作目录路径段必须由相对父句柄的 `NtCreateFile` 以 `OBJ_DONT_REPARSE` 和 `FILE_OPEN_REPARSE_POINT` 打开，禁止降级成全路径操作。门禁必须记录 no-follow、稳定文件 ID、no-replace rename、目录 flush、跨进程锁以及未共享 delete 的占用文件导致 rename 明确失败且源内容保留。详情和一手来源见 [Windows/NTFS 文件系统原语 spike](../research/windows-ntfs-primitives.md)。
+绑定从已打开的目录句柄读取卷信息，只接受 `NTFS`、`DRIVE_FIXED` 和 reparse point、hard-link、persistent ACL、Unicode 能力齐全的卷；网络盘、映射盘及无法确认能力的卷直接拒绝。每个工作目录路径段必须由相对父句柄的 `NtCreateFile` 以 `OBJ_DONT_REPARSE` 和 `FILE_OPEN_REPARSE_POINT` 打开，禁止降级成全路径操作。门禁必须记录 no-follow、稳定文件 ID、no-replace rename、目录 flush、跨进程锁以及未共享 delete 的占用文件导致 rename 明确失败且源内容保留。详情和一手来源见 [Windows/NTFS 文件系统原语 spike](../research/2026-08-14-windows-ntfs-primitives.md)。
 
 非 Windows 主机只能交叉编译该实现；实机 gate 的 skip 不能被解释为 NTFS 通过。Linux/ext4 与 macOS/APFS 同理。
 

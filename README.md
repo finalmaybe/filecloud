@@ -235,7 +235,7 @@ go test ./internal/clientapp -run '^TestCrossPlatformAcceptanceMatrix$' -count=1
 | [分发说明](./docs/distribution.md) | 平台归档、发布门禁和许可材料 |
 | [架构决策](./docs/adr/) | 已接受的协议、对象模型、合并和恢复决策 |
 
-背景调研见 [Seafile 同步调研](./docs/research/seafile-sync.md)、[macOS/APFS 文件系统原语](./docs/research/macos-apfs-primitives.md)和 [Windows/NTFS 文件系统原语](./docs/research/windows-ntfs-primitives.md)。
+背景调研见 [Seafile 同步调研](./docs/research/2026-08-09-seafile-sync.md)、[macOS/APFS 文件系统原语](./docs/research/2026-08-13-macos-apfs-primitives.md)和 [Windows/NTFS 文件系统原语](./docs/research/2026-08-14-windows-ntfs-primitives.md)。
 
 ## 版本与许可
 
