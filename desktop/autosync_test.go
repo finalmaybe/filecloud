@@ -4,9 +4,29 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 )
+
+func TestWatchChangeHintsAreBoundedAndConsumedOnce(t *testing.T) {
+	w := bindingWatch{worktree: t.TempDir()}
+	path := filepath.Join(w.worktree, "folder", "note")
+	w.noteChange(path)
+	w.noteChange(path)
+	if got := w.takeChanges(); len(got) != 1 || got[0] != "folder/note" {
+		t.Fatalf("change hints: %v", got)
+	}
+	if len(w.takeChanges()) != 0 {
+		t.Fatal("stale hints survived consumption")
+	}
+	for i := range 300 {
+		w.noteChange(filepath.Join(w.worktree, strconv.Itoa(i)))
+	}
+	if got := w.takeChanges(); len(got) != 1 || got[0] != "." {
+		t.Fatalf("overflow must force verification: %v", got)
+	}
+}
 
 func TestLocalWatchNestedAtomicSave(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())

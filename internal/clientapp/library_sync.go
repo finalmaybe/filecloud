@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -76,6 +77,7 @@ func syncRecoveryPromotionCASArgs(value syncRecoveryPromotion) []any {
 }
 
 var _errSyncCheckoutRolledBack = errors.New("sync checkout rolled back")
+var errStaleScanCache = errors.New("cached file changed before checkout")
 
 func syncLibrary(ctx context.Context, session *_lockedBoundWorktreeSession, options bindOptions,
 	status _publicationOutcome, stdout io.Writer) error {
@@ -386,9 +388,29 @@ func continueSyncCheckout(ctx context.Context, db *sql.DB, options bindOptions, 
 				return fmt.Errorf("prepare sync recovery: %w", err)
 			}
 		}
-		verified, err := scanSyncSnapshot(ctx, options, binding.SyncBaseRoot)
+		// Verify the bytes of every file this plan may move, independently of
+		// the stamps used to decide whether the local tree changed.
+		check := options
+		cache := options.scanConfig.verifiedFiles
+		if replacement == nil {
+			check.scanConfig.verifiedFiles = nil
+		} else if len(cache) != 0 {
+			check.scanConfig.verifiedFiles = maps.Clone(cache)
+			delete(check.scanConfig.verifiedFiles, replacement.old.path)
+		}
+		verified, err := scanSyncSnapshot(ctx, check, binding.SyncBaseRoot)
 		if err != nil || verified.root != binding.SyncBaseRoot {
-			return errors.Join(errors.New("local and remote libraries both changed; merge is not supported yet"), err, clearUnstartedCheckout(ctx, db, binding.Worktree))
+			if cleanupErr := clearUnstartedCheckout(ctx, db, binding.Worktree); cleanupErr != nil {
+				return errors.Join(err, cleanupErr)
+			}
+			if err == nil && local != nil {
+				for _, path := range verified.paths {
+					if cached, ok := cache[path.path]; ok && !cached.dirty && path.kind == "File" && cached.id != path.id {
+						return errStaleScanCache
+					}
+				}
+			}
+			return errors.Join(errors.New("local and remote libraries both changed; merge is not supported yet"), err)
 		}
 		// A replacement plan pins inode identities, which the snapshot root alone cannot verify.
 		if replacement != nil && (verified.needsCheckout || !slices.Equal(verified.paths, stable.paths)) {
@@ -3274,16 +3296,7 @@ func updateBindingAndIndex(ctx context.Context, tx *sql.Tx, binding clientBindin
 	if changed, err := result.RowsAffected(); err != nil || changed != 1 {
 		return errors.New("synchronization did not update one binding")
 	}
-	if _, err := tx.ExecContext(ctx, "DELETE FROM path_index WHERE worktree = ?", worktree); err != nil {
-		return err
-	}
-	if err := insertPathIndex(ctx, tx, worktree, paths); err != nil {
-		return err
-	}
-	_, err = tx.ExecContext(ctx, `DELETE FROM scan_file_cache WHERE worktree=? AND NOT EXISTS (
-		SELECT 1 FROM path_index i WHERE i.worktree=scan_file_cache.worktree AND i.path=scan_file_cache.path
-		AND i.type='File' AND i.actual_mtime<>'' AND i.size>=?)`, worktree, minCachedFileSize)
-	return err
+	return refreshPathIndex(ctx, tx, worktree, paths)
 }
 
 func insertPathIndex(ctx context.Context, tx *sql.Tx, worktree string, paths []checkoutPath) error {
@@ -3302,6 +3315,13 @@ func replacePathIndex(ctx context.Context, db *sql.DB, worktree string, paths []
 		return err
 	}
 	defer tx.Rollback()
+	if err := refreshPathIndex(ctx, tx, worktree, paths); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func refreshPathIndex(ctx context.Context, tx *sql.Tx, worktree string, paths []checkoutPath) error {
 	wanted := make(map[string]checkoutPath, len(paths))
 	for _, p := range paths {
 		wanted[p.path] = p
@@ -3332,11 +3352,16 @@ func replacePathIndex(ctx context.Context, db *sql.DB, worktree string, paths []
 		if _, err := tx.ExecContext(ctx, `DELETE FROM path_index WHERE worktree=? AND path=?`, worktree, path); err != nil {
 			return err
 		}
-	}
-	for _, p := range wanted {
-		if err := insertPathIndex(ctx, tx, worktree, []checkoutPath{p}); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM scan_file_cache WHERE worktree=? AND path=?`, worktree, path); err != nil {
 			return err
 		}
 	}
-	return tx.Commit()
+	for _, p := range paths {
+		if _, changed := wanted[p.path]; changed {
+			if err := insertPathIndex(ctx, tx, worktree, []checkoutPath{p}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

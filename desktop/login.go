@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/zalando/go-keyring"
 )
@@ -110,14 +111,7 @@ func (s *Workspace) finishLogin(server, username, device string, session desktop
 	if err := s.loadBindings(); err != nil {
 		warnings = append(warnings, "已登录，本地绑定暂时无法读取。请刷新资料库。")
 	} else {
-		for _, b := range s.bound {
-			if b.Phase != "bound" {
-				continue
-			}
-			if err := s.refreshBinding(b); err != nil {
-				warnings = append(warnings, b.Worktree+" 的绑定凭据未更新，请检查目录和连接后在资料库设置中重试。")
-			}
-		}
+		warnings = append(warnings, s.refreshLoginBindings()...)
 	}
 	s.publish()
 	if err := s.catalog(false); err != nil {
@@ -125,4 +119,37 @@ func (s *Workspace) finishLogin(server, username, device string, session desktop
 	}
 	s.notice = strings.Join(warnings, " ")
 	return nil
+}
+
+// finishLogin holds the workspace lock. Only the independent CLI calls run in
+// parallel; the scheduler starts after all results have been collected.
+func (s *Workspace) refreshLoginBindings() []string {
+	var pending []library
+	for _, b := range s.bound {
+		if b.Phase == "bound" {
+			pending = append(pending, b)
+		}
+	}
+	failed := make([]bool, len(pending))
+	var workers sync.WaitGroup
+	jobs := make(chan int)
+	for range min(4, len(pending)) {
+		workers.Go(func() {
+			for i := range jobs {
+				failed[i] = s.requestBindingRefresh(pending[i]) != nil
+			}
+		})
+	}
+	for i := range pending {
+		jobs <- i
+	}
+	close(jobs)
+	workers.Wait()
+	var warnings []string
+	for i, b := range pending {
+		if failed[i] {
+			warnings = append(warnings, b.Worktree+" 的绑定凭据未更新，请检查目录和连接后在资料库设置中重试。")
+		}
+	}
+	return warnings
 }

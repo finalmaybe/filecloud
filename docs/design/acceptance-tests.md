@@ -73,6 +73,9 @@ mtime 固定向量覆盖同 FileId 取规范 UTC 最大值、DirectoryId 仅复�
 ## 扫描竞态
 
 - 文件读取中改写、truncate、替换 inode、保留 mtime 的同大小改写：可观察变化必须导致重试或整轮失败。
+- Linux/ext4 保持同一份可写 `mmap`，连续改写同一页，每次写完即同步：另一台设备每轮都要读到新字节。
+- 模拟本地文件与旧缓存时间戳一致但内容已变，另一端同时发布同文件修改：单文件替换和整树落盘都要保留两个版本，原路径为远端版本，本地改动进入冲突副本。
+- 本机缓存清理遇到待办时推迟；另一连接在清理计划生成后登记了新落盘任务时停止删除。之后清理只移除失去引用的对象。
 - 同一目录在枚举期间创建、删除和 rename：两次规范枚举不一致时整轮失败。
 - 第一个文件完成读取后、全树扫描结束前再修改它：最终验证遍历必须发现变化并丢弃整轮。
 - 已跟踪文件变为 symlink/reparse point，或目录变得不可读：不得发布为删除。
@@ -132,7 +135,7 @@ NFS、SMB、FAT/exFAT 和网络映射盘必须拒绝绑定，除非后续 ADR �
 
 1B 必须分别在 Linux/ext4、macOS/APFS 和 Windows/NTFS 的本地 checkout 中显式运行。三平台使用同一测试名、场景清单和证明 schema；普通 `go test ./...` 中跳过重型矩阵或交叉编译不构成通过。
 
-Linux 全量矩阵包含 PostgreSQL 专项测试。先按 [PostgreSQL 16 验收环境](../../.github/workflows/postgres.yml)准备隔离实例，设置 `FILECLOUD_TEST_POSTGRES_SOCKET`、`FILECLOUD_TEST_POSTGRES_TCP` 和测试密码环境变量；缺少环境时专项测试的跳过会使矩阵失败。矩阵中共用测试环境的普通用例使用 SQLite，`TestPostgres` 专项使用隔离实例；跨后端通用场景另由 `scripts/acceptance-postgres.sh` 在 PostgreSQL 上复验。
+1B 在各平台用 SQLite 运行文件系统与同步测试，不需要 PostgreSQL。`TestPostgres` 前缀保留给独立的 [PostgreSQL 16 门禁](../../.github/workflows/postgres.yml)；1B 在选择用例时排除该组，原有具名跳过检查仍然生效。`scripts/acceptance-postgres.sh` 在隔离实例上运行整个 `TestPostgres` 组，再复验跨后端通用场景。正式发布仍要求 1B、1C、PostgreSQL 三项都通过。
 
 ```bash
 export GOTOOLCHAIN=go1.27.4
@@ -147,7 +150,7 @@ $env:FILECLOUD_RUN_1B=1
 go test ./internal/clientapp -run '^TestCrossPlatformAcceptanceMatrix$' -count=1 -timeout=30m -v
 ```
 
-三平台都在仓库所在卷创建专用测试根。Linux 通过 held worktree fd、`statfs` 和 `/proc/self/mountinfo` 的设备号及最深挂载点共同确认 fstype 精确为 `ext4`；无法确认、ext2、ext3 或其他文件系统直接失败。随后在该根下执行完整 `go test -json ./...`，Linux/ext4 与 macOS/APFS 的内层 suite 超时为 20 分钟，Windows/NTFS 为 28 分钟；Windows 预算按完整矩阵约 26 分钟的实测时长单独设置，并在外层 30 分钟门禁内保留约 2 分钟用于启动、事件校验和清理。任何测试失败或白名单之外的具名 skip 都使门禁失败。允许跳过的测试按包名和测试名精确匹配，包括子进程 helper、内层矩阵入口、由 1C 单独运行的性能测试，以及大小写不敏感 APFS/NTFS 上由同次文件系统原语证明补位的指定场景。无测试文件包的 package-level skip 没有测试名，不属于场景 skip。关键场景清单还必须逐项产生 pass，因此测试被删除、重命名或环境不满足时不能空匹配通过。工作目录和崩溃测试数据目录都位于本次门禁已验证的文件系统上。
+三平台都在仓库所在卷创建专用测试根。Linux 通过 held worktree fd、`statfs` 和 `/proc/self/mountinfo` 的设备号及最深挂载点共同确认 fstype 精确为 `ext4`；无法确认、ext2、ext3 或其他文件系统直接失败。随后在该根下执行 `go test -json ./... -skip=^TestPostgres`，Linux/ext4 与 macOS/APFS 的内层 suite 超时为 20 分钟，Windows/NTFS 为 28 分钟；Windows 预算按完整矩阵约 26 分钟的实测时长单独设置，并在外层 30 分钟门禁内保留约 2 分钟用于启动、事件校验和清理。任何测试失败或白名单之外的具名 skip 都使门禁失败。允许跳过的测试按包名和测试名精确匹配，包括子进程 helper、内层矩阵入口、由 1C 单独运行的性能测试，以及大小写不敏感 APFS/NTFS 上由同次文件系统原语证明补位的指定场景。无测试文件包的 package-level skip 没有测试名，不属于场景 skip。关键场景清单还必须逐项产生 pass，因此测试被删除、重命名或环境不满足时不能空匹配通过。工作目录和崩溃测试数据目录都位于本次门禁已验证的文件系统上。
 
 2026-08-15 的验收记录：Linux 7.1.8-zen1-3-zen（x86_64）、Go 1.26.5、本地 ext4；完整统一门禁、required-pass 与 112 条结构化证明全部通过，固定收敛 Root 为 `746abb68bf9a6fb9cc2251b96be467622a28dd8a7d6686c73a5f0db97a703599`，Head 为 `6b604c48ae82f9a829370976c3f08ce34dee7ea01a1791a336b3363175fcee53`。
 

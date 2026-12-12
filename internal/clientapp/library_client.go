@@ -250,7 +250,7 @@ func runLibraryCommand(ctx context.Context, args, prefix []string, stdin io.Read
 	case "undo-deletion":
 		return runUndoDeletion(ctx, leafArgs, stdout, stderr, config)
 	case "sync":
-		return runLibrarySync(ctx, leafArgs, stdout, stderr, config)
+		return runLibrarySync(ctx, leafArgs, stdin, stdout, stderr, config)
 	case "watch":
 		return runLibraryWatch(ctx, leafArgs, stdout, stderr, config)
 	case "restore":
@@ -587,8 +587,23 @@ type clientObjectReference struct {
 }
 
 func uploadSnapshot(ctx context.Context, options bindOptions, snapshot worktreeSnapshot) error {
+	return uploadSnapshotChanges(ctx, options, snapshot, nil)
+}
+
+func uploadSnapshotChanges(ctx context.Context, options bindOptions, snapshot worktreeSnapshot, baseline scanFileCache) error {
 	references := make([]clientObjectReference, 0, len(snapshot.blocks)+len(snapshot.objects))
 	seen := make(map[string]bool, cap(references))
+	// Only verified, materialized files of the current Head are already reachable.
+	// Merges and interrupted publications still negotiate their full object set.
+	for _, f := range baseline {
+		if f.dirty || f.blocks == nil {
+			continue
+		}
+		seen["files\x00"+f.id] = true
+		for _, block := range f.blocks {
+			seen["blocks\x00"+block] = true
+		}
+	}
 	add := func(kind, id string) {
 		key := kind + "\x00" + id
 		if !seen[key] {
@@ -612,13 +627,9 @@ func uploadSnapshot(ctx context.Context, options bindOptions, snapshot worktreeS
 	if err != nil {
 		return err
 	}
-	ids := make([]string, 0, len(snapshot.blocks))
-	for id := range snapshot.blocks {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	for _, id := range ids {
-		if !missing["blocks\x00"+id] {
+	for _, ref := range references {
+		id := ref.ObjectID
+		if ref.ObjectType != "Block" || !missing["blocks\x00"+id] {
 			continue
 		}
 		data, err := options.worktreeRoot.readBlock(snapshot.blocks[id], id)
@@ -953,7 +964,7 @@ func runLibraryWatch(ctx context.Context, args []string, stdout, stderr io.Write
 			return err
 		}
 		config.ignoreRules = rules
-		err = runLibrarySync(roundCtx, syncArgs, stdout, stderr, config)
+		err = runLibrarySync(roundCtx, syncArgs, nil, stdout, stderr, config)
 		stopRound()
 		if err != nil {
 			if ctx.Err() != nil && errors.Is(err, context.Canceled) {
@@ -980,11 +991,12 @@ func runLibraryWatch(ctx context.Context, args []string, stdout, stderr io.Write
 	}
 }
 
-func runLibrarySync(ctx context.Context, args []string, stdout, stderr io.Writer, config libraryClientConfig) (retErr error) {
+func runLibrarySync(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, config libraryClientConfig) (retErr error) {
 	flags := cliconfig.NewFlagSet("library sync", stderr)
 	clientDir := flags.String("client-dir", "", "Filecloud client state directory")
 	worktree := flags.String("worktree", "", "Worktree directory")
 	output := flags.String("output", "text", "text or jsonl")
+	hasHints := flags.Bool("changed-paths-stdin", false, "Read changed relative paths from the desktop watcher as JSON")
 	reportCopies := flags.Bool("conflict-paths", false, "Include relative conflict-copy paths in local JSONL output")
 	reportFileChanges := flags.Bool("file-changes", false, "Include relative file changes in local JSONL output")
 	confirmDelete := flags.String("confirm-delete", "", "Confirm a protected deletion candidate")
@@ -1053,12 +1065,33 @@ func runLibrarySync(ctx context.Context, args []string, stdout, stderr io.Writer
 		if err != nil {
 			return fmt.Errorf("load scan cache: %w", err)
 		}
+		if *hasHints {
+			var changed []string
+			if stdin == nil || json.NewDecoder(io.LimitReader(stdin, 2<<20)).Decode(&changed) != nil {
+				return errors.New("invalid change hints")
+			}
+			options.scanConfig.verifiedFiles.invalidate(changed)
+		}
 	}
-	if err := syncLibrary(ctx, session, options, status, stdout); err != nil {
+	err = syncLibrary(ctx, session, options, status, stdout)
+	if err == errStaleScanCache || errors.Is(err, errFileReplacementSourceChanged) {
+		if _, dropErr := db.ExecContext(ctx, `DELETE FROM scan_file_cache WHERE worktree=?`, binding.Worktree); dropErr != nil {
+			return errors.Join(err, dropErr)
+		}
+		if err == errStaleScanCache {
+			// Only an unstarted checkout can be replanned without user intervention.
+			clear(options.scanConfig.verifiedFiles)
+			err = syncLibrary(ctx, session, options, status, stdout)
+		}
+	}
+	if err != nil {
 		return err
 	}
 	if err := options.scanConfig.verifiedFiles.save(ctx, db, binding.Worktree); err != nil {
 		fmt.Fprintln(stderr, "warning: could not cache file verification; next sync will rescan")
+	}
+	if err := pruneObjectCache(ctx, db, options.clientDir, ""); err != nil {
+		fmt.Fprintln(stderr, "warning: could not clean unused object cache; will retry later")
 	}
 	return nil
 }
@@ -1282,8 +1315,8 @@ func runLibraryUnbind(ctx context.Context, args []string, stdout, stderr io.Writ
 		fmt.Fprintf(stderr, "warning: worktree unbound; release local claim: %v\n", err)
 	}
 	if bindingsChanged+intentsChanged+checkoutsChanged > 0 {
-		if err := pruneUnusedBlockCache(ctx, db, canonicalClientDir, canonicalWorktree); err != nil {
-			fmt.Fprintf(stderr, "warning: worktree unbound; clean unused block cache: %v\n", err)
+		if err := pruneObjectCache(ctx, db, canonicalClientDir, canonicalWorktree); err != nil {
+			fmt.Fprintf(stderr, "warning: worktree unbound; clean unused object cache: %v\n", err)
 		}
 		_, err = fmt.Fprintf(stdout, "library unbound: %s\n", canonicalWorktree)
 	} else {

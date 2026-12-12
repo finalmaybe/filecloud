@@ -239,7 +239,11 @@ func (r _syncPublicationRound) upload(ctx context.Context, snapshot worktreeSnap
 
 func (r _syncPublicationRound) uploadPrepared(ctx context.Context, snapshot worktreeSnapshot, pending _syncPublicationState,
 	directories []scannedObject) (_publicationOutcome, error) {
-	if err := uploadSnapshot(ctx, r.options, snapshot); err != nil {
+	var baseline scanFileCache
+	if pending.ExpectedHead == r.binding.SyncBase && pending.CandidateCommit == pending.CapturedCommit {
+		baseline = r.options.scanConfig.verifiedFiles
+	}
+	if err := uploadSnapshotChanges(ctx, r.options, snapshot, baseline); err != nil {
 		return _publicationOutcome{}, err
 	}
 	if err := uploadMissingSyncCommit(ctx, r.options, pending.CapturedCommit, pending.CapturedData); err != nil {

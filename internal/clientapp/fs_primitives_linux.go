@@ -26,6 +26,20 @@ func openActionParent(root *openedWorktree, relative string) (int, error) {
 	return fd, err
 }
 
+const verifyCachedBytes = false
+
+// On ext4 repeated stores to a writable mmap can share one ctime while the
+// page is dirty. Finish writeback before hashing so the next store must fault.
+// We need clean pages, not a journal commit for each file in the worktree.
+func prepareScanVerification(file *os.File) error {
+	const flags = unix.SYNC_FILE_RANGE_WAIT_BEFORE | unix.SYNC_FILE_RANGE_WRITE | unix.SYNC_FILE_RANGE_WAIT_AFTER
+	err := unix.SyncFileRange(int(file.Fd()), 0, 0, flags)
+	if err == unix.ENOSYS || err == unix.EOPNOTSUPP || err == unix.EPERM {
+		return file.Sync()
+	}
+	return err
+}
+
 // NO_XDEV also catches a bind mount of another directory on the same device.
 func openScanChild(parent int, name string, directory bool) (int, error) {
 	flags := unix.O_RDONLY | unix.O_NOFOLLOW | unix.O_CLOEXEC | unix.O_NONBLOCK

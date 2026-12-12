@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -24,6 +25,8 @@ type bindingWatch struct {
 	lastUnchanged           time.Time // scheduler only
 	localReady, remoteReady atomic.Bool
 	localAt                 atomic.Int64
+	hintsMu                 sync.Mutex
+	hints                   map[string]bool
 	remoteHead              atomic.Pointer[string]
 }
 
@@ -113,10 +116,37 @@ func (w *bindingWatch) watchLocal(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-events:
-			w.localAt.Store(time.Now().UnixMilli())
+		case event := <-events:
+			w.noteChange(event.Path())
 		}
 	}
+}
+
+func (w *bindingWatch) noteChange(path string) {
+	name, err := filepath.Rel(w.worktree, path)
+	w.hintsMu.Lock()
+	defer w.hintsMu.Unlock()
+	if err != nil || !filepath.IsLocal(name) || len(name) > 1024 || len(w.hints) >= 256 || name == "." {
+		w.hints = map[string]bool{".": true}
+	} else if !w.hints["."] {
+		if w.hints == nil {
+			w.hints = make(map[string]bool)
+		}
+		w.hints[filepath.ToSlash(name)] = true
+	}
+	w.localAt.Store(time.Now().UnixMilli())
+}
+
+func (w *bindingWatch) takeChanges() []string {
+	w.hintsMu.Lock()
+	defer w.hintsMu.Unlock()
+	paths := make([]string, 0, len(w.hints))
+	for path := range w.hints {
+		paths = append(paths, path)
+	}
+	clear(w.hints)
+	w.localAt.Store(0)
+	return paths
 }
 
 func (w *bindingWatch) watchRemote(ctx context.Context, server, id, after string) {

@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -77,6 +78,21 @@ func TestVerifiedBlocksWithSamePrefixStayWarm(t *testing.T) {
 	}
 }
 
+func TestBlockVerificationWorkingSetAndEviction(t *testing.T) {
+	var cache blockVerificationCache
+	for i := range maxVerifiedBlocks {
+		cache.remember(strconv.Itoa(i), verifiedBlock{id: "old"})
+	}
+	cache.remember("1", verifiedBlock{id: "new"})
+	if len(cache.entries) != maxVerifiedBlocks || cache.entries["0"].id != "old" || cache.entries["1"].id != "new" {
+		t.Fatal("updating an existing stamp discarded an unrelated block")
+	}
+	cache.remember("another", verifiedBlock{id: "next"})
+	if _, ok := cache.entries["0"]; ok || len(cache.entries) != maxVerifiedBlocks || cache.entries["another"].id != "next" {
+		t.Fatal("expected bounded eviction of the oldest entry")
+	}
+}
+
 func BenchmarkBlockVerification(b *testing.B) {
 	data := make([]byte, object.MaxBlockSize)
 	id := object.ID(data)
@@ -94,7 +110,8 @@ func BenchmarkBlockVerification(b *testing.B) {
 			var cache blockVerificationCache
 			for b.Loop() {
 				if mode == "cold" {
-					cache.slots = [4096]verifiedBlock{}
+					clear(cache.entries)
+					cache.order = cache.order[:0]
 				}
 				if _, err := f.Seek(0, io.SeekStart); err != nil {
 					b.Fatal(err)

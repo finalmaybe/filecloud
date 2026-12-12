@@ -378,8 +378,22 @@ func (session *scanSession) scanRegularFile(file *os.File, path string) (string,
 		var stamp string
 		if session.config.verifiedFiles != nil {
 			stamp = scanStamp(before)
-			if cached, blocks, ok := session.config.verifiedFiles.lookup(path, stamp, before.size); ok {
-				return session.recordFile(path, before, cached.id, cached.data, blocks, attempt)
+			if cached, ok := session.config.verifiedFiles.lookup(path, stamp, before.size); ok {
+				if !verifyCachedBytes {
+					return session.recordFile(path, before, cached.id, cached.data, cached.blocks, attempt)
+				}
+				actual, err := session.readFileBlocks(file)
+				if err != nil {
+					return "", err
+				}
+				if equalStrings(cached.blocks, actual) {
+					return session.recordFile(path, before, cached.id, cached.data, cached.blocks, attempt)
+				}
+			}
+			if stamp != "" {
+				if err := prepareScanVerification(file); err != nil {
+					return "", fmt.Errorf("prepare file verification %q: %w", path, err)
+				}
 			}
 		}
 		first, err := session.readFileBlocks(file)
@@ -410,7 +424,7 @@ func (session *scanSession) scanRegularFile(file *os.File, path string) (string,
 				return "", err
 			}
 			if stamp != "" {
-				session.config.verifiedFiles[path] = verifiedScanFile{stamp: stamp, id: id, data: data, dirty: true}
+				session.config.verifiedFiles[path] = verifiedScanFile{stamp: stamp, id: id, data: data, blocks: second, dirty: true}
 			}
 			return session.recordFile(path, after, id, data, second, attempt)
 		}

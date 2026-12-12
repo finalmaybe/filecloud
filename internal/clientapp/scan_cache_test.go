@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -85,6 +86,89 @@ func TestSyncReusesOnlyVerifiedUnchangedFiles(t *testing.T) {
 		t.Fatal("same-size change with restored mtime did not reach the other device", err)
 	}
 	assertTestConverged(t, env, dir, tree)
+}
+
+func TestSyncRechecksOnlyHintedSubtree(t *testing.T) {
+	_, dir, tree, _, _ := newEmptySyncPair(t)
+	for _, path := range []string{"docs/note", "docset/note"} {
+		writeLibraryIgnoreFile(t, filepath.Join(tree, path), "small file")
+	}
+	if err := syncTestWorktree(t, dir, tree); err != nil {
+		t.Fatal(err)
+	}
+	reads := map[string]int{}
+	err := runLibraryWithConfig(t.Context(), []string{"sync", "--client-dir", dir, "--worktree", tree, "--changed-paths-stdin"},
+		strings.NewReader(`["docs"]`), io.Discard, io.Discard, libraryClientConfig{
+			checkFilesystem: func(*os.File) error { return nil },
+			scanFault: func(event scanFault) error {
+				if event.phase == "after-file-read-1" {
+					reads[event.path]++
+				}
+				return nil
+			},
+		})
+	if err != nil || len(reads) != 1 || reads["docs/note"] != 1 {
+		t.Fatalf("unexpected full reads: %v, %v", reads, err)
+	}
+}
+
+func TestStaleScanCacheReplansBeforeRemoteInstall(t *testing.T) {
+	for _, change := range []string{"replace", "replace and add"} {
+		t.Run(change, func(t *testing.T) {
+			env, a, tree, b, peer, _, _ := newSyncPair(t)
+			if err := syncTestWorktree(t, a, tree); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(tree, "base")
+			before, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeLibraryIgnoreFile(t, path, "mine")
+			if err := os.Chtimes(path, before.ModTime(), before.ModTime()); err != nil {
+				t.Fatal(err)
+			}
+			writeLibraryIgnoreFile(t, filepath.Join(peer, "base"), "peer")
+			if change == "replace and add" {
+				writeLibraryIgnoreFile(t, filepath.Join(peer, "extra"), "extra")
+			}
+			if err := syncTestWorktree(t, b, peer); err != nil {
+				t.Fatal(err)
+			}
+			// Simulate a stale cached FileId whose stamp still matches the file.
+			f, err := os.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			state, err := stateOf(f)
+			f.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			db, err := openClientDB(filepath.Join(a, _clientDatabaseName), false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := db.Exec(`UPDATE scan_file_cache SET stamp=? WHERE path='base'`, scanStamp(state))
+			db.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if count, err := result.RowsAffected(); err != nil || count != 1 {
+				t.Fatal("missing warm small file", err)
+			}
+			if err := syncTestWorktree(t, a, tree); err != nil {
+				t.Fatal(err)
+			}
+			assertTestConverged(t, env, a, tree)
+			checkLibraryIgnoreFile(t, path, "peer")
+			copies, err := filepath.Glob(filepath.Join(tree, "*Filecloud conflict*"))
+			if err != nil || len(copies) != 1 {
+				t.Fatalf("missing local conflict copy: %v %v", copies, err)
+			}
+			checkLibraryIgnoreFile(t, copies[0], "mine")
+		})
+	}
 }
 
 func TestSyncRechecksWarmFileBeforePublication(t *testing.T) {

@@ -597,12 +597,16 @@ func platformMatrixEnvironment() []string {
 		"FILECLOUD_RUN_1B_APFS=",
 		"FILECLOUD_RUN_1B_NTFS=",
 		"FILECLOUD_RUN_1C=",
+		"FILECLOUD_TEST_POSTGRES_SOCKET=",
+		"FILECLOUD_TEST_POSTGRES_TCP=",
 	}
 }
 
 func TestPlatformMatrixEnvironmentDisables1C(t *testing.T) {
-	if !slices.Contains(platformMatrixEnvironment(), "FILECLOUD_RUN_1C=") {
-		t.Fatal("platform matrix environment does not disable FILECLOUD_RUN_1C")
+	for _, name := range []string{"FILECLOUD_RUN_1C", "FILECLOUD_TEST_POSTGRES_SOCKET", "FILECLOUD_TEST_POSTGRES_TCP"} {
+		if !slices.Contains(platformMatrixEnvironment(), name+"=") {
+			t.Fatalf("platform matrix environment does not disable %s", name)
+		}
 	}
 }
 
@@ -665,7 +669,9 @@ func runPlatformMatrix(t *testing.T, filesystemRoot string, scenarios []platform
 	platform, filesystem string, environment []string,
 ) {
 	t.Helper()
-	command := exec.CommandContext(t.Context(), "go", "test", "-json", "./...", "-count=1", "-timeout="+platformMatrixTimeout(platform).String())
+	// The independent release job runs the TestPostgres suite on a real
+	// PostgreSQL server. Do not turn these into allowed skips in the matrix.
+	command := exec.CommandContext(t.Context(), "go", "test", "-json", "./...", "-skip=^TestPostgres", "-count=1", "-timeout="+platformMatrixTimeout(platform).String())
 	command.Dir = filepath.Join("..", "..")
 	command.Env = append(os.Environ(),
 		append([]string{

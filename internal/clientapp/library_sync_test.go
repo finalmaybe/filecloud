@@ -5800,7 +5800,7 @@ func TestPublicCheckoutRecoveryRejectsCorruptRootMtimeStateBeforeFSChanges(t *te
 			args := []string{"--client-dir", state.clientDir, "--worktree", state.worktree}
 			var runErr error
 			if test.command == "sync" {
-				runErr = runLibrarySync(t.Context(), args, io.Discard, io.Discard,
+				runErr = runLibrarySync(t.Context(), args, nil, io.Discard, io.Discard,
 					libraryClientConfig{checkFilesystem: func(*os.File) error { return nil }})
 			} else {
 				runErr = runLibraryUnbind(t.Context(), args, io.Discard, io.Discard,

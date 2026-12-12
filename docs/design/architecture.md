@@ -190,7 +190,9 @@ stateDiagram-v2
 - 任意目录无法读取、已跟踪路径无法访问或扫描结果不完整时，整轮失败且不得构造/发布候选提交。
 - 按平台使用 no-follow 语义打开路径，拒绝符号链接和 reparse point；所有读取和前后检查都针对同一已打开句柄执行 `fstat`，并比较平台 change-time/generation（若可用）。
 - 首次扫描或不能复用时，文件在稳定元数据下连续读取两次并计算 SHA-256；两次摘要或前后身份/大小/mtime/change token 不同则重试，耗尽后整轮失败。目录通过父目录句柄枚举两次并比较规范化 `(Name, Type, Identity)` 集合；不一致则整轮失败。
-- 普通同步中，至少 64 KiB 且有 inode 和 ctime 的文件可在本轮复用双读结果。跨轮只加载最近 10 分钟内、与已在本机落盘的索引路径对应的结果。每次复用都重新打开文件，比对设备、inode、模式、链接数、大小、完整精度 mtime 和 ctime，按预期 FileId 校验文件对象及大小。命中不续期，超时或不匹配则重新双读。待办续跑、确认及安全恢复不加载此缓存。
+- 普通同步中，非空文件有 inode 和 ctime 时可缓存双读结果。跨轮只加载最近 10 分钟内、与已在本机落盘的索引路径对应的结果。每次复用都重新打开文件，比对设备、inode、模式、链接数、大小、完整精度 mtime 和 ctime，按预期 FileId 校验文件对象及大小。命中不续期，超时或不匹配则重新双读。待办续跑、确认及安全恢复不加载此缓存。
+- Linux/ext4 上，内存映射可以连续写同一脏页而不再更新 ctime。建立校验记录前通过 `sync_file_range` 等待文件脏页写回，让下一次映射写入重新触发写缺页。系统不支持时退回 `fsync`。这里只为核验而写回，落盘和崩溃恢复所需的持久化操作保持不变。旧格式的校验记录不再命中。其他平台命中时仍读文件比对块摘要。桌面将变动路径经标准输入交给本轮扫描，丢弃对应文件或子树的旧记录；变动过多时整轮重验。
+- 安装远端版本前，按本次实际替换范围重新读取本地文件。若发现之前命中的内容与实际字节不同，在任何工作目录操作之前撤销未开始的落盘计划、清理旧记录，从原同步基线重新规划一次。已登记文件操作仍按原 journal 恢复。
 - 全树生成后、构造 Commit 前执行最终验证遍历：重新读取每个已扫描路径的身份、大小、mtime/change token，并重新枚举目录集合；任一项与扫描记录不同则丢弃整轮结果。这样可发现某文件扫描完成后、整轮结束前发生的正常修改。
 - 上述算法能发现可观察的正常并发修改，但无法证明对刻意恢复元数据、绕过平台 change token 的不配合写入进程获得一致快照。第一阶段要求同步期间应用正常关闭或保存文件；需要绝对快照时必须使用文件系统快照能力，后续单独设计。
 - 生成 File/Directory/Commit 后只把对象放入本地对象缓存，不立即改变 Sync Base。
@@ -199,7 +201,7 @@ stateDiagram-v2
 
 普通 Sync、watch 和安全恢复都通过 `internal/clientapp` 中的 `_publicationLifecycle.Advance` 发布候选。调用方传入持锁的绑定会话和请求，由生命周期读取待处理状态：已有 checkout 优先；否则按持久化的候选类型继续 Sync 或 Restore。交给 checkout 后，文件落盘仍由 checkout 负责。`pending_publications` 的运行时 SQL 集中在 `publication_persistence.go`；unbind 把自己的事务传入清理操作，使候选和绑定一起删除或一起回滚。
 
-客户端先在本地构造候选 Commit 及完整引用图并持久化 `PendingPublication{Base, ExpectedHead, ExpectedETag, Candidate, Captured, CandidateHistory}`；若命中删除保护，在精确确认前不上传任何对象。授权后才上传稳定扫描对象、Captured Commit、按 ID 排序去重的合成目录、按时间顺序的历史 Candidate Commit 和当前 Candidate Commit，最后以 `If-Match` 发布 Head。对象 PUT 天然幂等；批量检查只减少请求，不影响正确性。`CapturedCommit/CapturedRoot/CapturedData` 标识当前工作目录稳定扫描对应的本地提交、根和规范提交正文；普通发布中 Captured 等于 Candidate，递归合并中 Captured 是作为第二 parent 的本地提交，而 Candidate 是尚未 checkout 到工作目录的合并结果。`CandidateHistory` 按从旧到新的顺序保存连续 Head 冲突中被替换且尚未上传的 Candidate 规范正文；普通本地发布和第一次递归合并为空。连续 Head 冲突只替换 Candidate，始终保留 Captured 并把旧 Candidate 追加到历史。
+客户端先在本地构造候选 Commit 及完整引用图并持久化 `PendingPublication{Base, ExpectedHead, ExpectedETag, Candidate, Captured, CandidateHistory}`；若命中删除保护，在精确确认前不上传任何对象。授权后才上传稳定扫描对象、Captured Commit、按 ID 排序去重的合成目录、按时间顺序的历史 Candidate Commit 和当前 Candidate Commit，最后以 `If-Match` 发布 Head。对象 PUT 天然幂等。普通直接发布时，若同步基线仍是当前 Head，已从基线索引核验且未变化的文件对象及其内容块已被 Head 引用，可省去这部分上传查重请求。合并和中断续跑仍协商全部对象，服务端始终验证候选快照。`CapturedCommit/CapturedRoot/CapturedData` 标识当前工作目录稳定扫描对应的本地提交、根和规范提交正文；普通发布中 Captured 等于 Candidate，递归合并中 Captured 是作为第二 parent 的本地提交，而 Candidate 是尚未 checkout 到工作目录的合并结果。`CandidateHistory` 按从旧到新的顺序保存连续 Head 冲突中被替换且尚未上传的 Candidate 规范正文；普通本地发布和第一次递归合并为空。连续 Head 冲突只替换 Candidate，始终保留 Captured 并把旧 Candidate 追加到历史。
 
 恢复 pending publication 时先读取远端 Head，并重新扫描工作目录。未上传的递归候选从持久化 CapturedData 和稳定扫描对象开始，按 CandidateHistory 再到当前 Candidate 的顺序逐步重放；每一步只读取已发布的远端 first parent，并把前一步生成的本地根和合成目录直接提供给下一步，不依赖旧 Candidate 已上传。重建逐项核对 Candidate root、规范正文、parents 和相对三方 Base 树计算的删除统计；重验只执行 GET 和本地 SQLite 操作。若 Candidate 已成为 Head 或其可达祖先，且扫描仍等于 Captured：CandidateRoot 等于 CapturedRoot 时直接完成普通发布；根不同时，在一个事务中把绑定和索引推进到 Captured、建立指向已观察 Head 的 pending checkout 并精确删除 pending publication，随后由既有文件系统 journal checkout。若 CAS 后扫描已变化，同一事务只把绑定和索引推进到 Captured、清除 publication pending，不覆盖工作目录，并要求重跑同步。若远端仍等于 ExpectedHead，才允许在扫描等于 Captured 时重试 CAS；否则进入三方合并。Candidate 的第二 parent 链必须在 1024 个提交内无环地到达 Captured，Captured 再到达绑定 Sync Base；链上提交必须是同一所有者和本地 Device。
 
@@ -300,7 +302,9 @@ JCS 本身不做 Unicode 规范化，因此进入目录对象的名称必须已�
 
 全部已发布 Commit 及祖先仍是同步基线元数据（Commit、Directory、File）的 GC roots。内容块单独按当前快照、未过期快照和回收站记录及其随附版本取并集标记。GC 在删除前持久化已清理的快照边界，延长保留期不会复活已清理的内容。未发布上传残留也要经过安全宽限期才可删除。参见[保留设置与回收站](../operations/deployment-and-client.md#12-服务端维护)。`serve` 每日在线 GC 与离线命令共用标记、候选筛选和过期边界。在线任务一次只扫描一个 `(OwnerUserId, LibraryId)`；前台操作会取消同库扫描，删除时在每次 unlink 前核对取消状态。同库请求最多等正在进行的 unlink，不必等整批目录 fsync 或整库遍历。跨请求对象传输还留有空闲窗口，批量查重命中和重复 PUT 都保护对象宽限期。内容块查重在 5 分钟内合并时间戳更新，避免反复使校验缓存失效；在线和离线 GC 都将非临时内容块的最小回收年龄增加 5 分钟，保证最后一次查重后仍有完整宽限期。快照中的文件修改时间不变。手动离线命令仍需取得与 `serve` 互斥的数据目录独占锁。管理员使用 `filecloud-server gc --data-dir <path> --dry-run` 预览，再去掉 `--dry-run` 执行；默认宽限期为 24 小时，可用 `--grace-period` 显式延长。
 
-Head 发布验证当前 Root；合并提交还验证第二 parent 首次引入发布历史的子图，但不重复验证已经发布的祖先。发布时仍打开每个引用的内容块并核对大小；同一服务进程最多缓存 4,096 个已通过 SHA-256 校验的块，5 分钟失效。路径、设备、inode、大小、mtime、ctime 必须与上次校验一致，缺少可靠标识或缓存未命中时重新读盘计算摘要。离线完整性检查不使用此缓存。完整性检查独立于 GC，但同样是离线管理员命令并取得与 `serve` 互斥的数据目录独占锁；它遍历每个 Head 历史，重算元数据和 block 摘要并报告缺失/损坏，第一阶段不自动修复或改写 Head。
+Head 发布验证当前 Root；合并提交还验证第二 parent 首次引入发布历史的子图，但不重复验证已经发布的祖先。发布时仍打开每个引用的内容块并核对大小；同一服务进程按需保存至多 32,768 条已通过 SHA-256 校验的内容块记录，按插入顺序淘汰，5 分钟失效。仅缓存身份和校验状态，不保留块正文。路径、设备、inode、大小、mtime、ctime 必须与上次校验一致，缺少可靠标识或缓存未命中时重新读盘计算摘要。离线完整性检查不使用此缓存。完整性检查独立于 GC，但同样是离线管理员命令并取得与 `serve` 互斥的数据目录独占锁；它遍历每个 Head 历史，重算元数据和 block 摘要并报告缺失/损坏，第一阶段不自动修复或改写 Head。
+
+客户端在同步成功后至多每小时清理一次本机对象缓存，解绑后也会尝试。以该 `client.db` 中所有绑定、同步基线、路径索引及其文件对象引用的内容块为保留范围。存在待办或文件操作日志时推迟清理。扫描时不持有数据库写锁；删除前在同一连接的立即事务中核对 `PRAGMA data_version`，其他连接修改状态后本轮让出。只清理客户端缓存中的对象名，不进入工作目录。
 
 ## 后续客户端边界
 

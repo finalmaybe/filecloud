@@ -640,6 +640,36 @@ func TestDesktopTwoDevices(t *testing.T) {
 	if a.Snapshot().SignedIn || len(a.Snapshot().Libraries) != 0 {
 		t.Fatal("local data visible after logout")
 	}
+	t.Run("relogin refreshes multiple bindings independently", func(t *testing.T) {
+		s := makeDevice("many")
+		var ids []string
+		for i := range 6 {
+			name := fmt.Sprintf("multi-%d", i)
+			must(t, s.CreateLibrary(name, 0, 0))
+			for key, value := range s.data.Names {
+				if value == name {
+					ids = append(ids, key)
+				}
+			}
+			folder := filepath.Join(root, name)
+			must(t, os.Mkdir(folder, 0700))
+			s.pick = func() (string, error) { return folder, nil }
+			chosen, err := s.PickDirectory(ids[i])
+			must(t, err)
+			must(t, s.Bind(ids[i], chosen, false))
+		}
+		must(t, s.SetPaused(ids[1], true))
+		must(t, os.Rename(s.bound[ids[0]].Worktree, filepath.Join(root, "moved")))
+		must(t, s.query(nil, s.token, "logout", "--server", s.active.Server, "--token-stdin"))
+		_, err := s.StartLogin("http://"+addr, "desktop-test", pass, "many")
+		must(t, err)
+		if !strings.Contains(s.notice, "multi-0") || s.autoSyncEnabled(ids[1]) {
+			t.Fatal("expected one missing worktree and an unchanged pause")
+		}
+		for _, key := range ids[1:] {
+			must(t, s.RequestSync(key))
+		}
+	})
 }
 func must(t *testing.T, err error) {
 	t.Helper()

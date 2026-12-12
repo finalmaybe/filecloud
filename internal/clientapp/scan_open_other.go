@@ -2,7 +2,16 @@
 
 package clientapp
 
-import "github.com/mingming-cn/filecloud/internal/fscompat"
+import (
+	"os"
+
+	"github.com/mingming-cn/filecloud/internal/fscompat"
+)
+
+// A matching timestamp alone does not rule out a mapped write.
+const verifyCachedBytes = true
+
+func prepareScanVerification(*os.File) error { return nil }
 
 func openScanChild(parent int, name string, directory bool) (int, error) {
 	if directory {

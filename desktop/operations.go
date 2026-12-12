@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -77,9 +78,13 @@ func (s *Workspace) RetryBinding(id string) error {
 	return s.bind(id, c, s.data.Device)
 }
 
-func (s *Workspace) refreshBinding(b library) error {
+func (s *Workspace) requestBindingRefresh(b library) error {
 	args := append(s.bindArgs(b.LibraryId, b.Worktree, b.DeviceId), "--refresh-only")
-	if err := s.queryLibrary(b.LibraryId, nil, s.token, args...); err != nil {
+	return s.queryLibrary(b.LibraryId, nil, s.token, args...)
+}
+
+func (s *Workspace) refreshBinding(b library) error {
+	if err := s.requestBindingRefresh(b); err != nil {
 		return err
 	}
 	delete(s.due, b.LibraryId)
@@ -274,8 +279,9 @@ func (s *Workspace) syncOne(id, prefix string) error {
 		return errors.New("此资料库需要先核对待办。")
 	}
 	// Consume hints before the scan so edits arriving during sync survive this round.
+	var changes []string
 	if w := s.watches[id]; w != nil {
-		w.localAt.Store(0)
+		changes = w.takeChanges()
 		w.remoteHead.Store(nil)
 	}
 	s.running = id
@@ -286,7 +292,17 @@ func (s *Workspace) syncOne(id, prefix string) error {
 	if prefix != "" {
 		args = append(args, "--confirm-delete", prefix)
 	}
+	if len(changes) > 0 {
+		args = append(args, "--changed-paths-stdin")
+	}
 	cmd := s.cliCommand(id, args...)
+	if len(changes) > 0 {
+		data, err := json.Marshal(changes)
+		if err != nil {
+			return err
+		}
+		cmd.Stdin = bytes.NewReader(data)
+	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
