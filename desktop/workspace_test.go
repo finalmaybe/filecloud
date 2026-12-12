@@ -180,7 +180,18 @@ func TestDesktopTwoDevices(t *testing.T) {
 		}
 		v, err := a.ReviewDeletion(id)
 		must(t, err)
-		must(t, a.UndoDeletion(*v))
+		must(t, a.query(nil, a.token, "logout", "--server", a.active.Server, "--token-stdin"))
+		_, err = a.StartLogin("http://"+addr, "desktop-test", pass, "a")
+		must(t, err)
+		if a.autoSyncEnabled(id) || a.Snapshot().Libraries[0].Pending != "delete-confirmation" {
+			t.Fatal("re-login bypassed deletion confirmation")
+		}
+		reviewed, err := a.ReviewDeletion(id)
+		must(t, err)
+		if reviewed.Candidate != v.Candidate {
+			t.Fatal("re-login changed the deletion candidate")
+		}
+		must(t, a.UndoDeletion(*reviewed))
 		for _, dir := range []string{pa, pb} {
 			data, err := os.ReadFile(filepath.Join(dir, "0"))
 			must(t, err)

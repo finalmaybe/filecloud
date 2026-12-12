@@ -1,0 +1,112 @@
+package clientapp
+
+import (
+	"bytes"
+	"io"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/mingming-cn/filecloud/internal/object"
+)
+
+func TestSyncReusesOnlyVerifiedUnchangedFiles(t *testing.T) {
+	env, dir, tree, otherDir, otherTree := newEmptySyncPair(t)
+	// Start with an existing v29 binding and no verification records.
+	db, err := openClientDB(filepath.Join(dir, _clientDatabaseName), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`DROP TABLE scan_file_cache; DELETE FROM client_schema_migrations WHERE version=30`)
+	db.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(tree, "large")
+	data := make([]byte, object.MaxBlockSize+1)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	syncAndCountReads := func(want int) {
+		t.Helper()
+		reads := 0
+		err := runLibraryWithConfig(t.Context(), []string{"sync", "--client-dir", dir, "--worktree", tree},
+			nil, io.Discard, io.Discard, libraryClientConfig{
+				checkFilesystem: func(*os.File) error { return nil },
+				scanFault: func(event scanFault) error {
+					if event.path == "large" && (event.phase == "after-file-read-1" || event.phase == "after-file-read-2") {
+						reads++
+					}
+					return nil
+				},
+			})
+		if err != nil || reads != want {
+			t.Fatalf("large file reads=%d, want %d: %v", reads, want, err)
+		}
+	}
+	syncAndCountReads(2)
+	syncAndCountReads(0)
+	writeLibraryIgnoreFile(t, filepath.Join(tree, "note"), "new")
+	syncAndCountReads(0)
+	initial := readTestBinding(t, dir, tree)
+	for _, query := range []string{`UPDATE scan_file_cache SET file_data=x'00'`, `UPDATE scan_file_cache SET verified_at=0`} {
+		db, err := openClientDB(filepath.Join(dir, _clientDatabaseName), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = db.Exec(query)
+		db.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		syncAndCountReads(2)
+		syncAndCountReads(0)
+	}
+	if readTestBinding(t, dir, tree) != initial {
+		t.Fatal("cache rebuild published a change")
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data[len(data)-1] = 1
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, time.Now(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	syncAndCountReads(2)
+	if err := syncTestWorktree(t, otherDir, otherTree); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(otherTree, "large")); err != nil || !bytes.Equal(got, data) {
+		t.Fatal("same-size change with restored mtime did not reach the other device", err)
+	}
+	assertTestConverged(t, env, dir, tree)
+}
+
+func TestSyncRechecksWarmFileBeforePublication(t *testing.T) {
+	state := newImportedBinding(t)
+	path := filepath.Join(state.worktree, "large")
+	data := make([]byte, 128<<10)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := syncTestWorktree(t, state.clientDir, state.worktree); err != nil {
+		t.Fatal(err)
+	}
+	before := restoreTestHead(t, state)
+	writeLibraryIgnoreFile(t, filepath.Join(state.worktree, "local"), "changed")
+	changed := false
+	err := runLibraryWithConfig(t.Context(), []string{"sync", "--client-dir", state.clientDir, "--worktree", state.worktree}, nil, io.Discard, io.Discard,
+		libraryClientConfig{checkFilesystem: func(*os.File) error { return nil }, beforeHeadCAS: func() error {
+			changed = true
+			data[0] = 1
+			return os.WriteFile(path, data, 0600)
+		}})
+	if !changed || err == nil || restoreTestHead(t, state) != before {
+		t.Fatalf("published despite a concurrent change: %v", err)
+	}
+}

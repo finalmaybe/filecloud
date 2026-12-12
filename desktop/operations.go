@@ -68,7 +68,7 @@ func (s *Workspace) RetryBinding(id string) error {
 		return errSession
 	}
 	if b := s.bound[id]; b.Phase == "bound" {
-		return s.bind(id, choice{Worktree: b.Worktree}, b.DeviceId)
+		return s.refreshBinding(b)
 	}
 	c, ok := s.data.Intents[id]
 	if !ok {
@@ -76,6 +76,19 @@ func (s *Workspace) RetryBinding(id string) error {
 	}
 	return s.bind(id, c, s.data.Device)
 }
+
+func (s *Workspace) refreshBinding(b library) error {
+	args := append(s.bindArgs(b.LibraryId, b.Worktree, b.DeviceId), "--refresh-only")
+	if err := s.queryLibrary(b.LibraryId, nil, s.token, args...); err != nil {
+		return err
+	}
+	delete(s.due, b.LibraryId)
+	if s.problems[b.LibraryId] == "auth_required" {
+		delete(s.problems, b.LibraryId)
+	}
+	return nil
+}
+
 func (s *Workspace) bindArgs(id, path, device string) []string {
 	return []string{"library", "bind", "--server", s.active.Server, "--library-id", id, "--device-id", device, "--client-dir", s.clientDir(), "--worktree", path, "--token-stdin"}
 }

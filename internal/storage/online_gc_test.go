@@ -108,6 +108,43 @@ func TestOnlineGCDedupGraceSurvivesRestart(t *testing.T) {
 	}
 }
 
+func TestBlockDedupCoalescesTimestampWithoutShorteningGrace(t *testing.T) {
+	dir, old, _ := newGarbageCollectionFixture(t)
+	ctx := t.Context()
+	s, err := OpenForServe(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := object.ID(old["blocks"])
+	path := gcTestObjectPath(dir, _gcTestOwnerA, _gcTestLibrary, "blocks", id)
+	now := time.Now().Truncate(time.Second)
+	stamp := now.Add(-blockGraceRenewalInterval / 2)
+	if err := os.Chtimes(path, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	if found, err := s.CheckForUpload(ctx, _gcTestOwnerA, _gcTestLibrary, "blocks", id); err != nil || !found {
+		t.Fatal(found, err)
+	}
+	closeObjectStore(t, s)
+	if info, err := os.Stat(path); err != nil || !info.ModTime().Equal(stamp) {
+		t.Fatal("recent dedup hit changed the block timestamp", err)
+	}
+	s, err = OpenForServe(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeObjectStore(t, s)
+	deadline := now.Add(MinimumGarbageCollectionGracePeriod)
+	for _, at := range []time.Time{deadline.Add(-time.Second), deadline.Add(blockGraceRenewalInterval)} {
+		if _, _, err := s.collectIdleLibrary(ctx, gcScope{_gcTestOwnerA, _gcTestLibrary}, at); err != nil {
+			t.Fatal(err)
+		}
+		if found, err := s.HasObject(ctx, _gcTestOwnerA, _gcTestLibrary, "blocks", id); err != nil || found != at.Before(deadline) {
+			t.Fatalf("block presence at %v: %t, %v", at, found, err)
+		}
+	}
+}
+
 // Pause a real sweep between batches. The next publication uses an aged block
 // from the remaining plan; it must finish without waiting for the background fsync.
 func TestOnlineGCDiscardsStalePlanOnPublication(t *testing.T) {

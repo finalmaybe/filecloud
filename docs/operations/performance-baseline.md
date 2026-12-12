@@ -64,6 +64,18 @@ TMPDIR="$benchdir" go test ./internal/clientapp -run '^$' \
 rmdir "$benchdir"
 ```
 
+## 发布端小改动：未修改的大文件
+
+按[调研时的同机测试方法](../research/2026-12-12-filecloud-next-priorities.md)复测：Linux/ext4、Ryzen 7 9700X、Go 1.27.4、SQLite、回环 HTTP。修复前基线 `fa88db4`，修复后使用本次 Linux `.deb` 内的 CLI 和配套服务端。各档先完成一次同步，再分别测 3 次无变化、3 次改写另一个 4 KiB 文件，取整轮 `library sync` 中位数。未变背景文件每个 4 MiB 内容块均有不同标记。
+
+| 未改文件 | 无变化：修复前 → 修复后 | 只改 4 KiB：修复前 → 修复后 |
+|---:|---:|---:|
+| 0 B | 9.2 → 8.3 ms | 42.3 → 42.9 ms |
+| 256 MiB | 218.8 → 8.9 ms | 792.5 → 43.3 ms |
+| 1 GiB | 842.9 → 9.3 ms | 3,005.7 → 48.9 ms |
+
+1 GiB 档只改 4 KiB 时，Linux `/proc/<pid>/io` 的 `rchar` 显示客户端逻辑读取量由 6,144.25 MiB 降至 0.27 MiB，服务端同期由 1,024.06 MiB 降至 0.06 MiB。这是连续同步时命中校验缓存的结果。初次读取、文件变化或缓存到期后需要重新校验。客户端复用条件见[扫描](../design/architecture.md#扫描)，服务端仍逐块检查文件身份、大小和时间戳。
+
 ## 冻结默认值
 
 | 保护项 | 第一阶段默认值 | 测量依据 |

@@ -45,15 +45,21 @@ func (c *blockVerificationCache) verify(ctx context.Context, f *os.File, id stri
 	if size < 1 || size > object.MaxBlockSize {
 		return errCorruptObject
 	}
-	slot, _ := strconv.ParseUint(id[:3], 16, 12)
+	// A single slot per prefix makes colliding blocks evict each other on
+	// every sequential validation of the same snapshot.
+	prefix, _ := strconv.ParseUint(id[:3], 16, 12)
+	start := prefix &^ 3
+	bucket := c.slots[start : start+4]
 	before, cacheable := fileBlockStamp(f)
 	if cacheable {
 		c.mu.Lock()
-		hit := c.slots[slot]
-		c.mu.Unlock()
-		if hit.path == f.Name() && hit.stamp == before && size == before.size && time.Now().Before(hit.until) {
-			return ctx.Err()
+		for _, hit := range bucket {
+			if hit.path == f.Name() && hit.stamp == before && size == before.size && time.Now().Before(hit.until) {
+				c.mu.Unlock()
+				return ctx.Err()
+			}
 		}
+		c.mu.Unlock()
 	}
 	hash := sha256.New()
 	n, err := io.Copy(hash, contextReader{ctx: ctx, reader: f})
@@ -69,7 +75,17 @@ func (c *blockVerificationCache) verify(ctx context.Context, f *os.File, id stri
 		// grace timestamp. Do not reuse that read across the metadata change.
 		if ok && after == before {
 			c.mu.Lock()
-			c.slots[slot] = verifiedBlock{path: f.Name(), stamp: after, until: time.Now().Add(5 * time.Minute)}
+			victim := 0
+			for i, entry := range bucket {
+				if entry.path == f.Name() {
+					victim = i
+					break
+				}
+				if entry.until.Before(bucket[victim].until) {
+					victim = i
+				}
+			}
+			bucket[victim] = verifiedBlock{path: f.Name(), stamp: after, until: time.Now().Add(5 * time.Minute)}
 			c.mu.Unlock()
 		}
 	}

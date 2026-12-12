@@ -2,6 +2,8 @@ package clientapp
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"io"
 	"net/http"
@@ -230,6 +232,84 @@ func TestLibraryBindImportRecoversUnknownCASAndFinalize(t *testing.T) {
 		t.Fatalf("recover finalize: %v", err)
 	}
 	assertNoIntent(t, otherClient)
+}
+
+func TestLibraryBindRefreshAfterRevocation(t *testing.T) {
+	for _, mode := range []string{"local", "remote", "concurrent"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			env, dir, tree, peerDir, peerTree := newEmptySyncPair(t)
+			before := readTestBinding(t, dir, tree)
+			if mode != "remote" {
+				writeLibraryIgnoreFile(t, filepath.Join(tree, "note"), "local")
+			}
+			if mode != "local" {
+				writeLibraryIgnoreFile(t, filepath.Join(peerTree, "note"), "remote")
+				if err := syncTestWorktree(t, peerDir, peerTree); err != nil {
+					t.Fatal(err)
+				}
+			}
+			local := scanTestRoot(t, tree)
+			now := time.Now().UTC()
+			if ok, err := env.store.RevokeSession(ctx, sha256.Sum256([]byte(env.token)), now); !ok || err != nil {
+				t.Fatalf("revoke: %t, %v", ok, err)
+			}
+			token := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{9}, 32))
+			if err := env.store.CreateSession(ctx, testClientUserID, sha256.Sum256([]byte(token)), "again", now, now.Add(time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			args := bindArgs(dir, env.server.URL, testClientLibraryID, tree, testClientDeviceID)
+			if err := runTest(ctx, args, strings.NewReader(token+"\n"), io.Discard, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			after := captureTestBinding(t, dir, tree)
+			if after.binding != before || string(after.accessToken) != token || scanTestRoot(t, tree) != local {
+				t.Fatal("refresh must change only the token")
+			}
+			if err := syncTestWorktree(t, dir, tree); err != nil {
+				t.Fatal(err)
+			}
+			env.token = token
+			assertTestConverged(t, env, dir, tree)
+			if mode == "concurrent" {
+				copies, err := filepath.Glob(filepath.Join(tree, "*Filecloud conflict*"))
+				if err != nil || len(copies) != 1 {
+					t.Fatalf("missing conflict copy: %v, %v", copies, err)
+				}
+				checkLibraryIgnoreFile(t, copies[0], "local")
+			}
+			want := "remote"
+			if mode == "local" {
+				want = "local"
+			}
+			checkLibraryIgnoreFile(t, filepath.Join(tree, "note"), want)
+		})
+	}
+}
+
+func TestLibraryBindRefreshOnlyRequiresOriginalWorktree(t *testing.T) {
+	state := newImportedBinding(t)
+	env := state.environment
+	refresh := func(dir, tree, device string) error {
+		args := append(bindArgs(dir, env.server.URL, testClientLibraryID, tree, device), "--refresh-only")
+		return runTest(t.Context(), args, strings.NewReader(env.token+"\n"), io.Discard, io.Discard)
+	}
+	dir, tree := newClientPaths(t)
+	if err := refresh(dir, tree, testOtherDeviceID); err == nil {
+		t.Fatal("credential refresh started a new checkout")
+	}
+	if err := refresh(state.clientDir, state.worktree, testOtherDeviceID); err == nil {
+		t.Fatal("credential refresh accepted a different device")
+	}
+	if err := os.Rename(state.worktree, state.worktree+"-moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(state.worktree, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := refresh(state.clientDir, state.worktree, testClientDeviceID); !errors.Is(err, errFSJournalRootChanged) {
+		t.Fatalf("replaced worktree: %v", err)
+	}
 }
 
 func TestLibraryBindRepeatRejectsInvalidRemoteBaseCommitWithoutUpdatingBinding(t *testing.T) {

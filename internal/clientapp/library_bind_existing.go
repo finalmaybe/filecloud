@@ -132,6 +132,9 @@ func bindExistingFolder(ctx context.Context, options bindOptions, owner string, 
 		return err
 	}
 	binding := clientBinding{ServerURL: options.serverURL, LibraryID: options.libraryID, Worktree: options.worktree, UserID: owner, DeviceID: options.deviceID, SyncBase: headID, SyncBaseRoot: commit.Root, HeadETag: latest.ETag}
+	if err := bindFSJournalRoot(ctx, db, options.worktree, options.worktreeRoot); err != nil {
+		return errors.Join(err, releaseUnusedClaim(context.WithoutCancel(ctx), options.clientDir, options.worktree))
+	}
 	if err := saveFolderBinding(ctx, db, binding, options.token, paths, !preview.Identical); err != nil {
 		return errors.Join(err, releaseUnusedClaim(context.WithoutCancel(ctx), options.clientDir, options.worktree))
 	}

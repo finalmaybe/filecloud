@@ -219,27 +219,35 @@ func (s *Store) runObjectPublicationFault(point string) error {
 
 // GetObject opens an object only within its owner-isolated library.
 func (s *Store) GetObject(ctx context.Context, ownerUserID, libraryID, kind, objectID string) (*os.File, int64, error) {
-	if err := validateObjectLocation(s.objectsDir, ownerUserID, libraryID, kind, objectID); err != nil {
+	file, info, err := s.openObject(ctx, ownerUserID, libraryID, kind, objectID)
+	if err != nil {
 		return nil, 0, err
 	}
+	return file, info.Size(), nil
+}
+
+func (s *Store) openObject(ctx context.Context, ownerUserID, libraryID, kind, objectID string) (*os.File, os.FileInfo, error) {
+	if err := validateObjectLocation(s.objectsDir, ownerUserID, libraryID, kind, objectID); err != nil {
+		return nil, nil, err
+	}
 	if _, err := s.GetLibrary(ctx, ownerUserID, libraryID); err != nil {
-		return nil, 0, err
+		return nil, nil, err
 	}
 	file, err := os.Open(s.objectPath(ownerUserID, libraryID, kind, objectID))
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, 0, ErrObjectNotFound
+		return nil, nil, ErrObjectNotFound
 	}
 	if err != nil {
-		return nil, 0, fmt.Errorf("open object: %w", err)
+		return nil, nil, fmt.Errorf("open object: %w", err)
 	}
 	info, err := file.Stat()
 	if err != nil {
-		return nil, 0, errors.Join(fmt.Errorf("stat object: %w", err), file.Close())
+		return nil, nil, errors.Join(fmt.Errorf("stat object: %w", err), file.Close())
 	}
 	if !info.Mode().IsRegular() {
-		return nil, 0, errors.Join(ErrObjectNotFound, file.Close())
+		return nil, nil, errors.Join(ErrObjectNotFound, file.Close())
 	}
-	return file, info.Size(), nil
+	return file, info, nil
 }
 
 // HasObject reports whether an object is present in its owner-isolated library.
@@ -257,11 +265,22 @@ func (s *Store) HasObject(ctx context.Context, ownerUserID, libraryID, kind, obj
 // CheckForUpload is used inside a scoped transfer. An existing byte-identical
 // object may be years old; its grace period starts again when a client skips PUT.
 func (s *Store) CheckForUpload(ctx context.Context, owner, library, kind, id string) (bool, error) {
-	found, err := s.HasObject(ctx, owner, library, kind, id)
-	if err != nil || !found {
-		return found, err
+	file, info, err := s.openObject(ctx, owner, library, kind, id)
+	if errors.Is(err, ErrObjectNotFound) {
+		return false, nil
 	}
-	return true, renewUploadGrace(s.objectPath(owner, library, kind, id))
+	if err != nil {
+		return false, err
+	}
+	if err := file.Close(); err != nil {
+		return false, err
+	}
+	// Updating ctime on every dedup hit invalidates the block verifier. GC
+	// adds this same interval to the age threshold, even after a restart.
+	if kind == "blocks" && time.Since(info.ModTime()) < blockGraceRenewalInterval {
+		return true, nil
+	}
+	return true, renewUploadGrace(file.Name())
 }
 func renewUploadGrace(path string) error { now := time.Now(); return os.Chtimes(path, now, now) }
 

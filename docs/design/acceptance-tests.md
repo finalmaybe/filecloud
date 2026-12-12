@@ -130,7 +130,9 @@ NFS、SMB、FAT/exFAT 和网络映射盘必须拒绝绑定，除非后续 ADR �
 
 ## 跨平台可执行门禁
 
-1B 必须分别在 Linux/ext4、macOS/APFS 和 Windows/NTFS 的本地 checkout 中显式运行。三平台使用同一测试名、场景清单和证明 schema；普通 `go test ./...` 中跳过重型矩阵或交叉编译不构成通过：
+1B 必须分别在 Linux/ext4、macOS/APFS 和 Windows/NTFS 的本地 checkout 中显式运行。三平台使用同一测试名、场景清单和证明 schema；普通 `go test ./...` 中跳过重型矩阵或交叉编译不构成通过。
+
+Linux 全量矩阵包含 PostgreSQL 专项测试。先按 [PostgreSQL 16 验收环境](../../.github/workflows/postgres.yml)准备隔离实例，设置 `FILECLOUD_TEST_POSTGRES_SOCKET`、`FILECLOUD_TEST_POSTGRES_TCP` 和测试密码环境变量；缺少环境时专项测试的跳过会使矩阵失败。矩阵中共用测试环境的普通用例使用 SQLite，`TestPostgres` 专项使用隔离实例；跨后端通用场景另由 `scripts/acceptance-postgres.sh` 在 PostgreSQL 上复验。
 
 ```bash
 export GOTOOLCHAIN=go1.27.4

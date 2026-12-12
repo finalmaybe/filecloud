@@ -109,6 +109,15 @@ func (s *Workspace) finishLogin(server, username, device string, session desktop
 	}
 	if err := s.loadBindings(); err != nil {
 		warnings = append(warnings, "已登录，本地绑定暂时无法读取。请刷新资料库。")
+	} else {
+		for _, b := range s.bound {
+			if b.Phase != "bound" {
+				continue
+			}
+			if err := s.refreshBinding(b); err != nil {
+				warnings = append(warnings, b.Worktree+" 的绑定凭据未更新，请检查目录和连接后在资料库设置中重试。")
+			}
+		}
 	}
 	s.publish()
 	if err := s.catalog(false); err != nil {

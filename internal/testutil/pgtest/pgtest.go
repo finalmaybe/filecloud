@@ -9,16 +9,20 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
-// Backend selects the normal SQLite fixture unless the PostgreSQL gate requests a Unix socket.
+// The full platform matrix includes SQLite-specific tests using the shared
+// fixtures. Only the TestPostgres group uses PostgreSQL there; the separate
+// PostgreSQL gate runs the portable subset against the same backend as well.
 func Backend(t testing.TB) string {
 	t.Helper()
-	if os.Getenv("FILECLOUD_TEST_POSTGRES_SOCKET") == "" {
+	if os.Getenv("FILECLOUD_TEST_POSTGRES_SOCKET") == "" ||
+		os.Getenv("FILECLOUD_PLATFORM_MATRIX_CHILD") == "1" && !strings.HasPrefix(t.Name(), "TestPostgres") {
 		return "sqlite"
 	}
 	file := filepath.Join(t.TempDir(), "dsn")

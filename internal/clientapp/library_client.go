@@ -128,7 +128,7 @@ type bindOptions struct {
 	worktreeRoot                                        *openedWorktree
 	cacheRoot                                           *os.File
 	fallbackOccupied                                    func(string) bool
-	importLocal, previewMerge                           bool
+	importLocal, previewMerge, refreshOnly              bool
 	mergeCandidate                                      string
 	confirmDelete                                       string
 	confirmDeleteSet                                    bool
@@ -271,17 +271,23 @@ func parseLibraryBind(ctx context.Context, args []string, stdin io.Reader, stder
 	deviceID := flags.String("device-id", "", "Device ID")
 	tokenStdin := flags.Bool("token-stdin", false, "Read token from standard input")
 	importLocal := flags.Bool("import-local", false, "Import an existing local worktree into an empty library")
+	refresh := flags.Bool("refresh-only", false, "Refresh credentials only if the binding still exists")
 	preview := flags.Bool("preview-merge", false, "Preview syncing a published library with an existing folder")
 	merge := flags.String("merge-existing", "", "Confirm the candidate returned by --preview-merge")
 	files := registerLibrarySyncFiles(flags)
 	if err := flags.Parse(args); err != nil {
 		return bindOptions{}, err
 	}
-	rules, err := files.load()
-	if err != nil {
-		return bindOptions{}, err
+	if !*refresh {
+		rules, err := files.load()
+		if err != nil {
+			return bindOptions{}, err
+		}
+		config.ignoreRules = rules
 	}
-	config.ignoreRules = rules
+	if *refresh && (*preview || *merge != "" || *importLocal) {
+		return bindOptions{}, errors.New("credential refresh cannot import or merge files")
+	}
 	if (*preview || *merge != "") && *importLocal || *merge != "" && (*preview || !object.ValidID(*merge)) {
 		return bindOptions{}, errors.New("choose one of --preview-merge, --merge-existing CANDIDATE or --import-local")
 	}
@@ -323,16 +329,17 @@ func parseLibraryBind(ctx context.Context, args []string, stdin io.Reader, stder
 		return bindOptions{}, errors.Join(errors.New("client state directory must be outside the worktree"), worktreeRoot.Close())
 	}
 	scanConfig := worktreeScanConfig{fault: config.scanFault, ignore: config.ignoreRules}
-	if !*importLocal && !*preview && *merge == "" {
-		if emptyErr := validateEmptyForBind(ctx, worktreeRoot, scanConfig); emptyErr != nil {
-			resumable, stateErr := resumableBindExists(ctx, canonicalClientDir, canonicalWorktree)
-			if stateErr != nil || !resumable {
-				clear(token)
-				return bindOptions{}, errors.Join(emptyErr, stateErr, worktreeRoot.Close())
+	if !*refresh && !*preview && *merge == "" {
+		// A credential refresh must not scan the worktree, even with ignore rules.
+		resumable, err := resumableBindExists(ctx, canonicalClientDir, canonicalWorktree)
+		if err == nil && !resumable {
+			if *importLocal {
+				_, err = scanWorktreeContext(ctx, worktreeRoot, scanConfig)
+			} else {
+				err = validateEmptyForBind(ctx, worktreeRoot, scanConfig)
 			}
 		}
-	} else if *importLocal {
-		if _, err := scanWorktreeContext(ctx, worktreeRoot, scanConfig); err != nil {
+		if err != nil {
 			clear(token)
 			return bindOptions{}, errors.Join(err, worktreeRoot.Close())
 		}
@@ -341,7 +348,7 @@ func parseLibraryBind(ctx context.Context, args []string, stdin io.Reader, stder
 	base.Host = strings.ToLower(base.Host)
 	return bindOptions{clientDir: canonicalClientDir, serverURL: strings.TrimSuffix(base.String(), "/"), libraryID: *libraryID,
 		worktree: canonicalWorktree, deviceID: *deviceID, base: base, token: token, worktreeRoot: worktreeRoot, importLocal: *importLocal, previewMerge: *preview, mergeCandidate: *merge,
-		scanConfig: scanConfig}, nil
+		scanConfig: scanConfig, refreshOnly: *refresh}, nil
 }
 
 func bindLibrary(ctx context.Context, options bindOptions, stdout io.Writer, config libraryClientConfig) (retErr error) {
@@ -359,10 +366,11 @@ func bindLibrary(ctx context.Context, options bindOptions, stdout io.Writer, con
 	if err != nil {
 		return err
 	}
-	if err := preflightClientState(ctx, options, owner, emptyRoot, head); err != nil {
+	if err := preflightClientState(ctx, options, owner, emptyRoot); err != nil {
 		return err
 	}
-	locks, err := lockBinding(ctx, options.clientDir, options.worktree, options.serverURL, options.libraryID, config)
+	keys := bindingLockNames(options.worktree, options.serverURL, options.libraryID)
+	locks, err := lockClientKeysMode(ctx, options.clientDir, keys, config, !options.refreshOnly)
 	if err != nil {
 		return err
 	}
@@ -373,6 +381,9 @@ func bindLibrary(ctx context.Context, options bindOptions, stdout io.Writer, con
 	recoveringBind, err := resumableBindExists(ctx, options.clientDir, options.worktree)
 	if err != nil {
 		return err
+	}
+	if options.refreshOnly && !recoveringBind {
+		return errors.New("worktree is not bound")
 	}
 	mergeExisting := options.previewMerge || options.mergeCandidate != ""
 	if mergeExisting && recoveringBind {
@@ -388,16 +399,18 @@ func bindLibrary(ctx context.Context, options bindOptions, stdout io.Writer, con
 			return errors.New("local worktree is non-empty; rerun with --import-local to confirm import")
 		}
 	}
-	owner, err = getLibraryOwner(ctx, options.base, options.libraryID, options.token)
-	if err != nil {
-		return err
-	}
-	head, err = getRemoteHead(ctx, options.base, options.libraryID, options.token)
-	if err != nil {
-		return err
+	if !options.refreshOnly {
+		owner, err = getLibraryOwner(ctx, options.base, options.libraryID, options.token)
+		if err != nil {
+			return err
+		}
+		head, err = getRemoteHead(ctx, options.base, options.libraryID, options.token)
+		if err != nil {
+			return err
+		}
 	}
 	if mergeExisting {
-		if err := preflightClientState(ctx, options, owner, emptyRoot, head); err != nil {
+		if err := preflightClientState(ctx, options, owner, emptyRoot); err != nil {
 			return err
 		}
 		return bindExistingFolder(ctx, options, owner, head, snapshot, stdout, config)
@@ -415,6 +428,17 @@ func bindLibrary(ctx context.Context, options bindOptions, stdout io.Writer, con
 			retErr = errors.Join(retErr, releaseUnusedClaim(context.WithoutCancel(ctx), options.clientDir, options.worktree))
 		}
 	}()
+	existing, intent, err := inspectBinding(ctx, db, options.serverURL, options.libraryID, options.worktree)
+	if err != nil {
+		return err
+	}
+	if existing != nil {
+		// Only sync may resume an interrupted checkout on an existing binding.
+		return confirmExistingBinding(ctx, db, options, owner, head, existing, stdout, config)
+	}
+	if options.refreshOnly {
+		return errors.New("worktree is not bound")
+	}
 	options.scanConfig.ignore, err = checkoutIgnoreRules(ctx, db, options.worktree, options.scanConfig.ignore)
 	if err != nil {
 		return err
@@ -424,13 +448,6 @@ func bindLibrary(ctx context.Context, options bindOptions, stdout io.Writer, con
 	}
 	if err := recoverFSActions(ctx, db, options.worktree, options.worktreeRoot, config.fsActionFault); err != nil {
 		return fmt.Errorf("recover checkout filesystem actions: %w", err)
-	}
-	existing, intent, err := inspectBinding(ctx, db, options.serverURL, options.libraryID, options.worktree)
-	if err != nil {
-		return err
-	}
-	if existing != nil {
-		return confirmExistingBinding(ctx, db, options, owner, existing, stdout, config)
 	}
 	pending, err := loadPendingCheckout(ctx, db, options.serverURL, options.libraryID, options.worktree)
 	if err != nil {
@@ -743,7 +760,7 @@ func canonicalCommitMessage(owner, deviceID, root string, parents []string, now 
 	return data, id, nil
 }
 
-func preflightClientState(ctx context.Context, options bindOptions, owner, emptyRoot string, head remoteHead) (retErr error) {
+func preflightClientState(ctx context.Context, options bindOptions, owner, emptyRoot string) (retErr error) {
 	databasePath := filepath.Join(options.clientDir, _clientDatabaseName)
 	if _, err := os.Stat(databasePath); errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -851,35 +868,32 @@ func finalizeImportedBinding(ctx context.Context, db *sql.DB, options bindOption
 	return err
 }
 
-func confirmExistingBinding(ctx context.Context, db *sql.DB, options bindOptions, owner string, existing *clientBinding, stdout io.Writer, config libraryClientConfig) error {
+func confirmExistingBinding(ctx context.Context, db *sql.DB, options bindOptions, owner string, head remoteHead, existing *clientBinding, stdout io.Writer, config libraryClientConfig) error {
 	if existing.UserID != owner || existing.DeviceID != options.deviceID {
 		return errors.New("existing binding uses a different owner or device identity")
 	}
-	head, err := getRemoteHead(ctx, options.base, options.libraryID, options.token)
-	if err != nil {
-		return err
+	if head.CommitID == nil || !object.ValidID(existing.SyncBase) {
+		return errors.New("existing binding has no valid remote base")
 	}
-	if head.CommitID == nil || *head.CommitID != existing.SyncBase {
-		return errors.New("existing binding is no longer converged with the library Head")
-	}
-	commit, err := getRemoteCommit(ctx, options.base, options.libraryID, options.token, *head.CommitID)
+	// Head can advance while signed out. Verify the original base and keep its ETag.
+	commit, err := getRemoteCommit(ctx, options.base, options.libraryID, options.token, existing.SyncBase)
 	if err != nil {
 		return fmt.Errorf("verify existing binding base commit: %w", err)
 	}
 	if commit.AuthorUserID != existing.UserID || commit.Root != existing.SyncBaseRoot {
 		return errors.New("existing binding base commit does not match its owner and snapshot")
 	}
-	if snapshot, err := scanSyncSnapshot(ctx, options, existing.SyncBaseRoot); err != nil || snapshot.root != existing.SyncBaseRoot {
-		return errors.New("existing binding worktree has changes; run library sync")
-	}
 	if config.beforeBindingRefresh != nil {
 		if err := config.beforeBindingRefresh(); err != nil {
 			return fmt.Errorf("prepare binding credential refresh: %w", err)
 		}
 	}
-	result, err := db.ExecContext(ctx, `UPDATE bindings SET access_token = ?, head_etag = ?
+	if err := bindFSJournalRoot(ctx, db, options.worktree, options.worktreeRoot); err != nil {
+		return err
+	}
+	result, err := db.ExecContext(ctx, `UPDATE bindings SET access_token = ?
 		WHERE server_url = ? AND library_id = ? AND worktree = ? AND user_id = ? AND device_id = ?
-		AND sync_base_commit = ? AND sync_base_root = ? AND head_etag = ?`, options.token, head.ETag,
+		AND sync_base_commit = ? AND sync_base_root = ? AND head_etag = ?`, options.token,
 		existing.ServerURL, existing.LibraryID, existing.Worktree, existing.UserID, existing.DeviceID,
 		existing.SyncBase, existing.SyncBaseRoot, existing.HeadETag)
 	if err != nil {
@@ -1034,7 +1048,19 @@ func runLibrarySync(ctx context.Context, args []string, stdout, stderr io.Writer
 	if err != nil {
 		return err
 	}
-	return syncLibrary(ctx, session, options, status, stdout)
+	if status.Kind() == _publicationOutcomeIdle {
+		options.scanConfig.verifiedFiles, err = loadScanFileCache(ctx, db, binding.Worktree)
+		if err != nil {
+			return fmt.Errorf("load scan cache: %w", err)
+		}
+	}
+	if err := syncLibrary(ctx, session, options, status, stdout); err != nil {
+		return err
+	}
+	if err := options.scanConfig.verifiedFiles.save(ctx, db, binding.Worktree); err != nil {
+		fmt.Fprintln(stderr, "warning: could not cache file verification; next sync will rescan")
+	}
+	return nil
 }
 
 func loadTrackedPaths(ctx context.Context, db *sql.DB, worktree string) (map[string]bool, error) {
@@ -1518,7 +1544,7 @@ func initializeClientDB(ctx context.Context, clientDir string, syncDir func(stri
 	return db, nil
 }
 
-const _clientSchemaVersion = 29
+const _clientSchemaVersion = 30
 
 var legacyClientV12Columns = map[string][]string{
 	"bindings":             {"server_url|TEXT|1||0", "library_id|TEXT|1||0", "worktree|TEXT|1||1", "user_id|TEXT|1||0", "device_id|TEXT|1||0", "sync_base_commit|TEXT|1||0", "sync_base_root|TEXT|1||0", "head_etag|TEXT|1||0", "access_token|BLOB|1||0"},
@@ -2181,6 +2207,12 @@ func validateClientSchemaVersion(ctx context.Context, db *sql.DB) error {
 		}
 	}
 	version := versions[len(versions)-1]
+	if version >= 30 {
+		var schema string
+		if err := db.QueryRowContext(ctx, `SELECT sql FROM sqlite_schema WHERE type='table' AND name='scan_file_cache'`).Scan(&schema); err != nil || canonicalSQLiteSQL(schema) != canonicalSQLiteSQL(scanCacheSchema) {
+			return errors.Join(errors.New("invalid scan file cache schema"), err)
+		}
+	}
 	if version >= 29 {
 		var schema string
 		if err := db.QueryRowContext(ctx, `SELECT sql FROM sqlite_schema WHERE type='table' AND name='initial_folder_merges'`).Scan(&schema); err != nil || canonicalSQLiteSQL(schema) != canonicalSQLiteSQL(initialFolderMergeSchema) {
@@ -2918,6 +2950,9 @@ func initializeClientSchema(ctx context.Context, db *sql.DB) error {
 	if _, err := tx.ExecContext(ctx, strings.Replace(initialFolderMergeSchema, "CREATE TABLE", "CREATE TABLE IF NOT EXISTS", 1)); err != nil {
 		return fail(err)
 	}
+	if _, err := tx.ExecContext(ctx, strings.Replace(scanCacheSchema, "CREATE TABLE", "CREATE TABLE IF NOT EXISTS", 1)); err != nil {
+		return fail(err)
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO client_schema_migrations(version) VALUES (13);
 		INSERT OR IGNORE INTO client_schema_migrations(version) VALUES (14);
 		INSERT OR IGNORE INTO client_schema_migrations(version) VALUES (15);
@@ -2934,7 +2969,8 @@ func initializeClientSchema(ctx context.Context, db *sql.DB) error {
 		INSERT OR IGNORE INTO client_schema_migrations(version) VALUES (26);
 		INSERT OR IGNORE INTO client_schema_migrations(version) VALUES (27);
 		INSERT OR IGNORE INTO client_schema_migrations(version) VALUES (28);
-		INSERT OR IGNORE INTO client_schema_migrations(version) VALUES (29)`); err != nil {
+		INSERT OR IGNORE INTO client_schema_migrations(version) VALUES (29);
+		INSERT OR IGNORE INTO client_schema_migrations(version) VALUES (30)`); err != nil {
 		return fail(err)
 	}
 	if err := _validateClientV24Schema(ctx, tx); err != nil {

@@ -5356,6 +5356,13 @@ func TestLibrarySyncRecoversPublishedCandidateBeforeDiscardingMutatedWorktree(t 
 		t.Fatal("expected unknown publication result")
 	}
 	pending := readTestSyncPublication(t, clientDir, worktree)
+	refresh := append(bindArgs(clientDir, proxy.URL, testClientLibraryID, worktree, testClientDeviceID), "--refresh-only")
+	if err := runTest(t.Context(), refresh, strings.NewReader(environment.token+"\n"), io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if readPendingCandidate(t, clientDir, worktree) != pending.CandidateCommit {
+		t.Fatal("credential refresh replaced the unresolved publication")
+	}
 	if err := os.WriteFile(filepath.Join(worktree, "published"), []byte("local mutation"), 0o600); err != nil {
 		t.Fatal(err)
 	}

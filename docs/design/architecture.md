@@ -150,7 +150,7 @@ SQLite 每个连接必须启用 foreign keys；写事务配置有限 busy timeou
 
 客户端 SQLite 至少保存：服务器身份、加密保存或受文件权限保护的访问令牌、资料库绑定、工作目录、DeviceId、Sync Base、目标下载 Commit、待发布 Commit/Expected Head/ETag/状态，以及每条路径的类型、大小、规范 mtime、实际落盘 mtime 和 FileId。
 
-每个绑定持有跨进程独占锁；`sync` 与 `watch` 不能同时操作同一工作目录。本地索引用于 diff、checkout 和恢复，但不是文件内容真相。第一阶段每轮显式同步都重新计算普通文件内容哈希；大小与 mtime 只用于安排扫描顺序和诊断，不得单独证明内容未变。后续只有引入平台可靠 change journal 并保留周期全量校验后，才能跳过读取。
+每个绑定持有跨进程独占锁；`sync` 与 `watch` 不能同时操作同一工作目录。本地索引用于 diff、checkout 和恢复，但不是文件内容真相。客户端数据库 v30 在 `scan_file_cache` 保存已核验的文件对象和文件身份信息。它只用于减少普通同步重复读取正文的次数。目录枚举、忽略规则和最终树校验每次都执行，不依赖文件系统事件是否送达。
 
 ## 首次绑定
 
@@ -189,7 +189,8 @@ stateDiagram-v2
 - 只接受普通文件和目录。新出现且从未跟踪的符号链接、socket、device、FIFO 等忽略并告警；已跟踪路径变成不支持类型则整轮失败。
 - 任意目录无法读取、已跟踪路径无法访问或扫描结果不完整时，整轮失败且不得构造/发布候选提交。
 - 按平台使用 no-follow 语义打开路径，拒绝符号链接和 reparse point；所有读取和前后检查都针对同一已打开句柄执行 `fstat`，并比较平台 change-time/generation（若可用）。
-- 文件在稳定元数据下连续读取两次并计算 SHA-256；两次摘要或前后身份/大小/mtime/change token 不同则重试，耗尽后整轮失败。目录通过父目录句柄枚举两次并比较规范化 `(Name, Type, Identity)` 集合；不一致则整轮失败。
+- 首次扫描或不能复用时，文件在稳定元数据下连续读取两次并计算 SHA-256；两次摘要或前后身份/大小/mtime/change token 不同则重试，耗尽后整轮失败。目录通过父目录句柄枚举两次并比较规范化 `(Name, Type, Identity)` 集合；不一致则整轮失败。
+- 普通同步中，至少 64 KiB 且有 inode 和 ctime 的文件可在本轮复用双读结果。跨轮只加载最近 10 分钟内、与已在本机落盘的索引路径对应的结果。每次复用都重新打开文件，比对设备、inode、模式、链接数、大小、完整精度 mtime 和 ctime，按预期 FileId 校验文件对象及大小。命中不续期，超时或不匹配则重新双读。待办续跑、确认及安全恢复不加载此缓存。
 - 全树生成后、构造 Commit 前执行最终验证遍历：重新读取每个已扫描路径的身份、大小、mtime/change token，并重新枚举目录集合；任一项与扫描记录不同则丢弃整轮结果。这样可发现某文件扫描完成后、整轮结束前发生的正常修改。
 - 上述算法能发现可观察的正常并发修改，但无法证明对刻意恢复元数据、绕过平台 change token 的不配合写入进程获得一致快照。第一阶段要求同步期间应用正常关闭或保存文件；需要绝对快照时必须使用文件系统快照能力，后续单独设计。
 - 生成 File/Directory/Commit 后只把对象放入本地对象缓存，不立即改变 Sync Base。
@@ -252,7 +253,7 @@ mtime 规则：只有一侧路径状态改变时采用该侧；双方 FileId 或
 
 同一合并结果目录中出现大小写折叠或规范名称碰撞仍作为结构边界失败。只在旧基线出现的拼写不阻止单边改名。若原父路径连完整冲突 marker 都无法容纳，递归阶段只收集请求并先完成正常根合并；第二阶段按 source 规范路径字节排序，把 Local 完整对象插入根冲突目录。根目录依次尝试 exact NFC `Filecloud Conflicts`、`Filecloud Conflicts 2` 至 `9999`：exact Directory 可复用并保留原项，exact 非 Directory 或只有 case-fold alias 时跳到下一项。fallback leaf 为 `<NamingSeedCommitId前12位>-<truncated-original-NFC-leaf> (Filecloud conflict <n>)>`，`n` 从 1 起始且始终显式存在，不保留特殊扩展名语义。每次分配更新 exact/case-fold occupancy；目录请求保留完整子树并做 lineage prefix remap。fallback 根 entry mtime 取旧 entry 与全部插入 Local mtime 的最大值。任一 root/leaf ordinal 或预算耗尽都在 pending、PUT、CAS 前失败。
 
-协议 mtime 唯一形式是 UTC 整秒 `2006-01-02T15:04:05Z`；格式化先转 UTC 并 truncate 到秒，解析只接受 exact round-trip。扫描始终完整哈希内容，因此同一整秒内的文件系统亚秒差异不改变 DirectoryId/CommitId，而保留 mtime 的字节变化仍改变 FileId。rollback root 的原始时间是实际文件系统恢复证据，不进入协议 mtime helper；Linux 保留纳秒，Darwin 的 fd `futimes` 边界规范到微秒。
+协议 mtime 唯一形式是 UTC 整秒 `2006-01-02T15:04:05Z`；格式化先转 UTC 并 truncate 到秒，解析只接受 exact round-trip。同一整秒内单独的文件系统亚秒差异不改变 DirectoryId/CommitId。扫描器用于判断复用的时间戳保留完整精度，即便写入后恢复 mtime，ctime 变化仍会触发重新计算 FileId。rollback root 的原始时间是实际文件系统恢复证据，不进入协议 mtime helper；Linux 保留纳秒，Darwin 的 fd `futimes` 边界规范到微秒。
 
 合并 Candidate checkout 时，捕获的本地冲突文件从内部 recovery 直接以 journaled no-replace rename 提升到 Candidate 的固定冲突路径，保留 inode 和旧文件描述符身份。promotion 后再次变化的同一 inode 被提升到下一个确定后缀，固定 Candidate 路径从不可变对象恢复；Sync Base 只推进到固定 Candidate，并明确要求下一轮同步发布 late 可见副本。跨父 rename 的源父身份记录在 `fs_actions`；目标父属于固定 Candidate 时取同一 checkout 的耐久 `checkout_paths`，运行时切换到根 fallback 时则在 promotion action 中以严格规范编码固定目标父身份。缺失的 fallback 根由绑定到 promotion root 的可见 `create_directory` journal 动作创建；exact Directory 可复用，exact 非 Directory 或 case-fold alias 只推进 ordinal，不收养或覆盖。两侧父目录均在 Completed 前同步。结构目录冲突复用相同的逐文件 promotion；统一 1B 矩阵在 ext4、APFS 和 NTFS 上覆盖 root create、Intent、跨父 rename、父目录同步和 Completed 等可执行场景的进程崩溃恢复。需要在同一目录物理共存大小写别名的场景只在大小写敏感文件系统执行；大小写不敏感 APFS/NTFS 的门禁以严格白名单允许这些场景跳过，并要求同次文件系统原语证明补位。该矩阵不声明物理断电或存储控制器故障下的绝对持久性。
 
@@ -297,7 +298,7 @@ JCS 本身不做 Unicode 规范化，因此进入目录对象的名称必须已�
 
 ## GC 与完整性
 
-全部已发布 Commit 及祖先仍是同步基线元数据（Commit、Directory、File）的 GC roots。内容块单独按当前快照、未过期快照和回收站记录及其随附版本取并集标记。GC 在删除前持久化已清理的快照边界，延长保留期不会复活已清理的内容。未发布上传残留也要经过安全宽限期才可删除。参见[保留设置与回收站](../operations/deployment-and-client.md#12-服务端维护)。`serve` 每日在线 GC 与离线命令共用标记、候选筛选和过期边界。在线任务一次只扫描一个 `(OwnerUserId, LibraryId)`；前台操作会取消同库扫描，删除时在每次 unlink 前核对取消状态。同库请求最多等正在进行的 unlink，不必等整批目录 fsync 或整库遍历。跨请求对象传输还留有空闲窗口，批量查重命中和重复 PUT 都刷新对象宽限期；这只改变服务端对象文件的时间，不改变快照中的文件修改时间。手动离线命令仍需取得与 `serve` 互斥的数据目录独占锁。管理员使用 `filecloud-server gc --data-dir <path> --dry-run` 预览，再去掉 `--dry-run` 执行；默认宽限期为 24 小时，可用 `--grace-period` 显式延长。
+全部已发布 Commit 及祖先仍是同步基线元数据（Commit、Directory、File）的 GC roots。内容块单独按当前快照、未过期快照和回收站记录及其随附版本取并集标记。GC 在删除前持久化已清理的快照边界，延长保留期不会复活已清理的内容。未发布上传残留也要经过安全宽限期才可删除。参见[保留设置与回收站](../operations/deployment-and-client.md#12-服务端维护)。`serve` 每日在线 GC 与离线命令共用标记、候选筛选和过期边界。在线任务一次只扫描一个 `(OwnerUserId, LibraryId)`；前台操作会取消同库扫描，删除时在每次 unlink 前核对取消状态。同库请求最多等正在进行的 unlink，不必等整批目录 fsync 或整库遍历。跨请求对象传输还留有空闲窗口，批量查重命中和重复 PUT 都保护对象宽限期。内容块查重在 5 分钟内合并时间戳更新，避免反复使校验缓存失效；在线和离线 GC 都将非临时内容块的最小回收年龄增加 5 分钟，保证最后一次查重后仍有完整宽限期。快照中的文件修改时间不变。手动离线命令仍需取得与 `serve` 互斥的数据目录独占锁。管理员使用 `filecloud-server gc --data-dir <path> --dry-run` 预览，再去掉 `--dry-run` 执行；默认宽限期为 24 小时，可用 `--grace-period` 显式延长。
 
 Head 发布验证当前 Root；合并提交还验证第二 parent 首次引入发布历史的子图，但不重复验证已经发布的祖先。发布时仍打开每个引用的内容块并核对大小；同一服务进程最多缓存 4,096 个已通过 SHA-256 校验的块，5 分钟失效。路径、设备、inode、大小、mtime、ctime 必须与上次校验一致，缺少可靠标识或缓存未命中时重新读盘计算摘要。离线完整性检查不使用此缓存。完整性检查独立于 GC，但同样是离线管理员命令并取得与 `serve` 互斥的数据目录独占锁；它遍历每个 Head 历史，重算元数据和 block 摘要并报告缺失/损坏，第一阶段不自动修复或改写 Head。
 

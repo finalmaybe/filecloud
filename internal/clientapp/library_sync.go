@@ -3277,7 +3277,13 @@ func updateBindingAndIndex(ctx context.Context, tx *sql.Tx, binding clientBindin
 	if _, err := tx.ExecContext(ctx, "DELETE FROM path_index WHERE worktree = ?", worktree); err != nil {
 		return err
 	}
-	return insertPathIndex(ctx, tx, worktree, paths)
+	if err := insertPathIndex(ctx, tx, worktree, paths); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `DELETE FROM scan_file_cache WHERE worktree=? AND NOT EXISTS (
+		SELECT 1 FROM path_index i WHERE i.worktree=scan_file_cache.worktree AND i.path=scan_file_cache.path
+		AND i.type='File' AND i.actual_mtime<>'' AND i.size>=?)`, worktree, minCachedFileSize)
+	return err
 }
 
 func insertPathIndex(ctx context.Context, tx *sql.Tx, worktree string, paths []checkoutPath) error {

@@ -71,6 +71,7 @@ type worktreeScanConfig struct {
 	ignoredPaths               map[string]bool
 	trackedPaths               map[string]bool
 	syncFileIndex              map[string]checkoutPath // Optional comparison baseline, not used by the scanner.
+	verifiedFiles              scanFileCache
 	warning                    io.Writer
 	fault                      func(scanFault) error
 	ignoreUntrackedUnsupported bool
@@ -374,7 +375,14 @@ func (session *scanSession) scanRegularFile(file *os.File, path string) (string,
 		if before.size > object.MaxFileSize {
 			return "", fmt.Errorf("file %q exceeds maximum size: %w", path, object.ErrPayloadTooLarge)
 		}
-		first, _, err := session.readFileBlocks(file, false)
+		var stamp string
+		if session.config.verifiedFiles != nil {
+			stamp = scanStamp(before)
+			if cached, blocks, ok := session.config.verifiedFiles.lookup(path, stamp, before.size); ok {
+				return session.recordFile(path, before, cached.id, cached.data, blocks, attempt)
+			}
+		}
+		first, err := session.readFileBlocks(file)
 		if err != nil {
 			return "", fmt.Errorf("read worktree file %q: %w", path, err)
 		}
@@ -385,7 +393,7 @@ func (session *scanSession) scanRegularFile(file *os.File, path string) (string,
 		if err != nil {
 			return "", fmt.Errorf("inspect worktree file %q: %w", path, err)
 		}
-		second, sources, err := session.readFileBlocks(file, true)
+		second, err := session.readFileBlocks(file)
 		if err != nil {
 			return "", fmt.Errorf("reread worktree file %q: %w", path, err)
 		}
@@ -401,55 +409,59 @@ func (session *scanSession) scanRegularFile(file *os.File, path string) (string,
 			if err != nil {
 				return "", err
 			}
-			for index, blockID := range second {
-				if _, exists := session.snapshot.blocks[blockID]; !exists {
-					session.snapshot.blocks[blockID] = blockSource{path: path, offset: sources[index].offset, size: sources[index].size}
-				}
+			if stamp != "" {
+				session.config.verifiedFiles[path] = verifiedScanFile{stamp: stamp, id: id, data: data, dirty: true}
 			}
-			session.snapshot.objects = append(session.snapshot.objects, scannedObject{"files", id, data})
-			session.paths[path] = scannedPathState{kind: "File", state: after, hash: id}
-			if err := session.runFault("after-file-scan", path, attempt); err != nil {
-				return "", err
-			}
-			return id, nil
+			return session.recordFile(path, after, id, data, second, attempt)
 		}
 	}
 	return "", &unstableWorktreeError{path, fmt.Sprintf("file changed across %d scan attempts", scanRetryBudget)}
 }
 
-func (session *scanSession) readFileBlocks(file *os.File, keepSources bool) ([]string, []blockSource, error) {
+func (session *scanSession) recordFile(path string, state fileState, id string, data []byte, blocks []string, attempt int) (string, error) {
+	for index, blockID := range blocks {
+		if _, exists := session.snapshot.blocks[blockID]; !exists {
+			offset := int64(index) * object.MaxBlockSize
+			session.snapshot.blocks[blockID] = blockSource{path: path, offset: offset, size: min(object.MaxBlockSize, state.size-offset)}
+		}
+	}
+	session.snapshot.objects = append(session.snapshot.objects, scannedObject{"files", id, data})
+	session.paths[path] = scannedPathState{kind: "File", state: state, hash: id}
+	if err := session.runFault("after-file-scan", path, attempt); err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
+func (session *scanSession) readFileBlocks(file *os.File) ([]string, error) {
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	blocks := make([]string, 0)
-	sources := make([]blockSource, 0)
 	if session.blockBuffer == nil {
 		session.blockBuffer = make([]byte, object.MaxBlockSize)
 	}
 	buffer := session.blockBuffer
 	for offset := int64(0); ; offset += object.MaxBlockSize {
 		if err := session.ctx.Err(); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		count, err := io.ReadFull(file, buffer)
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) {
-			return nil, nil, err
+			return nil, err
 		}
 		if offset+int64(count) > object.MaxFileSize {
-			return nil, nil, object.ErrPayloadTooLarge
+			return nil, object.ErrPayloadTooLarge
 		}
 		blocks = append(blocks, object.ID(buffer[:count]))
-		if keepSources {
-			sources = append(sources, blockSource{offset: offset, size: int64(count)})
-		}
 		if errors.Is(err, io.ErrUnexpectedEOF) {
 			break
 		}
 	}
-	return blocks, sources, nil
+	return blocks, nil
 }
 
 func (session *scanSession) validateTree(root *openedWorktree) error {
@@ -500,7 +512,7 @@ func (session *scanSession) validateDirectory(directory *os.File, relative strin
 		if entry.kind == "Directory" {
 			err = session.validateDirectory(child, path)
 		} else if state.ctime == (fscompat.Timespec{}) {
-			blocks, _, readErr := session.readFileBlocks(child, false)
+			blocks, readErr := session.readFileBlocks(child)
 			if readErr != nil {
 				err = readErr
 			} else {

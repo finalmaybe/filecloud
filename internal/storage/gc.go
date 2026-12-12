@@ -21,6 +21,7 @@ const (
 
 	// MinimumGarbageCollectionGracePeriod is the shortest safe age for unpublished objects.
 	MinimumGarbageCollectionGracePeriod = 24 * time.Hour
+	blockGraceRenewalInterval           = 5 * time.Minute
 )
 
 // GarbageCollector holds the exclusive data-directory lock for one offline collection.
@@ -435,7 +436,11 @@ func (g *GarbageCollector) plan(ctx context.Context, marked map[gcObjectKey]stru
 		if err != nil {
 			return fmt.Errorf("stat stored %s object: %w", kind, err)
 		}
-		if !info.Mode().IsRegular() || info.ModTime().After(cutoff) {
+		limit := cutoff
+		if kind == "blocks" && !isTemporary {
+			limit = cutoff.Add(-blockGraceRenewalInterval)
+		}
+		if !info.Mode().IsRegular() || info.ModTime().After(limit) {
 			return nil
 		}
 		candidates = append(candidates, gcCandidate{path: path, kind: kind, size: info.Size()})

@@ -50,6 +50,33 @@ func TestVerifiedBlockRejectsChangedBytes(t *testing.T) {
 	}
 }
 
+func TestVerifiedBlocksWithSamePrefixStayWarm(t *testing.T) {
+	var cache blockVerificationCache
+	dir := t.TempDir()
+	for pass := range 2 {
+		for _, text := range []string{"test7", "test34"} { // Both SHA-256 digests start with bd7.
+			id := object.ID([]byte(text))
+			path := filepath.Join(dir, id)
+			if pass == 0 {
+				if err := os.WriteFile(path, []byte(text), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f, err := os.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cache.verify(t.Context(), f, id, int64(len(text))); err != nil {
+				t.Fatal(err)
+			}
+			pos, err := f.Seek(0, io.SeekCurrent)
+			if err := errors.Join(err, f.Close()); err != nil || pass == 1 && pos != 0 {
+				t.Fatalf("pass %d: read %d bytes, %v", pass, pos, err)
+			}
+		}
+	}
+}
+
 func BenchmarkBlockVerification(b *testing.B) {
 	data := make([]byte, object.MaxBlockSize)
 	id := object.ID(data)
