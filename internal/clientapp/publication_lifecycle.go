@@ -419,8 +419,11 @@ func headBeforePublication(ctx context.Context, options bindOptions, config libr
 		}
 	}
 	verified, err := scanSyncSnapshot(ctx, options, baseRoot)
-	if err != nil || verified.root != candidate.CapturedRoot {
-		return remoteHead{}, errors.New("worktree changed before Head publication")
+	if err != nil {
+		return remoteHead{}, fmt.Errorf("rescan worktree before Head publication: %w", err)
+	}
+	if verified.root != candidate.CapturedRoot {
+		return remoteHead{}, &unstableWorktreeError{detail: "worktree changed before Head publication"}
 	}
 	current, err := getRemoteHead(ctx, options.base, options.libraryID, options.token)
 	if err != nil {

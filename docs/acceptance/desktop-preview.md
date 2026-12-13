@@ -12,4 +12,6 @@
 
 `TestDesktopTwoDevices` 调用桌面 Go 工作空间与真实随包子程序，覆盖登录、建库、选目录后绑定、后台调度、第二台设备收到文件、保护触发、待办时拒绝解绑、取消/错误候选/本地变更后旧确认失效、重启后重新核对、明确确认后的删除传播、只读历史、解绑和注销。测试替换目录选择器及系统密钥环，不把这些结果算作原生弹窗或凭据库验收。
 
-**回归与发布阻塞：** 根模块 `go test ./...`、前端 TypeScript 构建、桌面模块 `go vet` 和 Linux `go test -race` 已通过。Linux 的 `FILECLOUD_RUN_1B=1` 完整门禁两次在 `TestLibraryBindCheckoutOwnsOnlyRegisteredDirectories/registered_directory_replacement` 失败：首次绑定的落盘中断后，原目录被替换，恢复被拒绝，替代文件内容仍在，但替代目录的修改时间发生变化。未改该断言，也未把普通回归通过当作门禁通过。正式发布前须定位并修复，再重跑三端 1B、完整 1C、升级/卸载与 A1–A6；本轮没有签名发布或远程上传安装包。
+**2026-12-13 Windows 复测：** 在 Windows 11（10.0.26200.8037，amd64）固定 NTFS 卷上运行 Go 1.27.4 交叉构建的桌面测试程序和配套 CLI、服务端。`TestDesktopTwoDevices` 及 9 个子场景通过，耗时 53.92 秒；本次事件驱动同步从本地编辑到另一端收到文件耗时 2.352 秒。另通过嵌套目录原子保存和变动路径提示上限测试。Word 和 Excel 的真实编辑结果见 [WebDAV 办公验收记录](webdav-office.md)。
+
+**2026-11-22 回归与发布阻塞：** 根模块 `go test ./...`、前端 TypeScript 构建、桌面模块 `go vet` 和 Linux `go test -race` 已通过。Linux 的 `FILECLOUD_RUN_1B=1` 完整门禁两次在 `TestLibraryBindCheckoutOwnsOnlyRegisteredDirectories/registered_directory_replacement` 失败：首次绑定的落盘中断后，原目录被替换，恢复被拒绝，替代文件内容仍在，但替代目录的修改时间发生变化。未改该断言，也未把普通回归通过当作门禁通过。正式发布前须定位并修复，再重跑三端 1B、完整 1C、升级/卸载与 A1–A6；本轮没有签名发布或远程上传安装包。

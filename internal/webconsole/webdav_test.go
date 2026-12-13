@@ -107,9 +107,25 @@ func TestDAVOfficeSave(t *testing.T) {
 	d.call(428, "PUT", "office/book.xlsx", "blind")
 	d.call(412, "PUT", "office/book.xlsx", "stale", "If-Match", `"stale"`)
 	d.call(204, "PUT", "office/book.xlsx", "v2", "If-Match", v1)
-	l := d.call(200, "LOCK", "office/book.xlsx", lockInfo, "Depth", "0").Header().Get("Lock-Token")
+	locked := d.call(200, "LOCK", "office/book.xlsx", lockInfo, "Depth", "0")
+	l := locked.Header().Get("Lock-Token")
 	if l == "" {
 		t.Fatal("no lock token")
+	}
+	props := d.call(207, "PROPFIND", "office/book.xlsx", `<D:propfind xmlns:D="DAV:" xmlns:X="urn:test"><D:prop><D:lockdiscovery/><X:custom/></D:prop></D:propfind>`, "Depth", "0")
+	for _, body := range []string{locked.Body.String(), props.Body.String()} {
+		if !strings.Contains(body, `xmlns:D="DAV:"`) || !strings.Contains(body, `<D:locktoken><D:href>`+strings.Trim(l, "<>")+`</D:href></D:locktoken>`) {
+			t.Fatal("office client cannot discover the issued token with the DAV prefix")
+		}
+	}
+	var multistatus struct {
+		XMLName xml.Name `xml:"DAV: multistatus"`
+		Props   []struct {
+			Custom *struct{} `xml:"urn:test custom"`
+		} `xml:"response>propstat>prop"`
+	}
+	if err := xml.Unmarshal(props.Body.Bytes(), &multistatus); err != nil || len(multistatus.Props) != 2 || multistatus.Props[1].Custom == nil {
+		t.Fatal("unknown property lost its namespace", err)
 	}
 	d.call(423, "DELETE", "office/book.xlsx", "")
 	d.call(200, "LOCK", "office/book.xlsx", "", "If", "("+l+")")
@@ -204,7 +220,7 @@ func TestDAVListsCompleteDirectoryAndPreservesInterruptedFile(t *testing.T) {
 		t.Fatal("incomplete property response")
 	}
 	w = d.call(207, "PROPFIND", "doc-00", `<propfind xmlns="DAV:"><allprop/><include><displayname/><unknown/></include></propfind>`, "Depth", "0")
-	if strings.Count(w.Body.String(), "</displayname>") != 1 || !strings.Contains(w.Body.String(), "unknown") || !strings.Contains(w.Body.String(), "404 Not Found") {
+	if strings.Count(w.Body.String(), "</D:displayname>") != 1 || !strings.Contains(w.Body.String(), "unknown") || !strings.Contains(w.Body.String(), "404 Not Found") {
 		t.Fatal("allprop/include did not merge explicit properties")
 	}
 	d.call(403, "PROPFIND", "", "", "Depth", "infinity")

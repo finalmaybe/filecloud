@@ -134,6 +134,45 @@ func TestLibraryWatchPostponesRoundWhenIntervalIsExceeded(t *testing.T) {
 	}
 }
 
+func TestLibraryWatchRescansAfterAtomicSave(t *testing.T) {
+	_, dir, tree, peerDir, peerTree := newEmptySyncPair(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	var scans, publishes int
+	var warnings bytes.Buffer
+	err := runLibraryWithConfig(ctx, []string{"watch", "--client-dir", dir, "--worktree", tree, "--interval", "10ms"},
+		nil, io.Discard, &warnings, libraryClientConfig{
+			checkFilesystem: func(*os.File) error { return nil },
+			scanFault: func(fault scanFault) error {
+				if fault.phase != "before-final-validation" {
+					return nil
+				}
+				scans++
+				if scans == 1 {
+					tmp := filepath.Join(tree, "temporary")
+					writeLibraryIgnoreFile(t, tmp, "edited")
+					return os.Rename(tmp, filepath.Join(tree, "note"))
+				}
+				return nil
+			},
+			beforeHeadCAS: func() error {
+				publishes++
+				if publishes == 1 {
+					return os.WriteFile(filepath.Join(tree, "note"), []byte("latest edit"), 0600)
+				}
+				cancel()
+				return nil
+			},
+		})
+	if err != nil || publishes != 2 || !strings.Contains(warnings.String(), "unstable worktree") {
+		t.Fatalf("watch failed to report and retry the interrupted scan: %v, %s", err, &warnings)
+	}
+	if err := syncTestWorktree(t, peerDir, peerTree); err != nil {
+		t.Fatal(err)
+	}
+	checkLibraryIgnoreFile(t, filepath.Join(peerTree, "note"), "latest edit")
+}
+
 func TestLibraryWatchPreservesSyncScanAndDeletionErrors(t *testing.T) {
 	t.Run("scan race", func(t *testing.T) {
 		environment := newLibraryCLIEnvironment(t, libraryapi.Config{})

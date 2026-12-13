@@ -16,7 +16,7 @@ type File struct {
 }
 
 func (f File) Bytes() []byte {
-	return appendFile(nil, fileObject{Blocks: f.Blocks, Size: strconv.FormatInt(f.Size, 10)})
+	return appendFile(make([]byte, 0, 64+67*len(f.Blocks)), fileObject{Blocks: f.Blocks, Size: strconv.FormatInt(f.Size, 10)})
 }
 
 // DirectoryEntry describes one typed child reference.
@@ -38,7 +38,9 @@ type Commit struct {
 }
 
 // Bytes encodes the directory in canonical object format.
-func (d Directory) Bytes() []byte { return appendDirectory(nil, directoryObject{Entries: d.Entries}) }
+func (d Directory) Bytes() []byte {
+	return appendDirectory(make([]byte, 0, 48+152*len(d.Entries)), directoryObject{Entries: d.Entries})
+}
 
 // Bytes encodes the commit in canonical object format.
 func (c Commit) Bytes() []byte {

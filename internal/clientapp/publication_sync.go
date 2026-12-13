@@ -94,6 +94,8 @@ func clonePublicationSnapshot(snapshot worktreeSnapshot) worktreeSnapshot {
 	return snapshot
 }
 
+const errLocalCandidateChanged staleSyncCandidate = "worktree changed after pending publication was created; stale candidate discarded, rerun sync"
+
 func (r _syncPublicationRound) resume(ctx context.Context, snapshot worktreeSnapshot, head remoteHead,
 	pending _syncPublicationState) (_publicationOutcome, error) {
 	if r.options.confirmDeleteSet && !pending.RequiresDeleteConfirmation && !pending.LegacyRevalidationRequired {
@@ -123,11 +125,11 @@ func (r _syncPublicationRound) resume(ctx context.Context, snapshot worktreeSnap
 		if err := discardPendingPublication(ctx, r.db, r.binding.Worktree, pending); err != nil {
 			return _publicationOutcome{}, err
 		}
-		message := "worktree changed after pending publication was created; stale candidate discarded, rerun sync"
+		message := errLocalCandidateChanged
 		if pending.LegacyRevalidationRequired {
 			message = "worktree changed after legacy pending publication was created; stale candidate discarded, rerun sync"
 		}
-		return _publicationOutcome{kind: _publicationOutcomeRerunSync}, staleSyncCandidate(message)
+		return _publicationOutcome{kind: _publicationOutcomeRerunSync}, message
 	}
 	var verifiedImpact *deletionImpact
 	if pending.LegacyRevalidationRequired {

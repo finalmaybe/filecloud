@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -16,12 +15,9 @@ import (
 )
 
 func TestScanRejectsOversizedSparseFileBeforeReading(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("uses a Linux sparse file")
-	}
 	root, path := newScannerTestRoot(t, map[string]string{"large": ""})
-	if err := os.Truncate(path("large"), object.MaxFileSize+1); err != nil {
-		t.Skipf("sparse file not supported: %v", err)
+	if err := truncateTestSparseFile(path("large"), object.MaxFileSize+1); err != nil {
+		t.Fatalf("create oversized sparse fixture: %v", err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()

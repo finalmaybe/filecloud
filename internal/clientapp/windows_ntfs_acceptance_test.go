@@ -112,7 +112,10 @@ func TestWindowsNTFSRejectsCaseSensitiveDescendant(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(path, "child"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	recoveryName := syncRecoveryPrefix + "child"
+	recoveryName, err := newReservedName(syncRecoveryPrefix)
+	if err != nil {
+		t.Fatal(err)
+	}
 	original := validateWorktreeDirectoryHandle
 	defer func() { validateWorktreeDirectoryHandle = original }()
 	marker := errors.New("case-sensitive NTFS worktree directories are unsupported")

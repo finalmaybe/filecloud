@@ -446,12 +446,9 @@ func TestLibrarySyncFileReplacementPreservesUnownedSameContentTemp(t *testing.T)
 	before := fileReplacementTestStats(t, pair.subscriberTree, append(slices.Clone(fileReplacementTestUntouched), replacementNestedFile))
 	unowned := filepath.Join(platformTestTempDir(t), "unowned")
 	writeLibraryIgnoreFile(t, unowned, "remote")
-	unownedInfo, err := os.Stat(unowned)
-	if err != nil {
-		t.Fatal(err)
-	}
+	unownedInfo := fileReplacementTestStat(t, filepath.Dir(unowned), filepath.Base(unowned))
 	var candidate string
-	err = pair.run(t, "sync", libraryClientConfig{fsActionFault: func(point string, action fsAction) error {
+	err := pair.run(t, "sync", libraryClientConfig{fsActionFault: func(point string, action fsAction) error {
 		if point == "between_create_identity" && action.Op == fsOpCreateFile {
 			candidate = filepath.Join(pair.subscriberTree, filepath.FromSlash(action.Parent), action.Source)
 			if err := os.Remove(candidate); err != nil {
@@ -573,7 +570,14 @@ func (p fileReplacementTestPair) assertNoFollowupPublication(t *testing.T) {
 
 func fileReplacementTestStat(t *testing.T, tree, path string) os.FileInfo {
 	t.Helper()
-	info, err := os.Stat(filepath.Join(tree, filepath.FromSlash(path)))
+	// Windows os.Stat defers the file ID lookup until SameFile, by which
+	// time an atomic save may have put a different file at the old path.
+	f, err := os.Open(filepath.Join(tree, filepath.FromSlash(path)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
 	if err != nil {
 		t.Fatal(err)
 	}

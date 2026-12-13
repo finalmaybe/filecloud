@@ -12,8 +12,8 @@ import (
 	"github.com/mingming-cn/filecloud/internal/object"
 )
 
-// Only cache canonical File objects. Directory membership, path filtering and the
-// final identity checks are recomputed on every scan.
+// Cache a block ID for single-block files, canonical File bytes otherwise.
+// Directory membership, filtering and final identity checks are always recomputed.
 const scanCacheSchema = `CREATE TABLE scan_file_cache (
 	worktree TEXT NOT NULL REFERENCES bindings(worktree) ON DELETE CASCADE,
 	path TEXT NOT NULL, stamp TEXT NOT NULL, verified_at INTEGER NOT NULL,
@@ -44,14 +44,26 @@ func (files scanFileCache) lookup(path, stamp string, size int64) (verifiedScanF
 	if !ok || stamp == "" || entry.stamp != stamp {
 		return verifiedScanFile{}, false
 	}
-	if entry.blocks == nil {
+	if entry.blocks != nil {
+		return entry, true
+	}
+	if len(entry.data) == 64 {
+		// A raw block ID is not trusted: reconstruct the File and compare its
+		// canonical digest with the independently indexed FileId.
+		file := object.File{Blocks: []string{string(entry.data)}, Size: size}
+		data, err := file.CanonicalBytes()
+		if err != nil || object.ID(data) != entry.id {
+			return verifiedScanFile{}, false
+		}
+		entry.data, entry.blocks = data, file.Blocks
+	} else {
 		file, err := object.VerifyFile(entry.data, entry.id)
 		if err != nil || file.Size != size {
 			return verifiedScanFile{}, false
 		}
 		entry.blocks = file.Blocks
-		files[path] = entry
 	}
+	files[path] = entry
 	return entry, true
 }
 
@@ -134,7 +146,11 @@ func (files scanFileCache) save(ctx context.Context, db *sql.DB, worktree string
 	now := time.Now().Unix()
 	for _, path := range dirty {
 		entry := files[path]
-		if _, err := stmt.ExecContext(ctx, entry.stamp, now, entry.data, worktree, path, entry.id); err != nil {
+		data := entry.data
+		if len(entry.blocks) == 1 {
+			data = []byte(entry.blocks[0])
+		}
+		if _, err := stmt.ExecContext(ctx, entry.stamp, now, data, worktree, path, entry.id); err != nil {
 			return err
 		}
 	}

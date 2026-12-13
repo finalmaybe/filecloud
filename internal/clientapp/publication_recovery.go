@@ -6,13 +6,15 @@ import (
 	"fmt"
 )
 
+var errPublishedBaseRecovered = errors.New("published candidate recovered as Sync Base while preserving local changes; rerun sync")
+
 func (r _syncPublicationRound) settlePublished(ctx context.Context, snapshot worktreeSnapshot, head remoteHead, pending _syncPublicationState) (_publicationOutcome, error) {
 	if snapshot.root != pending.CapturedRoot {
 		if err := r.recoverCapturedBaseline(ctx, head.ETag, pending); err != nil {
 			return _publicationOutcome{}, err
 		}
 		r.recordBaseline(pending.CapturedCommit, pending.CapturedRoot, head.ETag)
-		return _publicationOutcome{kind: _publicationOutcomeRerunSync}, errors.New("published candidate recovered as Sync Base while preserving local changes; rerun sync")
+		return _publicationOutcome{kind: _publicationOutcomeRerunSync}, errPublishedBaseRecovered
 	}
 	if *head.CommitID == pending.CandidateCommit && pending.CandidateRoot == pending.CapturedRoot && !snapshot.needsCheckout {
 		if err := r.finalize(ctx, snapshot, head.ETag, pending); err != nil {

@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -98,12 +97,12 @@ type fileState struct {
 type listedEntry struct {
 	name, kind string
 	state      fileState
+	hash       string
 }
 
-type scannedPathState struct {
-	kind  string
-	state fileState
-	hash  string
+type scannedDirectory struct {
+	state   fileState
+	entries []listedEntry
 }
 
 type scanSession struct {
@@ -112,8 +111,7 @@ type scanSession struct {
 	config       worktreeScanConfig
 	filter       syncPathFilter
 	snapshot     worktreeSnapshot
-	paths        map[string]scannedPathState
-	directories  map[string][]listedEntry
+	directories  map[string]scannedDirectory
 	warned       map[string]bool
 	filteredDirs map[string]bool
 }
@@ -145,11 +143,15 @@ func scanWorktreeContext(ctx context.Context, root *openedWorktree, config workt
 	}
 	defer directory.Close()
 	session := scanSession{
-		ctx:      ctx,
-		config:   config,
-		filter:   newSyncPathFilter(config.ignore),
-		snapshot: worktreeSnapshot{blocks: make(map[string]blockSource)},
-		paths:    make(map[string]scannedPathState), directories: make(map[string][]listedEntry), warned: make(map[string]bool), filteredDirs: make(map[string]bool),
+		ctx:    ctx,
+		config: config,
+		filter: newSyncPathFilter(config.ignore),
+		snapshot: worktreeSnapshot{
+			blocks:  make(map[string]blockSource),
+			paths:   make([]checkoutPath, 0, len(config.trackedPaths)),
+			objects: make([]scannedObject, 0, len(config.trackedPaths)+1),
+		},
+		directories: make(map[string]scannedDirectory), warned: make(map[string]bool), filteredDirs: make(map[string]bool),
 	}
 	rootID, err := session.scanDirectory(directory, "")
 	if err != nil {
@@ -211,25 +213,26 @@ func (session *scanSession) scanDirectory(directory *os.File, relative string) (
 	if !sameListing(first, second) {
 		return "", &unstableWorktreeError{relative, "directory entries changed between enumerations"}
 	}
-	session.directories[relative] = cloneListing(second)
-	session.paths[relative] = scannedPathState{kind: "Directory", state: before}
-
+	// The final traversal checks the same sorted listing, so the entries can
+	// carry their own verified states without a second map of every path.
+	session.directories[relative] = scannedDirectory{state: before, entries: second}
 	values := make([]scanEntry, 0, len(second))
-	for _, entry := range second {
+	for i, entry := range second {
 		childPath := joinScanPath(relative, entry.name)
 		if err := session.runFault("before-open", childPath, 1); err != nil {
 			return "", fmt.Errorf("open worktree path %q: %w", childPath, err)
 		}
-		child, _, err := openListedAt(directory, entry, childPath)
+		child, stable, err := openListedAt(directory, entry, childPath)
 		if err != nil {
 			return "", err
 		}
 		var id string
 		switch entry.kind {
 		case "File":
-			id, err = session.scanRegularFile(child, childPath)
+			id, err = session.scanRegularFile(child, childPath, &stable)
 		case "Directory":
 			id, err = session.scanDirectory(child, childPath)
+			stable = session.directories[childPath].state
 		default:
 			err = fmt.Errorf("unsupported worktree path type at %q", childPath)
 		}
@@ -237,7 +240,7 @@ func (session *scanSession) scanDirectory(directory *os.File, relative string) (
 		if err != nil || closeErr != nil {
 			return "", errors.Join(err, closeErr)
 		}
-		stable := session.paths[childPath].state
+		second[i].state, second[i].hash = stable, id
 		if !mtimeRepresentable(time.Unix(stable.mtime.Sec, stable.mtime.Nsec)) {
 			return "", fmt.Errorf("mtime outside checkout range at %q", childPath)
 		}
@@ -366,12 +369,9 @@ func openListedAt(directory *os.File, listed listedEntry, path string) (*os.File
 	return os.NewFile(uintptr(fd), path), state, nil
 }
 
-func (session *scanSession) scanRegularFile(file *os.File, path string) (string, error) {
+func (session *scanSession) scanRegularFile(file *os.File, path string, state *fileState) (string, error) {
 	for attempt := 1; attempt <= scanRetryBudget; attempt++ {
-		before, err := stateOf(file)
-		if err != nil {
-			return "", fmt.Errorf("inspect worktree file %q: %w", path, err)
-		}
+		before := *state
 		if before.size > object.MaxFileSize {
 			return "", fmt.Errorf("file %q exceeds maximum size: %w", path, object.ErrPayloadTooLarge)
 		}
@@ -418,6 +418,7 @@ func (session *scanSession) scanRegularFile(file *os.File, path string) (string,
 		if err != nil {
 			return "", fmt.Errorf("inspect worktree file %q: %w", path, err)
 		}
+		*state = after
 		if sameState(before, middle) && sameState(middle, after) && equalStrings(first, second) {
 			data, id, err := canonicalFile(path, after.size, second)
 			if err != nil {
@@ -440,7 +441,6 @@ func (session *scanSession) recordFile(path string, state fileState, id string, 
 		}
 	}
 	session.snapshot.objects = append(session.snapshot.objects, scannedObject{"files", id, data})
-	session.paths[path] = scannedPathState{kind: "File", state: state, hash: id}
 	if err := session.runFault("after-file-scan", path, attempt); err != nil {
 		return "", err
 	}
@@ -500,13 +500,13 @@ func (session *scanSession) validateDirectory(directory *os.File, relative strin
 	if err != nil {
 		return err
 	}
-	if !session.sameDirectoryState(relative, session.paths[relative].state, state) {
+	if !session.sameDirectoryState(relative, expected.state, state) {
 		return &unstableWorktreeError{relative, "directory metadata changed before final validation"}
 	}
-	if !sameListing(expected, actual) {
+	if !sameListing(expected.entries, actual) {
 		return &unstableWorktreeError{relative, "directory entries changed before final validation"}
 	}
-	for _, entry := range actual {
+	for i, entry := range actual {
 		if err := session.ctx.Err(); err != nil {
 			return err
 		}
@@ -518,8 +518,8 @@ func (session *scanSession) validateDirectory(directory *os.File, relative strin
 		if err != nil {
 			return err
 		}
-		recorded, ok := session.paths[path]
-		if !ok || recorded.kind != entry.kind || (entry.kind != "Directory" && !sameState(recorded.state, state)) {
+		recorded := expected.entries[i]
+		if entry.kind != "Directory" && !sameState(recorded.state, state) {
 			child.Close()
 			return &unstableWorktreeError{path, "path changed before final validation"}
 		}
@@ -612,10 +612,6 @@ func sameListing(left, right []listedEntry) bool {
 	return true
 }
 
-func cloneListing(entries []listedEntry) []listedEntry {
-	return append([]listedEntry(nil), entries...)
-}
-
 func equalStrings(left, right []string) bool {
 	if len(left) != len(right) {
 		return false
@@ -640,16 +636,11 @@ func formatScanTime(value fscompat.Timespec) string {
 }
 
 func canonicalFile(path string, size int64, blocks []string) ([]byte, string, error) {
-	quotedBlocks := make([]string, len(blocks))
-	for index, id := range blocks {
-		quotedBlocks[index] = strconv.Quote(id)
-	}
-	input := []byte(`{"Blocks":[` + strings.Join(quotedBlocks, ",") + `],"Size":` + strconv.Quote(strconv.FormatInt(size, 10)) + `,"Type":"File","Version":1}`)
-	data, id, err := object.Canonicalize("files", input)
+	data, err := (object.File{Size: size, Blocks: blocks}).CanonicalBytes()
 	if err != nil {
 		return nil, "", fmt.Errorf("construct file object for %q: %w", path, err)
 	}
-	return data, id, nil
+	return data, object.ID(data), nil
 }
 
 func canonicalDirectory(relative string, values []scanEntry) ([]byte, string, error) {
@@ -657,11 +648,11 @@ func canonicalDirectory(relative string, values []scanEntry) ([]byte, string, er
 	for i, entry := range values {
 		dir.Entries[i] = object.DirectoryEntry{Name: entry.name, Type: entry.kind, ID: entry.id, ModifiedAt: entry.modified}
 	}
-	data, id, err := object.Canonicalize("directories", dir.Bytes())
+	data, err := dir.CanonicalBytes()
 	if err != nil {
 		return nil, "", fmt.Errorf("invalid worktree directory %q: %w", relative, err)
 	}
-	return data, id, nil
+	return data, object.ID(data), nil
 }
 
 // These wrappers keep checkout recovery on the same stable scanner primitives.
@@ -686,15 +677,19 @@ func openScannableAt(directory *os.File, name, path string) (*os.File, os.FileIn
 }
 
 func scanRegularFile(file *os.File, path string, _ os.FileInfo, snapshot *worktreeSnapshot) (string, error) {
-	session := scanSession{ctx: context.Background(), snapshot: *snapshot, paths: make(map[string]scannedPathState)}
-	id, err := session.scanRegularFile(file, path)
+	state, err := stateOf(file)
+	if err != nil {
+		return "", err
+	}
+	session := scanSession{ctx: context.Background(), snapshot: *snapshot}
+	id, err := session.scanRegularFile(file, path, &state)
 	*snapshot = session.snapshot
 	return id, err
 }
 
 func scanDirectory(directory *os.File, relative string, snapshot *worktreeSnapshot) (string, error) {
-	session := scanSession{ctx: context.Background(), snapshot: *snapshot, paths: make(map[string]scannedPathState),
-		directories: make(map[string][]listedEntry), warned: make(map[string]bool)}
+	session := scanSession{ctx: context.Background(), snapshot: *snapshot,
+		directories: make(map[string]scannedDirectory), warned: make(map[string]bool)}
 	id, err := session.scanDirectory(directory, relative)
 	*snapshot = session.snapshot
 	return id, err
@@ -707,11 +702,12 @@ func (root *openedWorktree) readBlock(source blockSource, expectedID string) ([]
 	}
 	defer file.Close()
 	data := make([]byte, source.size)
-	if _, err := file.ReadAt(data, source.offset); err != nil {
+	_, err = file.ReadAt(data, source.offset)
+	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("reread block from %q: %w", source.path, err)
 	}
-	if object.ID(data) != expectedID {
-		return nil, errors.New("worktree changed during upload")
+	if err != nil || object.ID(data) != expectedID {
+		return nil, &unstableWorktreeError{source.path, "worktree changed during upload"}
 	}
 	return data, nil
 }

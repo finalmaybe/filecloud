@@ -970,7 +970,15 @@ func runLibraryWatch(ctx context.Context, args []string, stdout, stderr io.Write
 			if ctx.Err() != nil && errors.Is(err, context.Canceled) {
 				return nil
 			}
-			return err
+			// Retry local edits through the normal recovery path. A discarded
+			// candidate never transfers approval to the next publication.
+			var unstable *unstableWorktreeError
+			if !errors.As(err, &unstable) && !errors.Is(err, errLocalCandidateChanged) && !errors.Is(err, errPublishedBaseRecovered) {
+				return err
+			}
+			if _, err := fmt.Fprintln(stderr, "warning: unstable worktree; will rescan at the next watch interval"); err != nil {
+				return err
+			}
 		}
 		remaining := *interval - time.Since(started)
 		if remaining <= 0 {

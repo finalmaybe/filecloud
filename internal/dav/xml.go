@@ -81,17 +81,53 @@ func readXML(w http.ResponseWriter, r *http.Request) (element, error) {
 		}
 	}
 }
-func writeXML(w http.ResponseWriter, status int, e element) error {
-	data, err := xml.Marshal(e)
-	if err != nil {
+
+// Some office clients miss the lock token when DAV: is the default namespace
+// and try to lock the same document again. Keep foreign properties qualified.
+func (e element) start(root bool) xml.StartElement {
+	start := xml.StartElement{Name: e.XMLName}
+	if e.XMLName.Space == "DAV:" {
+		start.Name = xml.Name{Local: "D:" + e.XMLName.Local}
+	}
+	if root {
+		start.Attr = []xml.Attr{{Name: xml.Name{Local: "xmlns:D"}, Value: "DAV:"}}
+	}
+	return start
+}
+
+func (e element) encode(enc *xml.Encoder, root bool) error {
+	start := e.start(root)
+	if err := enc.EncodeToken(start); err != nil {
 		return err
 	}
-	if len(data) > 8<<20 {
+	if e.Text != "" {
+		if err := enc.EncodeToken(xml.CharData(e.Text)); err != nil {
+			return err
+		}
+	}
+	for _, child := range e.Children {
+		if err := child.encode(enc, false); err != nil {
+			return err
+		}
+	}
+	return enc.EncodeToken(start.End())
+}
+
+func writeXML(w http.ResponseWriter, status int, e element) error {
+	var data bytes.Buffer
+	enc := xml.NewEncoder(&data)
+	if err := e.encode(enc, true); err != nil {
+		return err
+	}
+	if err := enc.Close(); err != nil {
+		return err
+	}
+	if data.Len() > 8<<20 {
 		return failure(507)
 	}
 	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
 	w.WriteHeader(status)
-	_, _ = w.Write(data)
+	_, _ = data.WriteTo(w)
 	return nil
 }
 func propstat(props []element, code int) element {
@@ -184,7 +220,7 @@ func (q *request) propfind(w http.ResponseWriter) error {
 	}
 	var out bytes.Buffer
 	enc := xml.NewEncoder(&out)
-	container := xml.StartElement{Name: dav("multistatus", "").XMLName}
+	container := dav("multistatus", "").start(true)
 	if err := enc.EncodeToken(container); err != nil {
 		return err
 	}
@@ -193,7 +229,10 @@ func (q *request) propfind(w http.ResponseWriter) error {
 		if err != nil {
 			return err
 		}
-		if err = enc.Encode(row); err != nil {
+		if err = row.encode(enc, false); err != nil {
+			return err
+		}
+		if err = enc.Flush(); err != nil {
 			return err
 		}
 		if out.Len() > 8<<20 {

@@ -166,6 +166,14 @@ go test ./internal/clientapp -run '^TestCrossPlatformAcceptanceMatrix$' -count=1
 
 稳定绑定、同步、传输恢复和 checkout 崩溃恢复场景输出以 `FILECLOUD_ATTESTATION` 开头的严格 JSON 记录。门禁按精确白名单拒绝缺失、重复、未知、无法完整解码或带未知字段的记录，并分别验证 `Head == Sync Base`、`Head Root == Sync Base Root ==` 独立重扫的工作树快照、完整 Head parent 历史对象可达、确认输入摘要集合完整保留、journal 清空且无未登记内部路径。真实恢复证明还要求 SourceCommit/Root/Path、PreviousHead/ExpectedHead、CandidateCommit、ResultRoot、五类变化统计、pending 清理、Source/PreviousHead 可达性和非空的恢复前输入摘要集合；期望摘要与从最终历史实际观测到的保留摘要必须完全一致。双空场景允许确认输入集合为空；100 MiB 场景以流式 SHA-256 验证内容，不在 Oracle 中重复缓存整文件。完整 bind/sync checkout 文件系统动作矩阵的每个动作和崩溃边界各自产生证明，顶层矩阵测试名也在 required-pass 清单中。对象发布和 Head 更新矩阵在每个真实子进程 `SIGKILL` 点重开存储，输出旧 Head 与当前 Head，并逐对象验证旧 Head 的 Commit、Directory、File 和 Block 仍可读。当前三平台门禁精确要求 115 条结构化证明：既有收敛、可读性和 bind/sync `between_create_identity` 恢复证明，加上一条由真实构建二进制、真实 `serve` 进程和两个 CLI 客户端完成创建、读取、双向同步、冲突收敛、服务重启及 token 撤销的生命周期证明、两条分别对应成功目录恢复和根恢复的真实二进制证明、一条固定向量证明、两条固定双设备收敛证明和一条平台文件系统原语证明。固定向量由生产规范化、冲突命名、合并和 restore planner 实际计算，并与冻结 ObjectId map 及规范 restore Commit 字节比较；固定收敛使用相同设备 ID、整秒 mtime 和提交时钟，要求两端及三平台均得到 Root `746abb68bf9a6fb9cc2251b96be467622a28dd8a7d6686c73a5f0db97a703599` 与 Head `6b604c48ae82f9a829370976c3f08ce34dee7ea01a1791a336b3363175fcee53`。这些进程测试只证明进程崩溃恢复，不证明物理断电、控制器缓存或硬件故障下的持久性。
 
+### 2026-12-13：大目录与连续同步复验
+
+基线 `fc81b54` 加本次修复，Go 1.27.4。Linux/ext4 与 Windows 11/固定 NTFS 的完整 1B 均通过，分别耗时 371.63 秒和 1,599.10 秒，各校验 115 条结构化证明。Windows 来宾执行前已逐项核对本轮 17 个改动 Go 文件的 SHA-256。macOS 本轮未测。双设备连续写入和缓存到期结果见[性能记录](../operations/performance-baseline.md#双设备持续同步与本机缓存)。
+
+Windows 11（10.0.26200.8037，amd64，固定 NTFS）上，改名测试改用打开的文件句柄记录文件 ID，避免 `os.Stat` 在稍后调用 `os.SameFile` 时读到新路径的身份。大小写敏感子目录用例改用生产函数生成合法的恢复目录名，确保能运行到目录能力检查。两组用例在来宾上复测通过。
+
+Windows 第二轮的外层门禁拒绝了超大文件测试的 Linux 专用跳过。改用 NTFS `FSCTL_SET_SPARSE` 建立稀疏文件，再设置为 1 TiB + 1 字节，验证扫描器在读取内容前拒绝。该用例在来宾单独运行两次，并在第三轮完整矩阵中通过。未放宽超时和跳过白名单。另已通过 [Windows 桌面双设备测试](../acceptance/desktop-preview.md)及 [Word、Excel 真实编辑验收](../acceptance/webdav-office.md)。
+
 ### #54：Publication 生命周期重构验收（2026-11-20）
 
 验收基线为 #53 的收尾提交 `44f27791c4c74e8773bb18c3bbef4175c9422722`。核对了 Sync、watch 和 Safe Restore 的调用路径：发布统一经过 `_publicationLifecycle.Advance`；`pending_publications` 的运行时 SQL 由 `publication_persistence.go` 持有，unbind 在原事务内调用该模块清理候选。三端使用 Go 1.26.6。本地先以 `go test -count=1 ./...` 通过完整回归，再将同一份源码归档解到各自的本地卷运行上述 1B 命令。归档可用 `git archive --format=tar.gz 44f2779 -- cmd internal tools go.mod go.sum` 重建，SHA-256 为 `362550779f6854bf84c805d9c490dd348da7c76a55598491b6aa2deddf32135b`。
@@ -218,7 +226,7 @@ APFS 的公共 `filesystem-primitives` 证明实测 no-follow、文件身份、`
 
 ### Watch 与服务生命周期
 
-- watch 必须调用与显式 sync 相同的完整扫描器；重复“扫描竞态”全部场景，结果和错误语义必须一致，不能仅依据 mtime 或事件列表发布。
+- watch 必须调用与显式 sync 相同的完整扫描器；重复“扫描竞态”全部场景，不稳定的一轮必须失败，不能仅依据 mtime 或事件列表发布。watch 对扫描、上传和发布复查期间的本地变化发出警告，等到下一轮再走原恢复流程。验证原子保存叠加发布前再次修改时，另一设备最终读到最后保存的内容；删除确认、恢复确认和其他错误仍须交给用户处理。
 - watch 持有绑定锁时显式 sync 必须拒绝，同一绑定第二个 watch 也必须拒绝；不同绑定可以并行。
 - 当一次扫描耗时超过 interval 时不得并发启动下一轮；停止信号等待当前持久化步骤到达可恢复边界后退出。
 - `healthz` 不依赖存储；元数据库不可读、对象目录不可写或数据目录锁异常时 `readyz` 返回 503，且不泄露内部路径。

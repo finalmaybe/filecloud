@@ -88,6 +88,37 @@ func TestSyncReusesOnlyVerifiedUnchangedFiles(t *testing.T) {
 	assertTestConverged(t, env, dir, tree)
 }
 
+func TestScanCacheRejectsSubstitutedBlockID(t *testing.T) {
+	_, dir, tree, _, _ := newEmptySyncPair(t)
+	writeLibraryIgnoreFile(t, filepath.Join(tree, "note"), "original")
+	if err := syncTestWorktree(t, dir, tree); err != nil {
+		t.Fatal(err)
+	}
+	db, err := openClientDB(filepath.Join(dir, _clientDatabaseName), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	result, err := db.Exec(`UPDATE scan_file_cache SET file_data=? WHERE path='note' AND length(file_data)=64`, []byte(object.ID([]byte("replaced"))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := result.RowsAffected(); err != nil || n != 1 {
+		t.Fatal("missing compact verification record", err)
+	}
+	before := readTestBinding(t, dir, tree)
+	if err := syncTestWorktree(t, dir, tree); err != nil {
+		t.Fatal(err)
+	}
+	var block []byte
+	if err := db.QueryRow(`SELECT file_data FROM scan_file_cache WHERE path='note'`).Scan(&block); err != nil {
+		t.Fatal(err)
+	}
+	if string(block) != object.ID([]byte("original")) || readTestBinding(t, dir, tree) != before {
+		t.Fatal("substituted block was not repaired from disk against the original baseline")
+	}
+}
+
 func TestSyncRechecksOnlyHintedSubtree(t *testing.T) {
 	_, dir, tree, _, _ := newEmptySyncPair(t)
 	for _, path := range []string{"docs/note", "docset/note"} {

@@ -251,21 +251,23 @@ func canonicalFile(data []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, block := range value.Blocks {
+	return File{Blocks: value.Blocks, Size: size}.CanonicalBytes()
+}
+
+// CanonicalBytes validates a typed file without a JSON round trip.
+func (f File) CanonicalBytes() ([]byte, error) {
+	if f.Size > MaxFileSize || len(f.Blocks) > MaxFileBlocks {
+		return nil, ErrPayloadTooLarge
+	}
+	if f.Size < 0 || int64(len(f.Blocks)) != (f.Size+MaxBlockSize-1)/MaxBlockSize {
+		return nil, errors.New("file size does not match block count")
+	}
+	for _, block := range f.Blocks {
 		if !ValidID(block) {
 			return nil, errors.New("invalid block id")
 		}
 	}
-	minimum := int64(0)
-	maximum := int64(0)
-	if len(value.Blocks) > 0 {
-		minimum = int64(len(value.Blocks)-1)*MaxBlockSize + 1
-		maximum = int64(len(value.Blocks)) * MaxBlockSize
-	}
-	if size < minimum || size > maximum {
-		return nil, errors.New("file size does not match block count")
-	}
-	return appendFile(nil, value), nil
+	return f.Bytes(), nil
 }
 
 type directoryObject struct {
@@ -395,23 +397,32 @@ func canonicalDirectory(data []byte) ([]byte, error) {
 	if value.Type != "Directory" || value.Version != 1 || value.Entries == nil {
 		return nil, errors.New("invalid directory object")
 	}
-	seen := make(map[string]struct{}, len(value.Entries))
+	return Directory{Entries: value.Entries}.CanonicalBytes()
+}
+
+// CanonicalBytes applies the same ordering, name and reference rules to locally built trees.
+func (d Directory) CanonicalBytes() ([]byte, error) {
+	if len(d.Entries) > MaxDirectoryEntries {
+		return nil, ErrPayloadTooLarge
+	}
+	seen := make(map[string]struct{}, len(d.Entries))
+	fold := cases.Fold()
 	previous := ""
-	for i, entry := range value.Entries {
-		if !ValidID(entry.ID) || (entry.Type != "File" && entry.Type != "Directory") || !validTimestamp(entry.ModifiedAt) || !validName(entry.Name) {
+	for i, entry := range d.Entries {
+		if !ValidID(entry.ID) || (entry.Type != "File" && entry.Type != "Directory") || !validTimestamp(entry.ModifiedAt) || !utf8.ValidString(entry.Name) || !validName(entry.Name) {
 			return nil, errors.New("invalid directory entry")
 		}
 		if i > 0 && strings.Compare(previous, entry.Name) >= 0 {
 			return nil, errors.New("directory entries are not sorted")
 		}
 		previous = entry.Name
-		key := cases.Fold().String(entry.Name)
+		key := fold.String(entry.Name)
 		if _, exists := seen[key]; exists {
 			return nil, errors.New("directory name collision")
 		}
 		seen[key] = struct{}{}
 	}
-	return appendDirectory(nil, value), nil
+	return d.Bytes(), nil
 }
 
 type commitObject struct {
