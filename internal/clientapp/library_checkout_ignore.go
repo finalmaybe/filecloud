@@ -294,7 +294,7 @@ func verifyCheckoutView(ctx context.Context, options bindOptions, targetRoot str
 			}
 		}
 		if _, retained := options.retainedDirs[value.path]; value.kind == "Directory" && target.mtime != value.mtime &&
-			(!retained || isCheckoutAncestor(value.path, options.syncFileReplacement)) {
+			(!retained || options.additionParents[value.path] || isCheckoutAncestor(value.path, options.syncFileReplacement)) {
 			return worktreeSnapshot{}, fmt.Errorf("worktree directory %q did not match its fixed target mtime", target.path)
 		}
 		delete(actual, target.path)

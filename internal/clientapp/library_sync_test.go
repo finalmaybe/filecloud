@@ -6293,6 +6293,18 @@ func TestLibrarySyncRemoteApplyPreservesOpenFileModification(t *testing.T) {
 	}
 }
 
+// Recovery fault tests need a real capture. Adding a file alone no longer
+// moves the existing base file, so also change its tracked modification time.
+func stageMixedRemoteChange(t *testing.T, tree string) {
+	t.Helper()
+	writeLibraryIgnoreFile(t, filepath.Join(tree, "remote"), "remote")
+	base := filepath.Join(tree, "base")
+	stamp := fileReplacementTestStat(t, tree, "base").ModTime().Add(-time.Hour)
+	if err := os.Chtimes(base, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestLibrarySyncRecoveryPreparationRetriesEveryBoundary(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -6334,9 +6346,7 @@ func TestLibrarySyncRecoveryPreparationRetriesEveryBoundary(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			environment, publisherDir, publisherTree, subscriberDir, subscriberTree, _, _ := newSyncPair(t)
-			if err := os.WriteFile(filepath.Join(publisherTree, "remote"), []byte("remote"), 0o600); err != nil {
-				t.Fatal(err)
-			}
+			stageMixedRemoteChange(t, publisherTree)
 			if err := syncTestWorktree(t, publisherDir, publisherTree); err != nil {
 				t.Fatal(err)
 			}
@@ -6360,9 +6370,7 @@ func TestLibrarySyncFinalizeRetainsRecoveryUntilCleanup(t *testing.T) {
 	t.Run("before finalize", func(t *testing.T) {
 		environment, publisherDir, publisherTree, subscriberDir, subscriberTree, _, _ := newSyncPair(t)
 		before := readTestBinding(t, subscriberDir, subscriberTree)
-		if err := os.WriteFile(filepath.Join(publisherTree, "remote"), []byte("remote"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		stageMixedRemoteChange(t, publisherTree)
 		if err := syncTestWorktree(t, publisherDir, publisherTree); err != nil {
 			t.Fatal(err)
 		}
@@ -6386,9 +6394,7 @@ func TestLibrarySyncFinalizeRetainsRecoveryUntilCleanup(t *testing.T) {
 
 	t.Run("cleanup pending and unbind", func(t *testing.T) {
 		_, publisherDir, publisherTree, subscriberDir, subscriberTree, _, _ := newSyncPair(t)
-		if err := os.WriteFile(filepath.Join(publisherTree, "remote"), []byte("remote"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		stageMixedRemoteChange(t, publisherTree)
 		if err := syncTestWorktree(t, publisherDir, publisherTree); err != nil {
 			t.Fatal(err)
 		}
@@ -6417,9 +6423,7 @@ func TestLibrarySyncFinalizeRetainsRecoveryUntilCleanup(t *testing.T) {
 
 func TestLibrarySyncCleanupDoesNotDeleteReplacement(t *testing.T) {
 	_, publisherDir, publisherTree, subscriberDir, subscriberTree, _, _ := newSyncPair(t)
-	if err := os.WriteFile(filepath.Join(publisherTree, "remote"), []byte("remote"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	stageMixedRemoteChange(t, publisherTree)
 	if err := syncTestWorktree(t, publisherDir, publisherTree); err != nil {
 		t.Fatal(err)
 	}
@@ -6629,9 +6633,7 @@ func TestLibrarySyncRecoveryRollbackRetriesPerRow(t *testing.T) {
 			t.Fatal(err)
 		}
 		baseRoot := scanTestRoot(t, subscriberTree)
-		if err := os.WriteFile(filepath.Join(publisherTree, "remote"), []byte("remote"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		stageMixedRemoteChange(t, publisherTree)
 		if err := syncTestWorktree(t, publisherDir, publisherTree); err != nil {
 			t.Fatal(err)
 		}
@@ -6666,9 +6668,7 @@ func TestLibrarySyncRecoveryRollbackRetriesPerRow(t *testing.T) {
 	t.Run("parent sync failure", func(t *testing.T) {
 		_, publisherDir, publisherTree, subscriberDir, subscriberTree, _, _ := newSyncPair(t)
 		baseRoot := scanTestRoot(t, subscriberTree)
-		if err := os.WriteFile(filepath.Join(publisherTree, "remote"), []byte("remote"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		stageMixedRemoteChange(t, publisherTree)
 		if err := syncTestWorktree(t, publisherDir, publisherTree); err != nil {
 			t.Fatal(err)
 		}
@@ -6851,9 +6851,7 @@ func TestLibrarySyncRollbackVerifiesInstalledFileContent(t *testing.T) {
 
 func TestLibrarySyncFinalizedCleanupDetectsHeldFileWrite(t *testing.T) {
 	_, publisherDir, publisherTree, subscriberDir, subscriberTree, _, _ := newSyncPair(t)
-	if err := os.WriteFile(filepath.Join(publisherTree, "remote"), []byte("remote"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	stageMixedRemoteChange(t, publisherTree)
 	if err := syncTestWorktree(t, publisherDir, publisherTree); err != nil {
 		t.Fatal(err)
 	}
@@ -6996,6 +6994,9 @@ func TestLibrarySyncRemoteApplyRetainsFixedTargetAndDetectsHeadAdvance(t *testin
 	err = syncTestWorktree(t, subscriberDir, subscriberTree)
 	if !errors.Is(err, errHeadAdvancedDuringCheckout) {
 		t.Fatalf("advanced Head error=%v", err)
+	}
+	if code := syncErrorCode(err); code != "head_advanced" {
+		t.Fatalf("desktop cannot distinguish a newer Head from failure: %s", code)
 	}
 	if _, retryErr := watchRetryDelay(err, 0, io.Discard); retryErr != nil {
 		t.Fatalf("watch stopped after Head advanced: %v", retryErr)

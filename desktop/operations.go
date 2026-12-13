@@ -362,17 +362,22 @@ func (s *Workspace) syncOne(id, prefix string) error {
 		}
 	}
 	stamp := now.UTC().Format(time.RFC3339Nano)
+	old := s.problems[id]
+	s.problems[id] = code
 	delay := fallbackSyncInterval
-	if code == "offline" || code == "retry_later" {
+	switch code {
+	case "":
+		s.data.LastSuccess[id] = stamp
+	case "head_advanced":
+		// The pinned version is on disk. Queue a fresh round even if the
+		// notification was already consumed, without reusing any approval.
+		delete(s.problems, id)
+		delay = 0
+	case "offline", "retry_later":
 		delay = max(delay, min(5*time.Minute, 2*s.delays[id]))
 	}
 	s.delays[id] = delay
 	s.due[id] = now.Add(delay)
-	if code == "" {
-		s.data.LastSuccess[id] = stamp
-	}
-	old := s.problems[id]
-	s.problems[id] = code
 	lastUnchanged := false
 	if result == "no_change" {
 		for i := len(s.data.Activity) - 1; i >= 0; i-- {
@@ -386,20 +391,20 @@ func (s *Workspace) syncOne(id, prefix string) error {
 		if scanned && result != "no_change" {
 			s.activity(id, "scan_completed", now)
 		}
-		if code == "" && result == "ok" {
+		switch {
+		case code == "" && result == "ok", code == "head_advanced":
 			for _, file := range files {
 				file.Time = stamp
 				s.appendActivity(file)
 			}
-		}
-		kind := code
-		if kind == "" {
-			kind = "completed"
-			if result == "no_change" {
-				kind = "no_change"
+			if code == "" {
+				s.activity(id, "completed", now)
 			}
+		case code == "":
+			s.activity(id, "no_change", now)
+		default:
+			s.activity(id, code, now)
 		}
-		s.activity(id, kind, now)
 	}
 	if err := s.save(); err != nil {
 		return err

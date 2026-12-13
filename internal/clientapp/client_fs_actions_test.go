@@ -2685,8 +2685,8 @@ func TestPublicSyncSubprocessCrashMatrix(t *testing.T) {
 					if err := os.RemoveAll(filepath.Join(publisherTree, "old")); err != nil {
 						t.Fatal(err)
 					}
-				} else if err := os.WriteFile(filepath.Join(publisherTree, "remote"), []byte("remote"), 0o600); err != nil {
-					t.Fatal(err)
+				} else {
+					stageMixedRemoteChange(t, publisherTree)
 				}
 				if err := syncTestWorktreeConfirmingDeletes(t, publisherDir, publisherTree); err != nil {
 					t.Fatal(err)
@@ -2898,9 +2898,7 @@ func TestPublicSyncTransactionCrashMatrix(t *testing.T) {
 			if err := subscriberDB.Close(); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(filepath.Join(publisherTree, "remote"), []byte("remote"), 0o600); err != nil {
-				t.Fatal(err)
-			}
+			stageMixedRemoteChange(t, publisherTree)
 			if err := syncTestWorktree(t, publisherDir, publisherTree); err != nil {
 				t.Fatal(err)
 			}
@@ -3089,9 +3087,7 @@ func TestPublicUnbindRollbackSubprocessCrash(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				if err := os.WriteFile(filepath.Join(publisherTree, "remote"), []byte("remote"), 0o600); err != nil {
-					t.Fatal(err)
-				}
+				stageMixedRemoteChange(t, publisherTree)
 				if err := syncTestWorktreeConfirmingDeletes(t, publisherDir, publisherTree); err != nil {
 					t.Fatal(err)
 				}

@@ -221,6 +221,7 @@ const labels: Record<string, string> = {
   offline: "离线待重试",
   file_in_use: "本地文件正被占用，关闭文件后会自动重试。",
   retry_later: "服务暂不可用，等待重试",
+  head_advanced: "本轮文件已保存，云端又有更新，需继续同步。",
   dav_locked: "文件正在网络盘中编辑，本地修改已保留。",
   interrupted: "同步结果未知，请检查后重试",
   unknown: "操作未完成，请检查连接、账号或目录后重试。",

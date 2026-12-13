@@ -125,17 +125,16 @@ func cancelChangedFileReplacementCapture(ctx context.Context, db *sql.DB, root *
 	return true, nil
 }
 
-type syncFileReplacementPlan struct {
-	old     checkoutPath
+type incrementalCheckoutPlan struct {
+	old     checkoutPath // Empty for additions: no existing file needs to be captured.
 	targets []checkoutPath
+	parents map[string]bool
 	dirs    map[string]retainedCheckoutDirectory
 }
 
-// A directory object ID includes its children. It can change without a directory
-// replacement; compare leaf entries and require an identical path/type layout.
-func planSyncFileReplacement(ctx context.Context, db *sql.DB, options bindOptions, baseRoot string,
-	stable worktreeSnapshot, targets, omitted []checkoutPath) (*syncFileReplacementPlan, error) {
-	if stable.needsCheckout || len(stable.paths) != len(targets) {
+func planIncrementalCheckout(ctx context.Context, db *sql.DB, options bindOptions, baseRoot string,
+	stable worktreeSnapshot, targets, omitted []checkoutPath) (*incrementalCheckoutPlan, error) {
+	if stable.needsCheckout || len(stable.paths) == 0 || len(stable.paths) > len(targets) {
 		return nil, nil
 	}
 	var hasIntents bool
@@ -161,43 +160,21 @@ func planSyncFileReplacement(ctx context.Context, db *sql.DB, options bindOption
 			}
 		}
 	}
-	if len(baseline) != len(targets) {
+	plan := incrementalCheckoutTargets(baseline, targets)
+	if plan == nil {
 		return nil, nil
 	}
-	base := make(map[string]checkoutPath, len(baseline))
-	for _, path := range baseline {
-		base[path.path] = path
-	}
-	var changed string
-	for _, target := range targets {
-		prior, ok := base[target.path]
-		if !ok || prior.kind != target.kind {
-			return nil, nil
-		}
-		if target.kind == "File" && !sameCheckoutFile(prior, target) {
-			if changed != "" {
-				return nil, nil
-			}
-			changed = target.path
-		}
-	}
-	if changed == "" {
-		return nil, nil
-	}
-	for _, target := range targets {
-		if target.kind == "Directory" && base[target.path].mtime != target.mtime && !isCheckoutAncestor(target.path, changed) {
-			return nil, nil
-		}
-	}
-	plan := &syncFileReplacementPlan{targets: fileReplacementTargets(targets, changed), dirs: make(map[string]retainedCheckoutDirectory)}
+	replaced := plan.old
+	plan.old = checkoutPath{}
+	plan.dirs = make(map[string]retainedCheckoutDirectory, len(plan.parents))
 	for _, path := range stable.paths {
 		switch {
-		case path.path == changed:
-			if path.kind != "File" || !sameCheckoutFile(path, base[changed]) {
+		case path.path == replaced.path:
+			if path.kind != "File" || !sameCheckoutFile(path, replaced) {
 				return nil, nil
 			}
 			plan.old = path
-		case isCheckoutAncestor(path.path, changed):
+		case plan.parents[path.path]:
 			if path.kind != "Directory" {
 				return nil, nil
 			}
@@ -219,10 +196,53 @@ func planSyncFileReplacement(ctx context.Context, db *sql.DB, options bindOption
 				mtime: time.Unix(stat.Mtim.Sec, stat.Mtim.Nsec).UTC().Format(time.RFC3339Nano)}
 		}
 	}
-	if plan.old.path == "" || len(plan.dirs)+1 != len(plan.targets) || len(plan.targets) != strings.Count(changed, "/")+1 {
+	if plan.old.path != replaced.path || len(plan.dirs) != len(plan.parents) {
 		return nil, nil
 	}
 	return plan, nil
+}
+
+// Limit the journal to one replacement or a set of new files under existing
+// directories. Directory IDs also change when only their children change.
+func incrementalCheckoutTargets(baseline, targets []checkoutPath) *incrementalCheckoutPlan {
+	base := make(map[string]checkoutPath, len(baseline))
+	for _, path := range baseline {
+		base[path.path] = path
+	}
+	changed := make(map[string]bool)
+	var replaced checkoutPath
+	for _, target := range targets {
+		prior, ok := base[target.path]
+		switch {
+		case !ok && target.kind == "File":
+			changed[target.path] = true
+		case !ok || prior.kind != target.kind:
+			return nil
+		case target.kind == "File" && !sameCheckoutFile(prior, target):
+			replaced = prior
+			changed[target.path] = true
+		}
+	}
+	if replaced.path != "" {
+		if len(changed) != 1 || len(targets) != len(base) {
+			return nil
+		}
+	} else if len(changed) == 0 || len(targets)-len(base) != len(changed) {
+		return nil // A missing old path implies a deletion or rename.
+	}
+	parents := syncPathAncestors(changed)
+	var scope []checkoutPath
+	for _, target := range targets {
+		if changed[target.path] || parents[target.path] {
+			scope = append(scope, target)
+		} else if target.kind == "Directory" && base[target.path].mtime != target.mtime {
+			return nil
+		}
+	}
+	if replaced.path == "" && len(scope) == len(targets) {
+		return nil // Nothing to skip; keep the full journal unambiguous on restart.
+	}
+	return &incrementalCheckoutPlan{targets: scope, old: replaced, parents: parents}
 }
 
 func sameCheckoutFile(a, b checkoutPath) bool {
@@ -243,9 +263,11 @@ func fileReplacementTargets(paths []checkoutPath, file string) []checkoutPath {
 	return targets
 }
 
-func saveSyncFileReplacement(ctx context.Context, tx *sql.Tx, worktree string, plan *syncFileReplacementPlan) error {
-	if _, err := tx.ExecContext(ctx, `INSERT INTO checkout_file_replacements(worktree,path) VALUES (?,?)`, worktree, plan.old.path); err != nil {
-		return err
+func saveIncrementalCheckout(ctx context.Context, tx *sql.Tx, worktree string, plan *incrementalCheckoutPlan) error {
+	if plan.old.path != "" {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO checkout_file_replacements(worktree,path) VALUES (?,?)`, worktree, plan.old.path); err != nil {
+			return err
+		}
 	}
 	// The retained-directory journal also supplies the identity for nested
 	// recovery names when no user ignore rules are active.
@@ -260,7 +282,7 @@ func saveSyncFileReplacement(ctx context.Context, tx *sql.Tx, worktree string, p
 			return err
 		}
 		if changed, err := result.RowsAffected(); err != nil || changed != 1 {
-			return errors.Join(errors.New("single-file checkout ancestor identity changed"), err)
+			return errors.Join(errors.New("incremental checkout ancestor identity changed"), err)
 		}
 	}
 	return saveCheckoutPathsWith(ctx, tx, worktree, plan.targets)
@@ -276,18 +298,46 @@ func validateFileReplacementIntents(ctx context.Context, db *sql.DB, options bin
 		FROM sync_recoveries WHERE worktree=?`, file, options.worktree).Scan(&count, &matching); err != nil || count != 1 || matching != 1 {
 		return errors.Join(errors.New("single-file checkout recovery does not match its scope"), err)
 	}
+	return validateIncrementalIntents(ctx, db, options, targets)
+}
+
+// The applying transaction persists either the entire tree, one replacement,
+// or just the additions and their parents. Never widen a partial journal on restart.
+func resumeFileAdditions(ctx context.Context, db *sql.DB, options bindOptions, baseRoot string, targets []checkoutPath, promotions int) (*incrementalCheckoutPlan, error) {
+	var count int
+	var captures bool
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*), EXISTS(SELECT 1 FROM sync_recoveries WHERE worktree=?)
+		FROM checkout_paths WHERE worktree=?`, options.worktree, options.worktree).Scan(&count, &captures); err != nil || count == len(targets) {
+		return nil, err
+	}
+	if captures || promotions != 0 || count == 0 {
+		return nil, errors.New("incomplete checkout intents")
+	}
+	baseline, _, err := deriveRemotePathsWithRules(ctx, options, baseRoot, options.scanConfig.ignore, scannedCheckoutFiles(targets))
+	if err != nil {
+		return nil, err
+	}
+	plan := incrementalCheckoutTargets(baseline, targets)
+	if plan == nil || plan.old.path != "" {
+		return nil, errors.New("file addition intents do not match the pinned snapshots")
+	}
+	return plan, validateIncrementalIntents(ctx, db, options, plan.targets)
+}
+
+func validateIncrementalIntents(ctx context.Context, db *sql.DB, options bindOptions, targets []checkoutPath) error {
+	var count, matching int
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM checkout_paths WHERE worktree=?`, options.worktree).Scan(&count); err != nil || count != len(targets) {
-		return errors.Join(errors.New("single-file checkout intents do not match their scope"), err)
+		return errors.Join(errors.New("incremental checkout intents do not match their scope"), err)
 	}
 	for _, path := range targets {
 		if path.kind == "Directory" {
 			if _, ok := options.retainedDirs[path.path]; !ok {
-				return fmt.Errorf("single-file checkout ancestor %q has no retained identity", path.path)
+				return fmt.Errorf("incremental checkout ancestor %q has no retained identity", path.path)
 			}
 		}
 		if err := db.QueryRowContext(ctx, `SELECT 1 FROM checkout_paths WHERE worktree=? AND path=? AND type=?
 			AND object_id=? AND canonical_mtime=? AND size=?`, options.worktree, path.path, path.kind, path.id, path.mtime, path.size).Scan(&matching); err != nil {
-			return fmt.Errorf("single-file checkout intent %q does not match its target: %w", path.path, err)
+			return fmt.Errorf("incremental checkout intent %q does not match its target: %w", path.path, err)
 		}
 	}
 	return nil

@@ -247,7 +247,8 @@ func (s *syncStream) finish(err error) error {
 		err = errors.New(msg.Code)
 	}
 	enc := json.NewEncoder(s.writer)
-	if msg.Outcome == "ok" {
+	// A newer Head is detected only after the pinned checkout has been finalized.
+	if msg.Outcome == "ok" || msg.Code == "head_advanced" {
 		for _, change := range s.fileChanges {
 			if err := enc.Encode(struct {
 				Type string `json:"type"`
@@ -292,6 +293,8 @@ func syncErrorCode(err error) string {
 		return "file_in_use"
 	case errors.Is(err, os.ErrPermission):
 		return "permission_denied"
+	case errors.Is(err, errHeadAdvancedDuringCheckout):
+		return "head_advanced"
 	case errors.Is(err, errSyncBaseUnavailable):
 		return "sync_base_unavailable"
 	case errors.Is(err, errSyncBeforeRestore):

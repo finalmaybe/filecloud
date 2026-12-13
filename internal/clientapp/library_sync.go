@@ -399,22 +399,28 @@ func continueSyncCheckout(ctx context.Context, db *sql.DB, options bindOptions, 
 			}
 			return err
 		}
-	} else if options.scanConfig.ignore.Active() || options.syncFileReplacement != "" {
+	} else if pending.ApplyState == "applying" {
 		options.retainedDirs, err = loadRetainedCheckoutDirectories(ctx, db, binding.Worktree)
 		if err != nil {
 			return err
 		}
 	}
-	var replacement *syncFileReplacementPlan
+	var plan *incrementalCheckoutPlan
 	if pending.ApplyState == "pending" && len(promotions) == 0 && stable.root == binding.SyncBaseRoot {
-		replacement, err = planSyncFileReplacement(ctx, db, options, binding.SyncBaseRoot, stable, paths, omitted)
-		if err != nil {
-			return err
-		}
+		plan, err = planIncrementalCheckout(ctx, db, options, binding.SyncBaseRoot, stable, paths, omitted)
+	} else if pending.ApplyState == "applying" && options.syncFileReplacement == "" {
+		plan, err = resumeFileAdditions(ctx, db, options, binding.SyncBaseRoot, paths, len(promotions))
+	}
+	if err != nil {
+		return err
 	}
 	materializePaths := paths
-	if replacement != nil {
-		materializePaths = replacement.targets
+	if plan != nil {
+		materializePaths = plan.targets
+		options.syncFileReplacement = plan.old.path
+		if plan.old.path == "" {
+			options.additionParents = plan.parents
+		}
 	} else if options.syncFileReplacement != "" {
 		materializePaths = fileReplacementTargets(paths, options.syncFileReplacement)
 	}
@@ -432,11 +438,11 @@ func continueSyncCheckout(ctx context.Context, db *sql.DB, options bindOptions, 
 		// the stamps used to decide whether the local tree changed.
 		check := options
 		cache := options.scanConfig.verifiedFiles
-		if replacement == nil {
+		if plan == nil {
 			check.scanConfig.verifiedFiles = nil
-		} else if len(cache) != 0 {
+		} else if plan.old.path != "" && len(cache) != 0 {
 			check.scanConfig.verifiedFiles = maps.Clone(cache)
-			delete(check.scanConfig.verifiedFiles, replacement.old.path)
+			delete(check.scanConfig.verifiedFiles, plan.old.path)
 		}
 		verified, err := scanSyncSnapshot(ctx, check, binding.SyncBaseRoot)
 		if err != nil || verified.root != binding.SyncBaseRoot {
@@ -455,8 +461,8 @@ func continueSyncCheckout(ctx context.Context, db *sql.DB, options bindOptions, 
 			}
 			return &unstableWorktreeError{detail: "local worktree changed during checkout download; rerun sync"}
 		}
-		// A replacement plan pins inode identities, which the snapshot root alone cannot verify.
-		if replacement != nil && (verified.needsCheckout || !slices.Equal(verified.paths, stable.paths)) {
+		// Incremental plans pin inode identities, which the snapshot root alone cannot verify.
+		if plan != nil && (verified.needsCheckout || !slices.Equal(verified.paths, stable.paths)) {
 			if err := clearUnstartedCheckout(ctx, db, binding.Worktree); err != nil {
 				return err
 			}
@@ -470,23 +476,22 @@ func continueSyncCheckout(ctx context.Context, db *sql.DB, options bindOptions, 
 				return errors.Join(errSyncIgnoreBlocked, clearUnstartedCheckout(ctx, db, binding.Worktree))
 			}
 		}
-		if replacement == nil {
+		if plan == nil {
 			if err := saveCheckoutPaths(ctx, db, binding.Worktree, paths); err != nil {
 				return err
 			}
 		}
-		if err := registerSyncRecoveryPlan(ctx, db, options.worktreeRoot, binding.Worktree, verified.paths, config, options.retainedDirs, replacement); err != nil {
+		if err := registerSyncRecoveryPlan(ctx, db, options.worktreeRoot, binding.Worktree, verified.paths, config, options.retainedDirs, plan); err != nil {
 			return err
 		}
-		if replacement != nil {
-			options.syncFileReplacement = replacement.old.path
+		if plan != nil {
 			options.retainedDirs, err = loadRetainedCheckoutDirectories(ctx, db, binding.Worktree)
 			if err != nil {
 				return err
 			}
 		}
 		pending.ApplyState = "applying"
-	} else if options.syncFileReplacement == "" {
+	} else if options.syncFileReplacement == "" && plan == nil {
 		if err := saveCheckoutPaths(ctx, db, binding.Worktree, paths); err != nil {
 			return err
 		}
@@ -559,8 +564,8 @@ func continueSyncCheckout(ctx context.Context, db *sql.DB, options bindOptions, 
 		}
 		return snapshot, err
 	}
-	rollbackReplacement := func(err error) error {
-		if installed.path == "" {
+	rollbackIncremental := func(err error) error {
+		if installed.path == "" && plan == nil {
 			return err
 		}
 		return errors.Join(err, rollbackApplyingCheckout(ctx, db, options, config))
@@ -578,7 +583,7 @@ func continueSyncCheckout(ctx context.Context, db *sql.DB, options bindOptions, 
 		if len(latePaths) != 0 {
 			lateErr = errors.New("late conflict paths require rerun sync")
 		}
-		return rollbackReplacement(errors.Join(errors.New("applied remote snapshot did not match its fixed target"), lateErr, err))
+		return rollbackIncremental(errors.Join(errors.New("applied remote snapshot did not match its fixed target"), lateErr, err))
 	}
 	if config.beforeFinalize != nil {
 		if err := config.beforeFinalize(); err != nil {
@@ -593,7 +598,7 @@ func continueSyncCheckout(ctx context.Context, db *sql.DB, options bindOptions, 
 		latePaths[path] = true
 	}
 	if err := verifyAllSyncRecoveries(ctx, db, options.worktreeRoot, binding.Worktree); err != nil {
-		return rollbackReplacement(fmt.Errorf("captured local content changed before finalization: %w", err))
+		return rollbackIncremental(fmt.Errorf("captured local content changed before finalization: %w", err))
 	}
 	ignored, err = registeredSyncRecoveryNames(ctx, db, binding.Worktree)
 	if err != nil {
@@ -608,7 +613,7 @@ func continueSyncCheckout(ctx context.Context, db *sql.DB, options bindOptions, 
 		if len(latePaths) != 0 {
 			lateErr = errors.New("late conflict paths require rerun sync")
 		}
-		return rollbackReplacement(errors.Join(errors.New("remote target changed before finalization"), lateErr, err))
+		return rollbackIncremental(errors.Join(errors.New("remote target changed before finalization"), lateErr, err))
 	}
 	finalRecoveries, err := loadSyncRecoveries(ctx, db, binding.Worktree)
 	if err != nil {
@@ -664,8 +669,8 @@ func continueSyncCheckout(ctx context.Context, db *sql.DB, options bindOptions, 
 	if err := finalizeSyncApply(ctx, db, binding, pending, indexPaths, config, finalValidation); err != nil {
 		var rerun *syncRerunError
 		if errors.As(err, &rerun) {
-			if installed.path != "" {
-				return rollbackReplacement(err)
+			if installed.path != "" || plan != nil {
+				return rollbackIncremental(err)
 			}
 			if _, reconcileErr := reconcilePromotedConflictFiles(ctx, db, options, paths, config); reconcileErr != nil {
 				return errors.Join(err, reconcileErr)
@@ -760,7 +765,7 @@ func clearApplyingCheckout(ctx context.Context, db *sql.DB, worktree string) err
 }
 
 func registerSyncRecoveryPlan(ctx context.Context, db *sql.DB, root *openedWorktree, worktree string, paths []checkoutPath,
-	config libraryClientConfig, retained map[string]retainedCheckoutDirectory, replacement *syncFileReplacementPlan) error {
+	config libraryClientConfig, retained map[string]retainedCheckoutDirectory, plan *incrementalCheckoutPlan) error {
 	if root == nil || root.path != worktree {
 		return errors.New("sync recovery plan has no exact worktree root")
 	}
@@ -773,8 +778,10 @@ func registerSyncRecoveryPlan(ctx context.Context, db *sql.DB, root *openedWorkt
 	}
 	rootMtimeNS := filesystemMtimeNS(time.Unix(rootStat.Mtim.Sec, rootStat.Mtim.Nsec))
 	var top []checkoutPath
-	if replacement != nil {
-		top = []checkoutPath{replacement.old}
+	if plan != nil {
+		if plan.old.path != "" {
+			top = []checkoutPath{plan.old}
+		}
 	} else {
 		for _, path := range paths {
 			parent, _ := splitFSActionPath(path.path)
@@ -794,8 +801,8 @@ func registerSyncRecoveryPlan(ctx context.Context, db *sql.DB, root *openedWorkt
 	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM sync_recoveries WHERE worktree = ?", worktree).Scan(&existing); err != nil || existing != 0 {
 		return errors.Join(errors.New("sync recovery plan already exists"), err, tx.Rollback())
 	}
-	if replacement != nil {
-		if err := saveSyncFileReplacement(ctx, tx, worktree, replacement); err != nil {
+	if plan != nil {
+		if err := saveIncrementalCheckout(ctx, tx, worktree, plan); err != nil {
 			return errors.Join(err, tx.Rollback())
 		}
 	}

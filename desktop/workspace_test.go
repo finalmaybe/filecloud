@@ -6,6 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mingming-cn/filecloud/internal/object"
 	"github.com/mingming-cn/filecloud/internal/syncignore"
 	"github.com/zalando/go-keyring"
 )
@@ -640,6 +645,61 @@ func TestDesktopTwoDevices(t *testing.T) {
 	if a.Snapshot().SignedIn || len(a.Snapshot().Libraries) != 0 {
 		t.Fatal("local data visible after logout")
 	}
+	t.Run("catch up on the next tick when Head advances during download", func(t *testing.T) {
+		upstream, err := url.Parse("http://" + addr)
+		must(t, err)
+		proxy := httputil.NewSingleHostReverseProxy(upstream)
+		first := []byte("first publication in the batch")
+		base := "/v1/libraries/" + id
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case base + "/head/changes":
+				// The checkout result alone must schedule the next round.
+				w.WriteHeader(http.StatusNotFound)
+				return
+			case base + "/blocks/" + object.ID(first):
+				// Publish the second file after the subscriber has pinned the first snapshot.
+				if err := b.RequestSync(id); err != nil {
+					t.Errorf("publish second file: %v", err)
+				}
+			}
+			proxy.ServeHTTP(w, r)
+		}))
+		defer server.Close()
+		c, err := newWorkspace(filepath.Join(root, "subscriber"), cli, build.Version, build.Commit)
+		must(t, err)
+		_, err = c.StartLogin(server.URL, "desktop-test", pass, "subscriber")
+		must(t, err)
+		dir := filepath.Join(root, "batch")
+		must(t, os.Mkdir(dir, 0700))
+		c.pick = func() (string, error) { return dir, nil }
+		_, err = c.PickDirectory(id)
+		must(t, err)
+		must(t, c.Bind(id, dir, false))
+		must(t, os.WriteFile(filepath.Join(pb, "first"), first, 0600))
+		must(t, b.RequestSync(id))
+		must(t, os.WriteFile(filepath.Join(pb, "second"), []byte("second"), 0600))
+		defer c.stopWatches()
+		c.tick(t.Context(), time.Now())
+		if l := c.Snapshot().Libraries[0]; l.Problem != "" || l.LastSuccess != "" {
+			t.Fatalf("intermediate checkout: problem=%q last success=%q", l.Problem, l.LastSuccess)
+		}
+		next := time.Now().Add(time.Second)
+		if c.due[id].After(next) {
+			t.Fatal("newer Head was delayed by the fallback timer")
+		}
+		c.tick(t.Context(), next)
+		for _, file := range []string{"first", "second"} {
+			if fileActivityCount(c, "download", "added", file) != 1 {
+				t.Fatalf("missing or duplicate download on the next tick: %s", file)
+			}
+		}
+		latest, err := c.LibraryInfo(id)
+		must(t, err)
+		if c.states[id].SyncBase != latest.HeadCommitId || c.data.LastSuccess[id] == "" {
+			t.Fatal("did not catch up before the fallback poll")
+		}
+	})
 	t.Run("relogin refreshes multiple bindings independently", func(t *testing.T) {
 		s := makeDevice("many")
 		var ids []string

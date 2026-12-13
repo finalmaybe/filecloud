@@ -135,6 +135,7 @@ type bindOptions struct {
 	scanConfig                                          worktreeScanConfig
 	retainedDirs                                        map[string]retainedCheckoutDirectory
 	syncFileReplacement                                 string
+	additionParents                                     map[string]bool
 }
 
 type clientBinding struct {

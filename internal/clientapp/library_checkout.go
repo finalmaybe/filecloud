@@ -855,7 +855,7 @@ func materializeCheckoutFiles(ctx context.Context, db *sql.DB, options bindOptio
 	for index := len(paths) - 1; index >= 0; index-- {
 		if paths[index].kind == "Directory" {
 			if dir, retained := options.retainedDirs[paths[index].path]; retained {
-				if options.syncFileReplacement != "" && isCheckoutAncestor(dir.path, options.syncFileReplacement) {
+				if options.additionParents[dir.path] || isCheckoutAncestor(dir.path, options.syncFileReplacement) {
 					if err := setFileReplacementDirectoryMtime(ctx, db, options.worktreeRoot, options.worktree, fsPhasePreBase, paths[index], dir, config.fsActionFault); err != nil {
 						return err
 					}
