@@ -368,7 +368,15 @@ func TestLibrarySyncFileReplacementCancelsUnexecutedCaptureAfterRestart(t *testi
 }
 
 func TestLibrarySyncFileReplacementResumesCleanupAfterParentMove(t *testing.T) {
+	t.Run("single", func(t *testing.T) { checkCleanupAfterParentMove(t, false) })
+	t.Run("batch", func(t *testing.T) { checkCleanupAfterParentMove(t, true) })
+}
+
+func checkCleanupAfterParentMove(t *testing.T, batch bool) {
 	pair := newFileReplacementTestPair(t)
+	if batch {
+		writeLibraryIgnoreFile(t, filepath.Join(pair.publisherTree, "base"), "another replacement")
+	}
 	pair.publishReplacement(t)
 	command := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestPublicSyncFSActionCrashHelper$")
 	command.Env = append(os.Environ(), "FILECLOUD_PUBLIC_SYNC_HELPER=1",
@@ -560,7 +568,7 @@ func (p fileReplacementTestPair) assertNoFollowupPublication(t *testing.T) {
 	if got := mustAcceptanceHead(t, p.environment); got != head {
 		t.Fatalf("cleanup made a clean worktree republish: before=%s after=%s", head, got)
 	}
-	for _, table := range []string{"pending_checkouts", "checkout_paths", "checkout_file_replacements", "sync_recoveries", "fs_actions"} {
+	for _, table := range []string{"pending_checkouts", "checkout_paths", "checkout_file_replacements", "checkout_delta_plans", "sync_recoveries", "fs_actions"} {
 		if count := countClientRows(t, p.subscriberDir, table, p.subscriberTree); count != 0 {
 			t.Errorf("%s retained %d journal rows", table, count)
 		}

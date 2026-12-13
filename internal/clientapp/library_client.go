@@ -135,7 +135,9 @@ type bindOptions struct {
 	scanConfig                                          worktreeScanConfig
 	retainedDirs                                        map[string]retainedCheckoutDirectory
 	syncFileReplacement                                 string
-	additionParents                                     map[string]bool
+	delta                                               *incrementalCheckoutPlan
+	prefetchFiles                                       map[string][]byte
+	prefetchBlocks                                      map[string]blockSource
 }
 
 type clientBinding struct {
@@ -1609,7 +1611,7 @@ func initializeClientDB(ctx context.Context, clientDir string, syncDir func(stri
 	return db, nil
 }
 
-const _clientSchemaVersion = 30
+const _clientSchemaVersion = 31
 
 var legacyClientV12Columns = map[string][]string{
 	"bindings":             {"server_url|TEXT|1||0", "library_id|TEXT|1||0", "worktree|TEXT|1||1", "user_id|TEXT|1||0", "device_id|TEXT|1||0", "sync_base_commit|TEXT|1||0", "sync_base_root|TEXT|1||0", "head_etag|TEXT|1||0", "access_token|BLOB|1||0"},
@@ -2272,6 +2274,11 @@ func validateClientSchemaVersion(ctx context.Context, db *sql.DB) error {
 		}
 	}
 	version := versions[len(versions)-1]
+	if version >= 31 {
+		if err := validateCheckoutDeltaSchema(ctx, db); err != nil {
+			return err
+		}
+	}
 	if version >= 30 {
 		var schema string
 		if err := db.QueryRowContext(ctx, `SELECT sql FROM sqlite_schema WHERE type='table' AND name='scan_file_cache'`).Scan(&schema); err != nil || canonicalSQLiteSQL(schema) != canonicalSQLiteSQL(scanCacheSchema) {
@@ -3018,6 +3025,12 @@ func initializeClientSchema(ctx context.Context, db *sql.DB) error {
 	if _, err := tx.ExecContext(ctx, strings.Replace(scanCacheSchema, "CREATE TABLE", "CREATE TABLE IF NOT EXISTS", 1)); err != nil {
 		return fail(err)
 	}
+	if _, err := tx.ExecContext(ctx, strings.Replace(checkoutDeltaSchema, "CREATE TABLE", "CREATE TABLE IF NOT EXISTS", 1)); err != nil {
+		return fail(err)
+	}
+	if err := validateCheckoutDeltaSchema(ctx, tx); err != nil {
+		return fail(err)
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO client_schema_migrations(version) VALUES (13);
 		INSERT OR IGNORE INTO client_schema_migrations(version) VALUES (14);
 		INSERT OR IGNORE INTO client_schema_migrations(version) VALUES (15);
@@ -3035,7 +3048,8 @@ func initializeClientSchema(ctx context.Context, db *sql.DB) error {
 		INSERT OR IGNORE INTO client_schema_migrations(version) VALUES (27);
 		INSERT OR IGNORE INTO client_schema_migrations(version) VALUES (28);
 		INSERT OR IGNORE INTO client_schema_migrations(version) VALUES (29);
-		INSERT OR IGNORE INTO client_schema_migrations(version) VALUES (30)`); err != nil {
+		INSERT OR IGNORE INTO client_schema_migrations(version) VALUES (30);
+		INSERT OR IGNORE INTO client_schema_migrations(version) VALUES (31)`); err != nil {
 		return fail(err)
 	}
 	if err := _validateClientV24Schema(ctx, tx); err != nil {

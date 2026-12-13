@@ -6597,18 +6597,17 @@ func TestLibrarySyncUnbindRollsBackPartialNestedDirectory(t *testing.T) {
 	if err := syncTestWorktree(t, publisherDir, publisherTree); err != nil {
 		t.Fatal(err)
 	}
-	installs := 0
+	interrupted := errors.New("partial nested install")
 	err := runLibraryWithConfig(t.Context(), []string{"sync", "--client-dir", subscriberDir, "--worktree", subscriberTree},
 		strings.NewReader(""), io.Discard, io.Discard, libraryClientConfig{checkFilesystem: func(*os.File) error { return nil },
-			afterCheckoutInstall: func(string, string) error {
-				installs++
-				if installs == 4 {
-					return errors.New("partial nested install")
+			afterCheckoutInstall: func(path, _ string) error {
+				if path == "nested/new/deep/remote" {
+					return interrupted
 				}
 				return nil
 			}})
-	if err == nil {
-		t.Fatal("expected partial nested apply failure")
+	if !errors.Is(err, interrupted) {
+		t.Fatalf("expected partial nested apply failure: %v", err)
 	}
 	if err := runLibraryWithConfig(t.Context(), []string{"unbind", "--client-dir", subscriberDir, "--worktree", subscriberTree},
 		strings.NewReader(""), io.Discard, io.Discard, libraryClientConfig{checkFilesystem: func(*os.File) error { return nil }}); err != nil {

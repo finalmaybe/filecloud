@@ -19,7 +19,7 @@ func TestSyncReusesOnlyVerifiedUnchangedFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = db.Exec(`DROP TABLE scan_file_cache; DELETE FROM client_schema_migrations WHERE version=30`)
+	_, err = db.Exec(`DROP TABLE checkout_delta_plans; DROP TABLE scan_file_cache; DELETE FROM client_schema_migrations WHERE version>=30`)
 	db.Close()
 	if err != nil {
 		t.Fatal(err)

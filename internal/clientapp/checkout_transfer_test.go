@@ -21,13 +21,16 @@ import (
 
 // Start with identical worktrees but no checkout object cache on the receiving
 // client, as after binding an existing local folder. Change one file upstream.
-func coldCheckoutFixture(t testing.TB, files int, latency time.Duration) func() int64 {
+func coldCheckoutFixture(t testing.TB, files int, latency time.Duration, move bool) func() int64 {
 	t.Helper()
 	env := newLibraryCLIEnvironment(t, libraryapi.Config{})
 	var measuring atomic.Bool
 	var requests atomic.Int64
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if measuring.Load() {
+			if move && (strings.Contains(r.URL.Path, "/objects/files/") || strings.Contains(r.URL.Path, "/blocks/")) {
+				t.Error("downloaded locally available file data during move")
+			}
 			requests.Add(1)
 			time.Sleep(latency)
 		}
@@ -38,8 +41,12 @@ func coldCheckoutFixture(t testing.TB, files int, latency time.Duration) func() 
 	pubDir, subDir := filepath.Join(t.TempDir(), "client"), filepath.Join(t.TempDir(), "client")
 	mtime := time.Unix(1700000000, 0)
 	data := make([]byte, 4096)
+	var original string
 	for i := range files {
 		binary.BigEndian.PutUint64(data, uint64(i))
+		if i == 0 {
+			original = string(data)
+		}
 		for _, tree := range []string{pub, sub} {
 			name := filepath.Join(tree, fmt.Sprintf("file-%04d", i))
 			if err := os.WriteFile(name, data, 0600); err != nil {
@@ -65,7 +72,16 @@ func coldCheckoutFixture(t testing.TB, files int, latency time.Duration) func() 
 		t.Fatalf("folder preview: %v, identical=%v", err, plan.Identical)
 	}
 	run(append(args, "--merge-existing", plan.Candidate), io.Discard)
-	if err := os.WriteFile(filepath.Join(pub, "file-0000"), []byte("new version"), 0600); err != nil {
+	name, want := "file-0000", "new version"
+	if move {
+		name, want = "nested/moved", original
+		if err := os.Mkdir(filepath.Join(pub, "nested"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(filepath.Join(pub, "file-0000"), filepath.Join(pub, name)); err != nil {
+			t.Fatal(err)
+		}
+	} else if err := os.WriteFile(filepath.Join(pub, name), []byte(want), 0600); err != nil {
 		t.Fatal(err)
 	}
 	run([]string{"library", "sync", "--client-dir", pubDir, "--worktree", pub}, io.Discard)
@@ -73,18 +89,22 @@ func coldCheckoutFixture(t testing.TB, files int, latency time.Duration) func() 
 		measuring.Store(true)
 		run([]string{"library", "sync", "--client-dir", subDir, "--worktree", sub}, io.Discard)
 		measuring.Store(false)
-		if got, err := os.ReadFile(filepath.Join(sub, "file-0000")); err != nil || string(got) != "new version" {
+		if got, err := os.ReadFile(filepath.Join(sub, name)); err != nil || string(got) != want {
 			t.Fatalf("checked out %q, err=%v", got, err)
 		}
 		return requests.Load()
 	}
 }
 
+func TestColdCheckoutMoveReusesLocalBlocks(t *testing.T) {
+	coldCheckoutFixture(t, 16, 0, true)()
+}
+
 func TestColdCheckoutTransfersOnlyChangedFile(t *testing.T) {
 	for _, rules := range []string{`{}`, `{"Patterns":["*.tmp"]}`} {
 		t.Run(rules, func(t *testing.T) {
 			setLibraryIgnoreRules(t, rules)
-			sync := coldCheckoutFixture(t, 16, 0)
+			sync := coldCheckoutFixture(t, 16, 0, false)
 			// Head, Commit, Directory, changed File and Block are constant-size work.
 			if requests := sync(); requests > 10 {
 				t.Errorf("single-file update used %d HTTP requests for 16 files", requests)
@@ -160,7 +180,7 @@ func BenchmarkSyncColdSingleFileUpdate(b *testing.B) {
 			var total int64
 			for range b.N {
 				b.StopTimer()
-				sync := coldCheckoutFixture(b, 1000, delay)
+				sync := coldCheckoutFixture(b, 1000, delay, false)
 				b.StartTimer()
 				total += sync()
 			}

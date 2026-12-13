@@ -596,6 +596,9 @@ func cachedRemoteObject(ctx context.Context, options bindOptions, kind, id strin
 		return err
 	}
 	return cachedDownload(ctx, options, kind, id, func() ([]byte, error) {
+		if kind == "files" && options.prefetchFiles[id] != nil {
+			return options.prefetchFiles[id], nil
+		}
 		if options.base == nil {
 			return nil, errors.New("authoritative cached object is absent")
 		}
@@ -616,6 +619,11 @@ func cachedRemoteObject(ctx context.Context, options bindOptions, kind, id strin
 
 func cachedRemoteBlock(ctx context.Context, options bindOptions, id string) ([]byte, error) {
 	return cachedDownload(ctx, options, "blocks", id, func() ([]byte, error) {
+		if source, ok := options.prefetchBlocks[id]; ok {
+			if data, err := options.worktreeRoot.readBlock(source, id); err == nil {
+				return data, nil
+			}
+		}
 		request, err := authenticatedRequest(ctx, http.MethodGet, options.base.JoinPath("v1/libraries", options.libraryID, "blocks", id).String(), options.token, nil)
 		if err != nil {
 			return nil, err
@@ -846,16 +854,24 @@ func materializeCheckoutDirectories(ctx context.Context, db *sql.DB, options bin
 func materializeCheckoutFiles(ctx context.Context, db *sql.DB, options bindOptions, paths []checkoutPath,
 	config libraryClientConfig, staged *stagedCheckoutFile) error {
 	for _, value := range paths {
-		if value.kind == "File" {
-			if err := installCheckoutFile(ctx, db, options, value, config, staged); err != nil {
-				return err
+		if value.kind != "File" {
+			continue
+		}
+		fileOptions := options
+		if options.delta != nil && options.delta.captures[value.path].kind == "File" {
+			fileOptions.syncFileReplacement = value.path
+		}
+		if err := installCheckoutFile(ctx, db, fileOptions, value, config, staged); err != nil {
+			if fileOptions.syncFileReplacement != "" {
+				return rollbackChangedFileReplacementOnApplyError(ctx, db, fileOptions, value, config, err)
 			}
+			return err
 		}
 	}
 	for index := len(paths) - 1; index >= 0; index-- {
 		if paths[index].kind == "Directory" {
 			if dir, retained := options.retainedDirs[paths[index].path]; retained {
-				if options.additionParents[dir.path] || isCheckoutAncestor(dir.path, options.syncFileReplacement) {
+				if options.updatesDirectory(dir.path) {
 					if err := setFileReplacementDirectoryMtime(ctx, db, options.worktreeRoot, options.worktree, fsPhasePreBase, paths[index], dir, config.fsActionFault); err != nil {
 						return err
 					}

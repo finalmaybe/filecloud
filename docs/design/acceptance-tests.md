@@ -166,6 +166,15 @@ go test ./internal/clientapp -run '^TestCrossPlatformAcceptanceMatrix$' -count=1
 
 稳定绑定、同步、传输恢复和 checkout 崩溃恢复场景输出以 `FILECLOUD_ATTESTATION` 开头的严格 JSON 记录。门禁按精确白名单拒绝缺失、重复、未知、无法完整解码或带未知字段的记录，并分别验证 `Head == Sync Base`、`Head Root == Sync Base Root ==` 独立重扫的工作树快照、完整 Head parent 历史对象可达、确认输入摘要集合完整保留、journal 清空且无未登记内部路径。真实恢复证明还要求 SourceCommit/Root/Path、PreviousHead/ExpectedHead、CandidateCommit、ResultRoot、五类变化统计、pending 清理、Source/PreviousHead 可达性和非空的恢复前输入摘要集合；期望摘要与从最终历史实际观测到的保留摘要必须完全一致。双空场景允许确认输入集合为空；100 MiB 场景以流式 SHA-256 验证内容，不在 Oracle 中重复缓存整文件。完整 bind/sync checkout 文件系统动作矩阵的每个动作和崩溃边界各自产生证明，顶层矩阵测试名也在 required-pass 清单中。对象发布和 Head 更新矩阵在每个真实子进程 `SIGKILL` 点重开存储，输出旧 Head 与当前 Head，并逐对象验证旧 Head 的 Commit、Directory、File 和 Block 仍可读。当前三平台门禁精确要求 115 条结构化证明：既有收敛、可读性和 bind/sync `between_create_identity` 恢复证明，加上一条由真实构建二进制、真实 `serve` 进程和两个 CLI 客户端完成创建、读取、双向同步、冲突收敛、服务重启及 token 撤销的生命周期证明、两条分别对应成功目录恢复和根恢复的真实二进制证明、一条固定向量证明、两条固定双设备收敛证明和一条平台文件系统原语证明。固定向量由生产规范化、冲突命名、合并和 restore planner 实际计算，并与冻结 ObjectId map 及规范 restore Commit 字节比较；固定收敛使用相同设备 ID、整秒 mtime 和提交时钟，要求两端及三平台均得到 Root `746abb68bf9a6fb9cc2251b96be467622a28dd8a7d6686c73a5f0db97a703599` 与 Head `6b604c48ae82f9a829370976c3f08ce34dee7ea01a1791a336b3363175fcee53`。这些进程测试只证明进程崩溃恢复，不证明物理断电、控制器缓存或硬件故障下的持久性。
 
+### 2026-12-14：增量落盘与旧版中断续跑
+
+Linux/ext4，基线 `3385eb7`，客户端 SQLite v30 → v31。
+
+- `TestMixedCheckoutKeepsSiblingsAndRestarts`：同一提交同时修改多个文件、新建多级目录、跨目录移动子树。在移走旧目录、安装新文件和清理旧目录时分别强制结束子进程；重启后完整文件树与固定目标一致，未变的兄弟文件身份和修改时间不变，再同步不产生多余发布。
+- `TestMixedCheckoutRollback`、`TestDeleteOnlyCheckoutResumesWithoutInstallIntents`：移走或安装到一半解绑，原文件树正确恢复；保存新版期间出现的本地草稿在回退后仍可见。仅删除文件时，即使没有安装路径，重启后也只完成原删除计划。
+- `TestColdCheckoutMoveReusesLocalBlocks`：接收端先绑定已有文件夹，对象缓存为空；远端改名并移入新目录，接收端不重新请求对应 File 对象或内容块。
+- 隔离打包验证：用 v30 客户端分别执行纯新增和整树 checkout，用 v31 客户端执行混合增量 checkout，均在安装 3 个文件后强制结束进程。用新包继续同步，核对两端文件 SHA-256、同步基线、待办、SQLite `quick_check` 和下一轮无变化结果；旧版客户端拒绝直接复用升级后的数据库。
+
 ### 2026-12-13：旧版升级、备份恢复和跨系统同步
 
 代码基线 `4ecccb3` 加本轮修复，Go 1.27.4。使用独立服务、临时账号和本地磁盘。Linux 客户端取自重新打包的 `.deb`，与 AppImage 内的 CLI 逐字节比对。Linux/ext4 完整 1B 用时 363.44 秒，115 条结构化证明全部通过；1C 和独立 PostgreSQL 16 门禁通过。Windows 11（10.0.26200.8037，amd64）在来宾固定 NTFS 上运行同一源码的客户端，执行跨系统联测及文件占用、历史回退、过期基线、固定 checkout 目标与 watch 专项。本轮未测 macOS。

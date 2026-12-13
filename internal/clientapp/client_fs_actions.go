@@ -854,7 +854,7 @@ func completeFSAction(ctx context.Context, db *sql.DB, root *openedWorktree, val
 	case fsOpRename:
 		var replacement string
 		if isFileReplacementSaveAction(value) {
-			replacement, err = loadCheckoutFileReplacement(ctx, db, value.Worktree)
+			replacement, err = incrementalFileOwner(ctx, db, value)
 			if err != nil {
 				return err
 			}

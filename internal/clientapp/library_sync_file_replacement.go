@@ -62,6 +62,27 @@ func fileReplacementCaptureUnstarted(ctx context.Context, db *sql.DB, value sync
 	return !registered && err == nil, err
 }
 
+// During replay, use only the recovery for this exact path. Other files in a
+// batch have independent install and rollback histories.
+func replacementRecovery(ctx context.Context, db *sql.DB, worktree, path string) (syncRecovery, error) {
+	values, err := loadSyncRecoveries(ctx, db, worktree)
+	if err != nil {
+		return syncRecovery{}, err
+	}
+	if len(values) != 1 {
+		delta, err := hasCheckoutDelta(ctx, db, worktree)
+		if err != nil || !delta {
+			return syncRecovery{}, errors.Join(errors.New("unexpected replacement recovery count"), err)
+		}
+	}
+	for _, recovery := range values {
+		if recovery.path == path && recovery.kind == "File" {
+			return recovery, nil
+		}
+	}
+	return syncRecovery{}, errors.New("missing exact file recovery")
+}
+
 // Cancel a capture intent when the recovery name is absent and a changed
 // regular file is visible. In particular, an atomic editor save may have
 // replaced the original inode; the pending rename must not adopt it.
@@ -71,17 +92,14 @@ func cancelChangedFileReplacementCapture(ctx context.Context, db *sql.DB, root *
 		action.InternalSource != "" || action.OriginActionID != "" || action.ExpectedObject != "" {
 		return false, nil
 	}
-	file, err := loadCheckoutFileReplacement(ctx, db, action.Worktree)
-	if err != nil || file == "" || file != joinScanPath(action.Parent, action.Source) {
+	file, err := incrementalFileOwner(ctx, db, action)
+	if err != nil || file == "" {
 		return false, err
 	}
-	values, err := loadSyncRecoveries(ctx, db, action.Worktree)
-	if err != nil {
-		return false, err
-	}
-	if len(values) != 1 || values[0].path != file || values[0].kind != "File" || values[0].name != action.Target ||
-		values[0].device != action.ExpectedDevice || values[0].inode != action.ExpectedInode || values[0].completed || values[0].tombstone != "" {
-		return false, errors.New("single-file capture intent does not match its registered recovery")
+	recovery, err := replacementRecovery(ctx, db, action.Worktree, file)
+	if err != nil || recovery.name != action.Target || recovery.device != action.ExpectedDevice ||
+		recovery.inode != action.ExpectedInode || recovery.completed || recovery.tombstone != "" {
+		return false, errors.Join(errors.New("capture intent does not match its registered recovery"), err)
 	}
 	parent, err := openFSActionParent(root, action.Parent, action.ParentDevice, action.ParentInode)
 	if err != nil {
@@ -106,7 +124,7 @@ func cancelChangedFileReplacementCapture(ctx context.Context, db *sql.DB, root *
 	if err != nil || !visible {
 		return false, err
 	}
-	if statMatchesRecovery(source, values[0]) && verifyNamedRecovery(parent, action.Source, values[0]) == nil {
+	if statMatchesRecovery(source, recovery) && verifyNamedRecovery(parent, action.Source, recovery) == nil {
 		return false, nil
 	}
 	current, visible, err := visibleWithoutRecovery()
@@ -125,16 +143,9 @@ func cancelChangedFileReplacementCapture(ctx context.Context, db *sql.DB, root *
 	return true, nil
 }
 
-type incrementalCheckoutPlan struct {
-	old     checkoutPath // Empty for additions: no existing file needs to be captured.
-	targets []checkoutPath
-	parents map[string]bool
-	dirs    map[string]retainedCheckoutDirectory
-}
-
 func planIncrementalCheckout(ctx context.Context, db *sql.DB, options bindOptions, baseRoot string,
 	stable worktreeSnapshot, targets, omitted []checkoutPath) (*incrementalCheckoutPlan, error) {
-	if stable.needsCheckout || len(stable.paths) == 0 || len(stable.paths) > len(targets) {
+	if stable.needsCheckout || len(stable.paths) == 0 {
 		return nil, nil
 	}
 	var hasIntents bool
@@ -164,16 +175,22 @@ func planIncrementalCheckout(ctx context.Context, db *sql.DB, options bindOption
 	if plan == nil {
 		return nil, nil
 	}
-	replaced := plan.old
-	plan.old = checkoutPath{}
+	for _, target := range plan.targets {
+		if _, kept := options.retainedDirs[target.path]; kept && !plan.parents[target.path] {
+			return nil, nil // An ignored local directory shell needs the full ignore plan.
+		}
+	}
+	pinned := 0
 	plan.dirs = make(map[string]retainedCheckoutDirectory, len(plan.parents))
 	for _, path := range stable.paths {
+		prior, capture := plan.captures[path.path]
 		switch {
-		case path.path == replaced.path:
-			if path.kind != "File" || !sameCheckoutFile(path, replaced) {
+		case capture:
+			if _, protected := options.retainedDirs[path.path]; protected || path.kind != prior.kind || !sameCheckoutObject(path, prior) {
 				return nil, nil
 			}
-			plan.old = path
+			plan.captures[path.path] = path
+			pinned++
 		case plan.parents[path.path]:
 			if path.kind != "Directory" {
 				return nil, nil
@@ -196,56 +213,13 @@ func planIncrementalCheckout(ctx context.Context, db *sql.DB, options bindOption
 				mtime: time.Unix(stat.Mtim.Sec, stat.Mtim.Nsec).UTC().Format(time.RFC3339Nano)}
 		}
 	}
-	if plan.old.path != replaced.path || len(plan.dirs) != len(plan.parents) {
+	if pinned != len(plan.captures) || len(plan.dirs) != len(plan.parents) {
 		return nil, nil
 	}
 	return plan, nil
 }
 
-// Limit the journal to one replacement or a set of new files under existing
-// directories. Directory IDs also change when only their children change.
-func incrementalCheckoutTargets(baseline, targets []checkoutPath) *incrementalCheckoutPlan {
-	base := make(map[string]checkoutPath, len(baseline))
-	for _, path := range baseline {
-		base[path.path] = path
-	}
-	changed := make(map[string]bool)
-	var replaced checkoutPath
-	for _, target := range targets {
-		prior, ok := base[target.path]
-		switch {
-		case !ok && target.kind == "File":
-			changed[target.path] = true
-		case !ok || prior.kind != target.kind:
-			return nil
-		case target.kind == "File" && !sameCheckoutFile(prior, target):
-			replaced = prior
-			changed[target.path] = true
-		}
-	}
-	if replaced.path != "" {
-		if len(changed) != 1 || len(targets) != len(base) {
-			return nil
-		}
-	} else if len(changed) == 0 || len(targets)-len(base) != len(changed) {
-		return nil // A missing old path implies a deletion or rename.
-	}
-	parents := syncPathAncestors(changed)
-	var scope []checkoutPath
-	for _, target := range targets {
-		if changed[target.path] || parents[target.path] {
-			scope = append(scope, target)
-		} else if target.kind == "Directory" && base[target.path].mtime != target.mtime {
-			return nil
-		}
-	}
-	if replaced.path == "" && len(scope) == len(targets) {
-		return nil // Nothing to skip; keep the full journal unambiguous on restart.
-	}
-	return &incrementalCheckoutPlan{targets: scope, old: replaced, parents: parents}
-}
-
-func sameCheckoutFile(a, b checkoutPath) bool {
+func sameCheckoutObject(a, b checkoutPath) bool {
 	return a.id == b.id && a.mtime == b.mtime && a.size == b.size
 }
 
@@ -264,10 +238,12 @@ func fileReplacementTargets(paths []checkoutPath, file string) []checkoutPath {
 }
 
 func saveIncrementalCheckout(ctx context.Context, tx *sql.Tx, worktree string, plan *incrementalCheckoutPlan) error {
-	if plan.old.path != "" {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO checkout_file_replacements(worktree,path) VALUES (?,?)`, worktree, plan.old.path); err != nil {
+	if plan.replacement != "" {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO checkout_file_replacements(worktree,path) VALUES (?,?)`, worktree, plan.replacement); err != nil {
 			return err
 		}
+	} else if _, err := tx.ExecContext(ctx, `INSERT INTO checkout_delta_plans(worktree) VALUES (?)`, worktree); err != nil {
+		return err
 	}
 	// The retained-directory journal also supplies the identity for nested
 	// recovery names when no user ignore rules are active.
@@ -301,29 +277,6 @@ func validateFileReplacementIntents(ctx context.Context, db *sql.DB, options bin
 	return validateIncrementalIntents(ctx, db, options, targets)
 }
 
-// The applying transaction persists either the entire tree, one replacement,
-// or just the additions and their parents. Never widen a partial journal on restart.
-func resumeFileAdditions(ctx context.Context, db *sql.DB, options bindOptions, baseRoot string, targets []checkoutPath, promotions int) (*incrementalCheckoutPlan, error) {
-	var count int
-	var captures bool
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*), EXISTS(SELECT 1 FROM sync_recoveries WHERE worktree=?)
-		FROM checkout_paths WHERE worktree=?`, options.worktree, options.worktree).Scan(&count, &captures); err != nil || count == len(targets) {
-		return nil, err
-	}
-	if captures || promotions != 0 || count == 0 {
-		return nil, errors.New("incomplete checkout intents")
-	}
-	baseline, _, err := deriveRemotePathsWithRules(ctx, options, baseRoot, options.scanConfig.ignore, scannedCheckoutFiles(targets))
-	if err != nil {
-		return nil, err
-	}
-	plan := incrementalCheckoutTargets(baseline, targets)
-	if plan == nil || plan.old.path != "" {
-		return nil, errors.New("file addition intents do not match the pinned snapshots")
-	}
-	return plan, validateIncrementalIntents(ctx, db, options, plan.targets)
-}
-
 func validateIncrementalIntents(ctx context.Context, db *sql.DB, options bindOptions, targets []checkoutPath) error {
 	var count, matching int
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM checkout_paths WHERE worktree=?`, options.worktree).Scan(&count); err != nil || count != len(targets) {
@@ -331,8 +284,9 @@ func validateIncrementalIntents(ctx context.Context, db *sql.DB, options bindOpt
 	}
 	for _, path := range targets {
 		if path.kind == "Directory" {
-			if _, ok := options.retainedDirs[path.path]; !ok {
-				return fmt.Errorf("incremental checkout ancestor %q has no retained identity", path.path)
+			_, retained := options.retainedDirs[path.path]
+			if retained != options.updatesDirectory(path.path) {
+				return fmt.Errorf("incremental checkout directory %q has inconsistent retained identity", path.path)
 			}
 		}
 		if err := db.QueryRowContext(ctx, `SELECT 1 FROM checkout_paths WHERE worktree=? AND path=? AND type=?
@@ -383,27 +337,6 @@ func verifyStagedFileReplacement(options bindOptions, target checkoutPath, paren
 	return nil
 }
 
-func verifyFileReplacementIdentities(snapshot worktreeSnapshot, dirs map[string]retainedCheckoutDirectory, installed checkoutPath) error {
-	found := false
-	for _, path := range snapshot.paths {
-		if path.path == installed.path {
-			if path.device != installed.device || path.inode != installed.inode {
-				return fmt.Errorf("installed checkout file %q changed identity", path.path)
-			}
-			found = true
-		} else if isCheckoutAncestor(path.path, installed.path) {
-			dir := dirs[path.path]
-			if path.device != dir.device || path.inode != dir.inode {
-				return fmt.Errorf("single-file checkout ancestor %q changed identity", path.path)
-			}
-		}
-	}
-	if !found {
-		return fmt.Errorf("installed checkout file %q is missing", installed.path)
-	}
-	return nil
-}
-
 func setFileReplacementDirectoryMtime(ctx context.Context, db *sql.DB, root *openedWorktree, worktree, phase string,
 	target checkoutPath, dir retainedCheckoutDirectory, fault fsActionFault) error {
 	opened, err := openFSActionParent(root, target.path, dir.device, dir.inode)
@@ -441,24 +374,26 @@ func setFileReplacementParentAfterCleanup(ctx context.Context, db *sql.DB, root 
 	return setFileReplacementDirectoryMtime(ctx, db, root, worktree, fsPhasePostBase, target, dir, fault)
 }
 
-// A finalized replacement no longer owns anything in a moved parent once
-// the exact recovery tombstone's unlink has been recorded as Completed.
-func removedFileReplacementParent(ctx context.Context, db *sql.DB, worktree, parent string) (retainedCheckoutDirectory, string, error) {
+// An obsolete parent mtime can be skipped only after the exact tombstone's
+// removal is durable. One batch may have multiple recoveries in that parent.
+func removedRecoveryParent(ctx context.Context, db *sql.DB, worktree, parent, recoveryPath string) (retainedCheckoutDirectory, string, error) {
 	var dir retainedCheckoutDirectory
 	var file, mtime string
 	err := db.QueryRowContext(ctx, `SELECT r.path,d.device,d.inode,p.canonical_mtime
-		FROM checkout_file_replacements f
-		JOIN pending_checkouts c USING(worktree)
-		JOIN sync_recoveries r USING(worktree,path)
-		JOIN checkout_retained_directories d ON d.worktree=f.worktree AND d.path=?
+		FROM pending_checkouts c
+		JOIN sync_recoveries r USING(worktree)
+		JOIN checkout_retained_directories d ON d.worktree=c.worktree AND d.path=?
 		JOIN checkout_paths p ON p.worktree=d.worktree AND p.path=d.path AND p.type='Directory' AND p.completed=1
-		JOIN fs_actions a ON a.worktree=r.worktree AND a.phase='post_base' AND a.op='unlink' AND a.state='completed'
+		JOIN fs_actions a ON a.worktree=r.worktree AND a.phase='post_base' AND a.state='completed'
+			AND ((r.type='File' AND a.op='unlink') OR (r.type='Directory' AND a.op='rmdir'))
 			AND a.action_outcome='' AND a.parent_path=d.path AND a.parent_device=d.device AND a.parent_inode=d.inode
 			AND a.source_name=r.tombstone_name AND a.internal_source=r.tombstone_name
-			AND a.expected_kind='File' AND a.expected_device=r.device AND a.expected_inode=r.inode
+			AND a.expected_kind=r.type AND a.expected_device=r.device AND a.expected_inode=r.inode
 			AND a.expected_object=r.object_id AND a.expected_size=r.size AND a.expected_mtime=r.canonical_mtime
-		WHERE f.worktree=? AND c.apply_state='finalized' AND r.type='File' AND r.completed=1 AND r.tombstone_name<>''`,
-		parent, worktree).Scan(&file, &dir.device, &dir.inode, &mtime)
+		WHERE c.worktree=? AND c.apply_state='finalized' AND r.completed=1 AND r.tombstone_name<>''
+			AND (?='' OR r.path=?) AND (EXISTS(SELECT 1 FROM checkout_delta_plans WHERE worktree=c.worktree)
+			OR EXISTS(SELECT 1 FROM checkout_file_replacements WHERE worktree=c.worktree AND path=r.path AND r.type='File'))`,
+		parent, worktree, recoveryPath, recoveryPath).Scan(&file, &dir.device, &dir.inode, &mtime)
 	if errors.Is(err, sql.ErrNoRows) {
 		return retainedCheckoutDirectory{}, "", nil
 	}
@@ -491,7 +426,7 @@ func completeObsoleteFileReplacementMtime(ctx context.Context, db *sql.DB, root 
 	if action.Phase != fsPhasePostBase || action.Op != fsOpMtime || action.ExpectedKind != "Directory" || action.Source == "" {
 		return false, nil
 	}
-	dir, mtime, err := removedFileReplacementParent(ctx, db, action.Worktree, joinScanPath(action.Parent, action.Source))
+	dir, mtime, err := removedRecoveryParent(ctx, db, action.Worktree, joinScanPath(action.Parent, action.Source), "")
 	if err != nil || dir.path == "" || dir.device != action.ExpectedDevice || dir.inode != action.ExpectedInode || mtime != action.ExpectedMtime {
 		return false, err
 	}
@@ -547,14 +482,10 @@ func fileReplacementInstall(ctx context.Context, db *sql.DB, worktree, path stri
 	if installed.ActionID == "" {
 		return fsAction{}, syncRecovery{}, nil
 	}
-	values, err := loadSyncRecoveries(ctx, db, worktree)
-	if err != nil {
-		return fsAction{}, syncRecovery{}, err
+	recovery, err := replacementRecovery(ctx, db, worktree, path)
+	if err != nil || !recovery.completed || recovery.tombstone != "" {
+		return fsAction{}, syncRecovery{}, errors.Join(errors.New("durable file installation has no exact captured recovery"), err)
 	}
-	if len(values) != 1 || values[0].path != path || values[0].kind != "File" || !values[0].completed || values[0].tombstone != "" {
-		return fsAction{}, syncRecovery{}, errors.New("durable single-file installation has no exact captured recovery")
-	}
-	recovery := values[0]
 	for _, action := range journal {
 		if action.Order < installed.Order && action.Phase == fsPhasePreBase && action.Op == fsOpRename && action.State == fsStateCompleted &&
 			action.Parent == parent && action.ParentDevice == installed.ParentDevice && action.ParentInode == installed.ParentInode &&

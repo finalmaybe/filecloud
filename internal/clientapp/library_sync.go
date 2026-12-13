@@ -409,7 +409,7 @@ func continueSyncCheckout(ctx context.Context, db *sql.DB, options bindOptions, 
 	if pending.ApplyState == "pending" && len(promotions) == 0 && stable.root == binding.SyncBaseRoot {
 		plan, err = planIncrementalCheckout(ctx, db, options, binding.SyncBaseRoot, stable, paths, omitted)
 	} else if pending.ApplyState == "applying" && options.syncFileReplacement == "" {
-		plan, err = resumeFileAdditions(ctx, db, options, binding.SyncBaseRoot, paths, len(promotions))
+		plan, err = resumeIncrementalCheckout(ctx, db, options, binding.SyncBaseRoot, paths, len(promotions))
 	}
 	if err != nil {
 		return err
@@ -417,15 +417,13 @@ func continueSyncCheckout(ctx context.Context, db *sql.DB, options bindOptions, 
 	materializePaths := paths
 	if plan != nil {
 		materializePaths = plan.targets
-		options.syncFileReplacement = plan.old.path
-		if plan.old.path == "" {
-			options.additionParents = plan.parents
-		}
+		options.syncFileReplacement = plan.replacement
+		options.delta = plan
 	} else if options.syncFileReplacement != "" {
 		materializePaths = fileReplacementTargets(paths, options.syncFileReplacement)
 	}
 	// Cache everything this plan can install before registering any filesystem action.
-	if err := downloadMaterializedFiles(ctx, options, materializePaths); err != nil {
+	if err := downloadMaterializedFiles(ctx, options, materializePaths, stable); err != nil {
 		return err
 	}
 	if pending.ApplyState == "pending" {
@@ -440,9 +438,9 @@ func continueSyncCheckout(ctx context.Context, db *sql.DB, options bindOptions, 
 		cache := options.scanConfig.verifiedFiles
 		if plan == nil {
 			check.scanConfig.verifiedFiles = nil
-		} else if plan.old.path != "" && len(cache) != 0 {
+		} else if len(plan.captures) != 0 && len(cache) != 0 {
 			check.scanConfig.verifiedFiles = maps.Clone(cache)
-			delete(check.scanConfig.verifiedFiles, plan.old.path)
+			check.scanConfig.verifiedFiles.invalidate(slices.Collect(maps.Keys(plan.captures)))
 		}
 		verified, err := scanSyncSnapshot(ctx, check, binding.SyncBaseRoot)
 		if err != nil || verified.root != binding.SyncBaseRoot {
@@ -510,7 +508,8 @@ func continueSyncCheckout(ctx context.Context, db *sql.DB, options bindOptions, 
 			return rollbackChangedFileReplacementOnApplyError(ctx, db, options, target, config, err)
 		}
 	}
-	if err := prepareSyncRecoveries(ctx, db, options.worktreeRoot, binding.Worktree, config, options.scanConfig.ignore.Active(), options.syncFileReplacement != ""); err != nil {
+	incremental := plan != nil || options.syncFileReplacement != ""
+	if err := prepareSyncRecoveries(ctx, db, options.worktreeRoot, binding.Worktree, config, options.scanConfig.ignore.Active(), incremental); err != nil {
 		if errors.Is(err, errFileReplacementSourceChanged) {
 			return errors.Join(err, rollbackApplyingCheckout(ctx, db, options, config))
 		}
@@ -534,17 +533,13 @@ func continueSyncCheckout(ctx context.Context, db *sql.DB, options bindOptions, 
 		return err
 	}
 	if err := materializeCheckoutFiles(ctx, db, options, materializePaths, config, staged); err != nil {
-		if options.syncFileReplacement != "" {
-			return rollbackChangedFileReplacementOnApplyError(ctx, db, options, materializePaths[len(materializePaths)-1], config, err)
-		}
 		return err
 	}
-	var installed checkoutPath
-	if options.syncFileReplacement != "" {
-		installed.path = options.syncFileReplacement
-		_, installed.device, installed.inode, _, err = checkoutTempRecord(ctx, db, binding.Worktree, installed.path)
-		if err != nil || installed.device == 0 || installed.inode == 0 {
-			return errors.Join(errors.New("installed single-file checkout has no journal identity"), err)
+	var installed checkoutIdentities
+	if incremental {
+		installed, err = installedCheckoutIdentities(ctx, db, binding.Worktree, materializePaths)
+		if err != nil {
+			return err
 		}
 	}
 	moreMaterializedLate, err := reconcilePromotedConflictFiles(ctx, db, options, paths, config)
@@ -559,13 +554,13 @@ func continueSyncCheckout(ctx context.Context, db *sql.DB, options bindOptions, 
 	}
 	verify := func(options bindOptions) (worktreeSnapshot, error) {
 		snapshot, err := verifyCheckoutView(ctx, options, pending.TargetRoot, paths)
-		if err == nil && installed.path != "" {
-			err = verifyFileReplacementIdentities(snapshot, options.retainedDirs, installed)
+		if err == nil && incremental {
+			err = installed.verify(snapshot)
 		}
 		return snapshot, err
 	}
 	rollbackIncremental := func(err error) error {
-		if installed.path == "" && plan == nil {
+		if !incremental {
 			return err
 		}
 		return errors.Join(err, rollbackApplyingCheckout(ctx, db, options, config))
@@ -669,7 +664,7 @@ func continueSyncCheckout(ctx context.Context, db *sql.DB, options bindOptions, 
 	if err := finalizeSyncApply(ctx, db, binding, pending, indexPaths, config, finalValidation); err != nil {
 		var rerun *syncRerunError
 		if errors.As(err, &rerun) {
-			if installed.path != "" || plan != nil {
+			if incremental {
 				return rollbackIncremental(err)
 			}
 			if _, reconcileErr := reconcilePromotedConflictFiles(ctx, db, options, paths, config); reconcileErr != nil {
@@ -702,16 +697,32 @@ func continueSyncCheckout(ctx context.Context, db *sql.DB, options bindOptions, 
 	return finishSyncCleanup(ctx, db, options, pending, stdout, config)
 }
 
-func downloadMaterializedFiles(ctx context.Context, options bindOptions, paths []checkoutPath) error {
-	seen := make(map[string]bool)
+func downloadMaterializedFiles(ctx context.Context, options bindOptions, paths []checkoutPath, stable worktreeSnapshot) error {
+	// A rename or move can reuse locally scanned bytes even on a cold cache.
+	// Keep these hints local to prefetch: capture will move their source paths.
+	options.prefetchFiles = make(map[string][]byte)
 	for _, p := range paths {
-		if p.kind != "File" || seen[p.id] {
+		if p.kind == "File" {
+			options.prefetchFiles[p.id] = nil
+		}
+	}
+	if len(options.prefetchFiles) == 0 {
+		return nil
+	}
+	options.prefetchBlocks = stable.blocks
+	for _, obj := range stable.objects {
+		if _, needed := options.prefetchFiles[obj.id]; needed && obj.kind == "files" {
+			options.prefetchFiles[obj.id] = obj.data
+		}
+	}
+	for _, p := range paths {
+		if _, needed := options.prefetchFiles[p.id]; !needed || p.kind != "File" {
 			continue
 		}
 		if _, err := downloadCheckoutFile(ctx, options, p.id, true); err != nil {
 			return fmt.Errorf("download checkout file %q: %w", p.path, err)
 		}
-		seen[p.id] = true
+		delete(options.prefetchFiles, p.id)
 	}
 	return nil
 }
@@ -779,9 +790,7 @@ func registerSyncRecoveryPlan(ctx context.Context, db *sql.DB, root *openedWorkt
 	rootMtimeNS := filesystemMtimeNS(time.Unix(rootStat.Mtim.Sec, rootStat.Mtim.Nsec))
 	var top []checkoutPath
 	if plan != nil {
-		if plan.old.path != "" {
-			top = []checkoutPath{plan.old}
-		}
+		top = slices.Collect(maps.Values(plan.captures))
 	} else {
 		for _, path := range paths {
 			parent, _ := splitFSActionPath(path.path)
@@ -1484,7 +1493,7 @@ func consumeSyncRecovery(ctx context.Context, db *sql.DB, recovery syncRecovery)
 	return tx.Commit()
 }
 
-func prepareSyncRecoveries(ctx context.Context, db *sql.DB, root *openedWorktree, worktree string, config libraryClientConfig, rulesActive, singleFile bool) error {
+func prepareSyncRecoveries(ctx context.Context, db *sql.DB, root *openedWorktree, worktree string, config libraryClientConfig, rulesActive, incremental bool) error {
 	values, err := loadSyncRecoveries(ctx, db, worktree)
 	if err != nil {
 		return err
@@ -1498,7 +1507,7 @@ func prepareSyncRecoveries(ctx context.Context, db *sql.DB, root *openedWorktree
 		return err
 	}
 	for _, value := range values {
-		if err := prepareSyncRecovery(ctx, db, root, worktree, config, value, promotions, links, rulesActive, singleFile); err != nil {
+		if err := prepareSyncRecovery(ctx, db, root, worktree, config, value, promotions, links, rulesActive, incremental); err != nil {
 			return err
 		}
 	}
@@ -1506,7 +1515,7 @@ func prepareSyncRecoveries(ctx context.Context, db *sql.DB, root *openedWorktree
 }
 
 func prepareSyncRecovery(ctx context.Context, db *sql.DB, root *openedWorktree, worktree string, config libraryClientConfig,
-	value syncRecovery, promotions []_conflictPromotion, links []syncRecoveryPromotion, rulesActive, singleFile bool) error {
+	value syncRecovery, promotions []_conflictPromotion, links []syncRecoveryPromotion, rulesActive, incremental bool) error {
 	parent, parentPath, leaf, err := openSyncRecoveryParent(ctx, db, root, value)
 	if err != nil {
 		return err
@@ -1557,7 +1566,7 @@ func prepareSyncRecovery(ctx context.Context, db *sql.DB, root *openedWorktree, 
 		return nil
 	}
 	sourceChanged := func(err error) error {
-		if singleFile && !hiddenExists {
+		if incremental && !hiddenExists {
 			unstarted, checkErr := fileReplacementCaptureUnstarted(ctx, db, value, parentPath)
 			if unstarted {
 				return errors.Join(errFileReplacementSourceChanged, err)
@@ -1583,7 +1592,7 @@ func prepareSyncRecovery(ctx context.Context, db *sql.DB, root *openedWorktree, 
 		if err != nil {
 			return sourceChanged(fmt.Errorf("worktree path %q changed at recovery rename: %w", value.path, err))
 		}
-		if singleFile && !sameRollbackFileState(visible, current) {
+		if incremental && !sameRollbackFileState(visible, current) {
 			return sourceChanged(fmt.Errorf("worktree path %q changed at recovery rename", value.path))
 		}
 		if !statMatchesRecovery(current, value) {
@@ -2616,6 +2625,10 @@ func cleanupSyncRecoveries(ctx context.Context, db *sql.DB, root *openedWorktree
 	if err != nil {
 		return err
 	}
+	delta, err := hasCheckoutDelta(ctx, db, worktree)
+	if err != nil {
+		return err
+	}
 	values, err := loadSyncRecoveries(ctx, db, worktree)
 	if err != nil {
 		return err
@@ -2624,18 +2637,18 @@ func cleanupSyncRecoveries(ctx context.Context, db *sql.DB, root *openedWorktree
 		if replacement != "" && (value.path != replacement || value.kind != "File") {
 			return errors.New("single-file checkout cleanup is outside its scope")
 		}
-		if err := cleanupSyncRecovery(ctx, db, root, worktree, value, config, replacement != ""); err != nil {
+		if err := cleanupSyncRecovery(ctx, db, root, worktree, value, config, replacement != "" || delta); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func cleanupSyncRecovery(ctx context.Context, db *sql.DB, root *openedWorktree, worktree string, value syncRecovery, config libraryClientConfig, singleFile bool) error {
+func cleanupSyncRecovery(ctx context.Context, db *sql.DB, root *openedWorktree, worktree string, value syncRecovery, config libraryClientConfig, incremental bool) error {
 	parent, parentPath, _, err := openSyncRecoveryParent(ctx, db, root, value)
 	if err != nil {
-		if singleFile && parentPath != "" {
-			dir, _, proofErr := removedFileReplacementParent(ctx, db, worktree, parentPath)
+		if incremental && parentPath != "" {
+			dir, _, proofErr := removedRecoveryParent(ctx, db, worktree, parentPath, value.path)
 			if proofErr != nil {
 				return errors.Join(err, proofErr)
 			}
@@ -2654,7 +2667,7 @@ func cleanupSyncRecovery(ctx context.Context, db *sql.DB, root *openedWorktree, 
 		// Removing the recovery changes its parent mtime, even after the
 		// target was verified and its Sync Base committed. Keep the recovery
 		// row until the journal has made that last mtime change durable.
-		if singleFile {
+		if incremental {
 			if err := setFileReplacementParentAfterCleanup(ctx, db, root, worktree, parentPath, config.fsActionFault); err != nil {
 				return err
 			}
@@ -2747,6 +2760,10 @@ func rollbackSyncApply(ctx context.Context, db *sql.DB, root *openedWorktree, cl
 	if err != nil {
 		return err
 	}
+	delta, err := hasCheckoutDelta(ctx, db, worktree)
+	if err != nil {
+		return err
+	}
 	if err := rollbackSyncRecoveryPromotions(ctx, db, root, worktree, config); err != nil {
 		return err
 	}
@@ -2762,10 +2779,10 @@ func rollbackSyncApply(ctx context.Context, db *sql.DB, root *openedWorktree, cl
 	if err := cleanupCheckoutTemps(ctx, db, root, cacheRoot, worktree, fsPhaseRollback, temps, config.fsActionFault); err != nil {
 		return err
 	}
-	if err := rollbackInstalledCheckoutPaths(ctx, db, root, cacheRoot, worktree, replacement, config); err != nil {
+	if err := rollbackInstalledCheckoutPaths(ctx, db, root, cacheRoot, worktree, replacement, delta, config); err != nil {
 		return err
 	}
-	if err := rollbackSyncRecoveries(ctx, db, root, worktree, replacement, config); err != nil {
+	if err := rollbackSyncRecoveries(ctx, db, root, worktree, replacement, delta, config); err != nil {
 		return err
 	}
 	if err := restoreRetainedDirectoryMtimes(ctx, db, root, worktree, replacement, config.fsActionFault); err != nil {
@@ -2919,7 +2936,7 @@ func deleteRolledBackCheckoutPath(ctx context.Context, db *sql.DB, worktree, pat
 	return err
 }
 
-func rollbackInstalledCheckoutPaths(ctx context.Context, db *sql.DB, root *openedWorktree, cacheRoot *os.File, worktree, replacement string, config libraryClientConfig) error {
+func rollbackInstalledCheckoutPaths(ctx context.Context, db *sql.DB, root *openedWorktree, cacheRoot *os.File, worktree, replacement string, delta bool, config libraryClientConfig) error {
 	values, err := loadRollbackCheckoutPaths(ctx, db, worktree)
 	if err != nil {
 		return err
@@ -2929,7 +2946,19 @@ func rollbackInstalledCheckoutPaths(ctx context.Context, db *sql.DB, root *opene
 		return err
 	}
 	var captured bool
-	if replacement != "" {
+	var batchFiles map[string]bool
+	if delta {
+		recoveries, err := loadSyncRecoveries(ctx, db, worktree)
+		if err != nil {
+			return err
+		}
+		batchFiles = make(map[string]bool)
+		for _, recovery := range recoveries {
+			if recovery.completed && recovery.kind == "File" {
+				batchFiles[recovery.path] = true
+			}
+		}
+	} else if replacement != "" {
 		err := db.QueryRowContext(ctx, `SELECT completed FROM sync_recoveries WHERE worktree=? AND path=?`, worktree, replacement).Scan(&captured)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
@@ -2948,7 +2977,10 @@ func rollbackInstalledCheckoutPaths(ctx context.Context, db *sql.DB, root *opene
 			}
 			continue
 		}
-		if _, kept := dirs[value.path]; kept {
+		// Interrupted capture may leave the original file at a planned target.
+		// Without a staged identity no installation could have taken place.
+		unstaged := !value.completed && value.tempDevice == 0 && value.tempInode == 0 && value.targetDevice == 0 && value.targetInode == 0
+		if _, kept := dirs[value.path]; kept || delta && unstaged {
 			if err := deleteRolledBackCheckoutPath(ctx, db, worktree, value.path); err != nil {
 				return err
 			}
@@ -2973,7 +3005,7 @@ func rollbackInstalledCheckoutPaths(ctx context.Context, db *sql.DB, root *opene
 			continue
 		}
 		handled := false
-		if value.path == replacement {
+		if value.path == replacement || value.kind == "File" && batchFiles[value.path] {
 			handled, err = rollbackFileReplacementSave(ctx, db, root, parent, cacheRoot, worktree, name, value, config.fsActionFault)
 		}
 		if err == nil {
@@ -3250,7 +3282,7 @@ func restoreRollbackRootMtime(ctx context.Context, db *sql.DB, root *openedWorkt
 		root.device, root.inode, fault)
 }
 
-func rollbackSyncRecoveries(ctx context.Context, db *sql.DB, root *openedWorktree, worktree, replacement string, config libraryClientConfig) error {
+func rollbackSyncRecoveries(ctx context.Context, db *sql.DB, root *openedWorktree, worktree, replacement string, delta bool, config libraryClientConfig) error {
 	values, err := loadSyncRecoveries(ctx, db, worktree)
 	if err != nil {
 		return err
@@ -3259,14 +3291,14 @@ func rollbackSyncRecoveries(ctx context.Context, db *sql.DB, root *openedWorktre
 		if replacement != "" && (value.path != replacement || value.kind != "File") {
 			return errors.New("single-file sync recovery rollback is outside its scope")
 		}
-		if err := rollbackSyncRecovery(ctx, db, root, worktree, value, config, replacement != ""); err != nil {
+		if err := rollbackSyncRecovery(ctx, db, root, worktree, value, config, replacement != "" || delta); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func rollbackSyncRecovery(ctx context.Context, db *sql.DB, root *openedWorktree, worktree string, value syncRecovery, config libraryClientConfig, singleFile bool) error {
+func rollbackSyncRecovery(ctx context.Context, db *sql.DB, root *openedWorktree, worktree string, value syncRecovery, config libraryClientConfig, incremental bool) error {
 	parent, parentPath, leaf, err := openSyncRecoveryParent(ctx, db, root, value)
 	if err != nil {
 		return err
@@ -3281,7 +3313,7 @@ func rollbackSyncRecovery(ctx context.Context, db *sql.DB, root *openedWorktree,
 	if hiddenErr != nil && !errors.Is(hiddenErr, fscompat.ENOENT) {
 		return hiddenErr
 	}
-	if singleFile && !hiddenExists {
+	if incremental && !hiddenExists {
 		unstarted, err := fileReplacementCaptureUnstarted(ctx, db, value, parentPath)
 		if err != nil {
 			return err
