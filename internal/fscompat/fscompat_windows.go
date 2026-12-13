@@ -50,6 +50,10 @@ const (
 	LOCK_UN = 8
 )
 
+func IsSharingViolation(err error) bool {
+	return errors.Is(err, windows.ERROR_SHARING_VIOLATION)
+}
+
 type Timespec struct{ Sec, Nsec int64 }
 type Stat_t struct {
 	Dev, Ino   uint64

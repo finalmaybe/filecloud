@@ -951,6 +951,7 @@ func runLibraryWatch(ctx context.Context, args []string, stdout, stderr io.Write
 	defer func() { retErr = errors.Join(retErr, locks.Close()) }()
 	config.watchLocks = locks
 	syncArgs := []string{"--client-dir", canonicalClientDir, "--worktree", canonicalWorktree}
+	var retryDelay time.Duration
 	for {
 		started := time.Now()
 		roundCtx := context.WithoutCancel(ctx)
@@ -966,19 +967,12 @@ func runLibraryWatch(ctx context.Context, args []string, stdout, stderr io.Write
 		config.ignoreRules = rules
 		err = runLibrarySync(roundCtx, syncArgs, nil, stdout, stderr, config)
 		stopRound()
+		if ctx.Err() != nil && errors.Is(err, context.Canceled) {
+			return nil
+		}
+		retryDelay, err = watchRetryDelay(err, retryDelay, stderr)
 		if err != nil {
-			if ctx.Err() != nil && errors.Is(err, context.Canceled) {
-				return nil
-			}
-			// Retry local edits through the normal recovery path. A discarded
-			// candidate never transfers approval to the next publication.
-			var unstable *unstableWorktreeError
-			if !errors.As(err, &unstable) && !errors.Is(err, errLocalCandidateChanged) && !errors.Is(err, errPublishedBaseRecovered) {
-				return err
-			}
-			if _, err := fmt.Fprintln(stderr, "warning: unstable worktree; will rescan at the next watch interval"); err != nil {
-				return err
-			}
+			return err
 		}
 		remaining := *interval - time.Since(started)
 		if remaining <= 0 {
@@ -987,7 +981,7 @@ func runLibraryWatch(ctx context.Context, args []string, stdout, stderr io.Write
 			}
 			remaining = *interval
 		}
-		timer := time.NewTimer(remaining)
+		timer := time.NewTimer(max(remaining, retryDelay))
 		select {
 		case <-ctx.Done():
 			if !timer.Stop() {
@@ -997,6 +991,35 @@ func runLibraryWatch(ctx context.Context, args []string, stdout, stderr io.Write
 		case <-timer.C:
 		}
 	}
+}
+
+// A retry always starts a complete round, including resolution of an unknown
+// publication result. It never carries approval over to a new candidate.
+func watchRetryDelay(err error, previous time.Duration, stderr io.Writer) (time.Duration, error) {
+	if err == nil {
+		return 0, nil
+	}
+	if errors.Is(err, errHeadAdvancedDuringCheckout) {
+		_, writeErr := fmt.Fprintln(stderr, "warning: library Head advanced during checkout; will sync again at the next watch interval")
+		return 0, writeErr
+	}
+	var unstable *unstableWorktreeError
+	if errors.As(err, &unstable) || errors.Is(err, errLocalCandidateChanged) || errors.Is(err, errPublishedBaseRecovered) {
+		_, writeErr := fmt.Fprintln(stderr, "warning: unstable worktree; will rescan at the next watch interval")
+		return 0, writeErr
+	}
+	var reason string
+	switch syncErrorCode(err) {
+	case "offline", "retry_later":
+		reason = "server temporarily unavailable"
+	case "file_in_use":
+		reason = "local file in use"
+	default:
+		return 0, err
+	}
+	delay := min(_maximumTransientRetryDelay, max(_defaultTransientRetryDelay, 2*previous))
+	_, writeErr := fmt.Fprintf(stderr, "warning: %s; watch will retry\n", reason)
+	return delay, writeErr
 }
 
 func runLibrarySync(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, config libraryClientConfig) (retErr error) {
@@ -3341,7 +3364,7 @@ func updateRemoteHeadWithAttempts(ctx context.Context, base *url.URL, libraryID 
 			continue
 		}
 		if status != http.StatusOK && status != http.StatusPreconditionFailed {
-			return remoteHead{}, false, fmt.Errorf("publish library Head failed: server returned %s", http.StatusText(status))
+			return remoteHead{}, false, remoteResponseError(fmt.Sprintf("publish library Head failed: server returned %s", http.StatusText(status)), status)
 		}
 		conflict := status == http.StatusPreconditionFailed
 		var envelope struct{ Head remoteHead }
@@ -3427,7 +3450,7 @@ func doClientRequestWithHeaders(request *http.Request) (int, []byte, http.Header
 	data, readErr := io.ReadAll(io.LimitReader(response.Body, 33<<20))
 	closeErr := response.Body.Close()
 	if readErr != nil || closeErr != nil {
-		return 0, nil, nil, errors.Join(readErr, closeErr)
+		return 0, nil, nil, &transientRemoteError{message: "interrupted server response", cause: errors.Join(readErr, closeErr)}
 	}
 	return response.StatusCode, data, response.Header.Clone(), nil
 }

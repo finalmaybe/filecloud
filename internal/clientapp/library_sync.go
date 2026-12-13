@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -78,11 +79,20 @@ func syncRecoveryPromotionCASArgs(value syncRecoveryPromotion) []any {
 
 var _errSyncCheckoutRolledBack = errors.New("sync checkout rolled back")
 var errStaleScanCache = errors.New("cached file changed before checkout")
+var errHeadAdvancedDuringCheckout = errors.New("library Head advanced during checkout; rerun sync")
+var errSyncBaseUnavailable = errors.New("server history no longer contains the expected commit; sync stopped to protect local files. Check the server backup before retrying")
 
 func syncLibrary(ctx context.Context, session *_lockedBoundWorktreeSession, options bindOptions,
 	status _publicationOutcome, stdout io.Writer) error {
 	db, binding, config := session.db, session.binding, session.config
 	if status.Kind() == _publicationOutcomeCheckoutPending {
+		if status.checkout.ApplyState == "pending" && status.checkout.TargetCommit != binding.SyncBase {
+			for _, id := range []string{binding.SyncBase, status.checkout.TargetCommit} {
+				if err := requirePublishedCommit(ctx, options, binding, id); err != nil {
+					return err
+				}
+			}
+		}
 		resume := options
 		saved, err := checkoutIgnoreRules(ctx, db, binding.Worktree, options.scanConfig.ignore)
 		if err != nil {
@@ -130,6 +140,11 @@ func syncLibrary(ctx context.Context, session *_lockedBoundWorktreeSession, opti
 	}
 	localChanged := snapshot.root != binding.SyncBaseRoot
 	remoteChanged := *head.CommitID != binding.SyncBase
+	if remoteChanged {
+		if err := requirePublishedCommit(ctx, options, binding, binding.SyncBase); err != nil {
+			return err
+		}
+	}
 	var additive bool
 	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM initial_folder_merges WHERE worktree=? AND base_commit=?)`, binding.Worktree, binding.SyncBase).Scan(&additive); err != nil {
 		return err
@@ -173,6 +188,31 @@ func syncLibrary(ctx context.Context, session *_lockedBoundWorktreeSession, opti
 		return err
 	}
 	return runSyncPublication(ctx, session, options, _startSyncPublicationRequest{prepared: prepared, round: round}, stdout)
+}
+
+// Head advances only by forward publication. After a backup restore, a raw
+// object may still exist without being part of the restored published history.
+// Use the publication index instead of walking an unbounded offline interval.
+func requirePublishedCommit(ctx context.Context, options bindOptions, binding clientBinding, id string) error {
+	client := historyInspectClient{binding: binding, base: options.base, token: options.token}
+	commit, err := client.fetchCommit(ctx, id)
+	var status *remoteStatusError
+	if errors.As(err, &status) {
+		switch status.status {
+		case http.StatusNotFound:
+			return errSyncBaseUnavailable
+		case http.StatusGone:
+			// Retention expires content only after publication has been verified.
+			return nil
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("verify published sync history: %w", err)
+	}
+	if id == binding.SyncBase && commit.Root != binding.SyncBaseRoot {
+		return errSyncBaseUnavailable
+	}
+	return nil
 }
 
 func runSyncPublication(ctx context.Context, session *_lockedBoundWorktreeSession, options bindOptions, request _publicationRequester, stdout io.Writer) error {
@@ -403,18 +443,24 @@ func continueSyncCheckout(ctx context.Context, db *sql.DB, options bindOptions, 
 			if cleanupErr := clearUnstartedCheckout(ctx, db, binding.Worktree); cleanupErr != nil {
 				return errors.Join(err, cleanupErr)
 			}
-			if err == nil && local != nil {
+			if err != nil {
+				return fmt.Errorf("recheck worktree before checkout: %w", err)
+			}
+			if local != nil {
 				for _, path := range verified.paths {
 					if cached, ok := cache[path.path]; ok && !cached.dirty && path.kind == "File" && cached.id != path.id {
 						return errStaleScanCache
 					}
 				}
 			}
-			return errors.Join(errors.New("local and remote libraries both changed; merge is not supported yet"), err)
+			return &unstableWorktreeError{detail: "local worktree changed during checkout download; rerun sync"}
 		}
 		// A replacement plan pins inode identities, which the snapshot root alone cannot verify.
 		if replacement != nil && (verified.needsCheckout || !slices.Equal(verified.paths, stable.paths)) {
-			return errors.Join(errors.New("local worktree changed during checkout download; rerun sync"), clearUnstartedCheckout(ctx, db, binding.Worktree))
+			if err := clearUnstartedCheckout(ctx, db, binding.Worktree); err != nil {
+				return err
+			}
+			return &unstableWorktreeError{detail: "file identity changed during checkout download; rerun sync"}
 		}
 		if config.syncFileChanges != nil {
 			beforeFiles = syncFilesByPath(verified.paths)
@@ -2408,7 +2454,7 @@ func finishSyncCleanup(ctx context.Context, db *sql.DB, options bindOptions, pen
 		return fmt.Errorf("verify library Head after checkout: %w", err)
 	}
 	if latest.CommitID == nil || *latest.CommitID != pending.TargetCommit {
-		return errors.New("library Head advanced during checkout; rerun sync")
+		return errHeadAdvancedDuringCheckout
 	}
 	_, err = fmt.Fprintln(stdout, "library synchronized")
 	return err

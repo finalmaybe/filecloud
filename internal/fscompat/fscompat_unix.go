@@ -40,6 +40,8 @@ const (
 	LOCK_UN             = unix.LOCK_UN
 )
 
+func IsSharingViolation(error) bool { return false }
+
 func CheckDirectoryWriteAccess(dir *os.File) error {
 	return unix.Faccessat(int(dir.Fd()), ".", unix.W_OK|unix.X_OK, 0)
 }

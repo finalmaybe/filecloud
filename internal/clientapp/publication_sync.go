@@ -112,6 +112,9 @@ func (r _syncPublicationRound) resume(ctx context.Context, snapshot worktreeSnap
 		if published {
 			return r.settlePublished(ctx, snapshot, head, pending)
 		}
+		if err := requirePublishedCommit(ctx, r.options, r.binding, pending.ExpectedHead); err != nil {
+			return _publicationOutcome{}, err
+		}
 		if snapshot.root == pending.CapturedRoot {
 			return r.requestReplan(pending, head), nil
 		}

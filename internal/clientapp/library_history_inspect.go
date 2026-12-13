@@ -213,6 +213,12 @@ func (c *historyInspectClient) fetchCommit(ctx context.Context, commitID string)
 	if err != nil {
 		return historyInspectCommit{}, err
 	}
+	if status == http.StatusGone {
+		var expired struct{ RetCode int }
+		if json.Unmarshal(data, &expired) != nil || expired.RetCode != 2001 {
+			return historyInspectCommit{}, errors.New("invalid history expiration response")
+		}
+	}
 	if status != http.StatusOK {
 		message := fmt.Sprintf("inspect library history failed: server returned %s", http.StatusText(status))
 		return historyInspectCommit{}, remoteResponseError(message, status)

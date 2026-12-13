@@ -6,8 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -268,7 +268,8 @@ func syncErrorCode(err error) string {
 	var stale staleSyncCandidate
 	var del *deleteConfirmationRequiredError
 	var response *remoteStatusError
-	var network net.Error
+	// syscall.Errno also implements net.Error, including local disk errors.
+	var network *url.Error
 	var transient *transientRemoteError
 	switch {
 	case errors.Is(err, errLibraryPageExpired):
@@ -287,8 +288,12 @@ func syncErrorCode(err error) string {
 		return "undo_source_missing"
 	case errors.Is(err, errUndoOccupied):
 		return "undo_occupied"
+	case fscompat.IsSharingViolation(err):
+		return "file_in_use"
 	case errors.Is(err, os.ErrPermission):
 		return "permission_denied"
+	case errors.Is(err, errSyncBaseUnavailable):
+		return "sync_base_unavailable"
 	case errors.Is(err, errSyncBeforeRestore):
 		return "sync_first"
 	case errors.Is(err, errDAVEditing):

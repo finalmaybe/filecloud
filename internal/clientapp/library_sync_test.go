@@ -5411,8 +5411,12 @@ func TestLibrarySyncRemoteApplyRejectsLocalSaveBeforeRecovery(t *testing.T) {
 			beforeSyncRecoveryPrepare: func() error {
 				return os.WriteFile(filepath.Join(subscriberTree, "local"), []byte("saved"), 0o600)
 			}})
-	if err == nil || !strings.Contains(err.Error(), "merge is not supported") {
+	var unstable *unstableWorktreeError
+	if !errors.As(err, &unstable) {
 		t.Fatalf("local save barrier error=%v", err)
+	}
+	if _, retryErr := watchRetryDelay(err, 0, io.Discard); retryErr != nil {
+		t.Fatalf("watch stopped after a local save during download: %v", retryErr)
 	}
 	if after := readTestBinding(t, subscriberDir, subscriberTree); after != before {
 		t.Fatalf("local save advanced binding: before=%+v after=%+v", before, after)
@@ -6990,8 +6994,11 @@ func TestLibrarySyncRemoteApplyRetainsFixedTargetAndDetectsHeadAdvance(t *testin
 		t.Fatal(err)
 	}
 	err = syncTestWorktree(t, subscriberDir, subscriberTree)
-	if err == nil || !strings.Contains(err.Error(), "Head advanced") {
+	if !errors.Is(err, errHeadAdvancedDuringCheckout) {
 		t.Fatalf("advanced Head error=%v", err)
+	}
+	if _, retryErr := watchRetryDelay(err, 0, io.Discard); retryErr != nil {
+		t.Fatalf("watch stopped after Head advanced: %v", retryErr)
 	}
 	if binding := readTestBinding(t, subscriberDir, subscriberTree); binding.SyncBase != fixed {
 		t.Fatalf("fixed target drifted: binding=%+v fixed=%s", binding, fixed)

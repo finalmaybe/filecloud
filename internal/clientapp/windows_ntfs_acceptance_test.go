@@ -161,11 +161,11 @@ func TestWindowsNTFSPrimitives(t *testing.T) {
 	if os.Getenv("FILECLOUD_RUN_1B") != "1" {
 		t.Skip("set FILECLOUD_RUN_1B=1 to run the filesystem primitive contract")
 	}
-	path := acceptance.Root()
-	if path == "" {
-		path = "."
+	parent, err := filepath.Abs(acceptance.Root())
+	if err != nil {
+		t.Fatal(err)
 	}
-	path, err := os.MkdirTemp(path, ".windows-ntfs-primitives-")
+	path, err := os.MkdirTemp(parent, ".windows-ntfs-primitives-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,7 +317,7 @@ func verifyOccupiedRenameRecovery(t *testing.T, parent string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := recoverFSActions(ctx, db, worktree, root, nil); !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+	if err := recoverFSActions(ctx, db, worktree, root, nil); !errors.Is(err, windows.ERROR_SHARING_VIOLATION) || syncErrorCode(err) != "file_in_use" {
 		windows.CloseHandle(held)
 		t.Fatalf("occupied journal recovery error=%v, want sharing violation", err)
 	}

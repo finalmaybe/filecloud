@@ -198,6 +198,12 @@ stateDiagram-v2
 - 上述算法能发现可观察的正常并发修改，但无法证明对刻意恢复元数据、绕过平台 change token 的不配合写入进程获得一致快照。第一阶段要求同步期间应用正常关闭或保存文件；需要绝对快照时必须使用文件系统快照能力，后续单独设计。
 - 生成 File/Directory/Commit 后只把对象放入本地对象缓存，不立即改变 Sync Base。
 
+### 校验服务端同步历史
+
+正常发布和历史恢复只会向前推进 Head。若 Head 与 Sync Base 不同，客户端在合并或登记下载前，先通过 `GET /v1/libraries/{library}/history/{commit}` 核对同步基线仍在已发布历史中。原始 Commit 对象可能只上传过、未发布，单靠对象存在或 Head 版本号无法识别服务端恢复到旧备份后又发生写入的情况。Head 未变化时不增加请求。
+
+已发布的合并来源也可作为 Sync Base。历史正文过期时，服务端先核对发布记录和 Commit，再返回 `410` 与 `RetCode=2001`，此时仍可使用共同基线。找不到发布记录或基线根不匹配时，客户端返回 `sync_base_unavailable`，保留工作目录、同步基线及待办。恢复未开始落盘的 checkout 时还要核对其固定目标；已经登记的文件系统操作按原 journal 恢复。待发布候选未在新 Head 历史中找到时，先核对原 ExpectedHead 的发布记录再重新规划。
+
 ### 上传与发布
 
 普通 Sync、watch 和安全恢复都通过 `internal/clientapp` 中的 `_publicationLifecycle.Advance` 发布候选。调用方传入持锁的绑定会话和请求，由生命周期读取待处理状态：已有 checkout 优先；否则按持久化的候选类型继续 Sync 或 Restore。交给 checkout 后，文件落盘仍由 checkout 负责。`pending_publications` 的运行时 SQL 集中在 `publication_persistence.go`；unbind 把自己的事务传入清理操作，使候选和绑定一起删除或一起回滚。

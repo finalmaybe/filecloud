@@ -8,10 +8,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -171,6 +173,63 @@ func TestLibraryWatchRescansAfterAtomicSave(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkLibraryIgnoreFile(t, filepath.Join(peerTree, "note"), "latest edit")
+}
+
+func TestLibraryWatchResumesAfterTemporaryOutage(t *testing.T) {
+	env, _, _, peer, other := newEmptySyncPair(t)
+	var fail atomic.Bool
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if fail.Swap(false) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		env.handler.ServeHTTP(w, r)
+	}))
+	defer proxy.Close()
+	dir, tree := newClientPaths(t)
+	if err := runTest(t.Context(), bindArgs(dir, proxy.URL, testClientLibraryID, tree, testClientDeviceID), strings.NewReader(env.token+"\n"), io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	writeLibraryIgnoreFile(t, filepath.Join(tree, "offline"), "saved")
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	fail.Store(true)
+	var warnings bytes.Buffer
+	err := runLibraryWithConfig(ctx, []string{"watch", "--client-dir", dir, "--worktree", tree, "--interval", "10ms"},
+		nil, io.Discard, &warnings, libraryClientConfig{
+			checkFilesystem: func(*os.File) error { return nil },
+			beforeHeadCAS: func() error {
+				cancel()
+				return nil
+			},
+		})
+	if err != nil || !strings.Contains(warnings.String(), "temporarily unavailable") {
+		t.Fatalf("watch stopped or failed to report an outage: %v, %s", err, &warnings)
+	}
+	if err := syncTestWorktree(t, peer, other); err != nil {
+		t.Fatal(err)
+	}
+	checkLibraryIgnoreFile(t, filepath.Join(other, "offline"), "saved")
+}
+
+func TestWatchRetryDistinguishesNetworkFromLocalErrors(t *testing.T) {
+	outage := &url.Error{Op: "Get", Err: syscall.ECONNREFUSED}
+	var delay time.Duration
+	for _, want := range []time.Duration{1, 2, 4, 8, 16, 30, 30} {
+		var err error
+		delay, err = watchRetryDelay(outage, delay, io.Discard)
+		if err != nil || delay != want*time.Second {
+			t.Fatalf("outage backoff = %v, %v", delay, err)
+		}
+	}
+	if reset, err := watchRetryDelay(nil, delay, io.Discard); err != nil || reset != 0 {
+		t.Fatalf("successful round did not reset delay: %v, %v", reset, err)
+	}
+	for _, problem := range []error{&os.PathError{Op: "write", Err: syscall.ENOSPC}, os.ErrNotExist, errSyncBaseUnavailable, remoteResponseError("unauthorized", http.StatusUnauthorized)} {
+		if _, err := watchRetryDelay(problem, delay, io.Discard); !errors.Is(err, problem) {
+			t.Fatalf("watch did not stop on %v: %v", problem, err)
+		}
+	}
 }
 
 func TestLibraryWatchPreservesSyncScanAndDeletionErrors(t *testing.T) {

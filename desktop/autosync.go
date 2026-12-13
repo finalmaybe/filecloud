@@ -78,7 +78,7 @@ func (s *Workspace) updateWatches(ctx context.Context) {
 
 func (s *Workspace) autoSyncEnabled(id string) bool {
 	switch s.problems[id] {
-	case "auth_required", "status_unavailable", "unsupported_fs", "worktree_missing", "worktree_replaced":
+	case "auth_required", "status_unavailable", "unsupported_fs", "worktree_missing", "worktree_replaced", "sync_base_unavailable":
 		return false
 	}
 	pending := s.states[id].Pending
