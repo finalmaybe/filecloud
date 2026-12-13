@@ -1491,7 +1491,8 @@ dialog.wide {
   flex-wrap: wrap;
   margin-left: auto;
 }
-.viewer-prev > .icon {
+.viewer-prev > .icon,
+.sheet-prev > .icon {
   transform: scaleX(-1);
 }
 .viewer-stage {
@@ -1501,6 +1502,34 @@ dialog.wide {
 .viewer-stage > .preview {
   max-height: 62vh;
   overflow: auto;
+}
+.viewer[open]:has(.office-book) {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
+  width: min(100rem, calc(100% - 32px));
+  height: calc(100% - 40px);
+  overflow: hidden;
+}
+.viewer-stage:has(> .office-book) {
+  padding: 0;
+  overflow: hidden;
+}
+.viewer-stage > .office-book {
+  height: 100%;
+  max-height: none;
+}
+.preview.office-book {
+  overflow: hidden;
+}
+.compare .office-book {
+  height: min(42vh, 420px);
+}
+.sheet-bar > button {
+  flex: none;
+  width: 34px;
+}
+.sheet-bar button:focus-visible {
+  outline-offset: -3px;
 }
 .viewer-stage > .viewer-image {
   position: relative;

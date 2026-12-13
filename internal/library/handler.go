@@ -171,6 +171,9 @@ func NewHandler(store *storage.Store, logger *log.Logger, config Config) (*Catal
 		"GET /v1/libraries/{LibraryId}/file-history":               catalog.getFileHistory,
 		"DELETE /v1/libraries/{LibraryId}/file-history/{CommitId}": catalog.deleteFileVersion,
 		"GET /v1/libraries/{LibraryId}/files":                      catalog.listFiles,
+		"POST /v1/libraries/{LibraryId}/uploads/check":             catalog.checkUploadNames,
+		"POST /v1/libraries/{LibraryId}/uploads/blocks":            h.uploadBlock,
+		"POST /v1/libraries/{LibraryId}/uploads":                   catalog.publishUpload,
 		"GET /v1/libraries/{LibraryId}/size":                       catalog.getLibrarySize,
 	} {
 		mux.HandleFunc(pattern, handle)
@@ -523,28 +526,10 @@ func (h *handler) putBlock(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	objectID := r.PathValue("ObjectId")
-	contentType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if !object.ValidID(objectID) || err != nil || contentType != "application/octet-stream" || r.ContentLength <= 0 {
-		h.invalid(w)
-		return
-	}
-	if r.ContentLength > object.MaxBlockSize {
-		h.writeError(w, http.StatusRequestEntityTooLarge, 3005, "block too large")
-		return
-	}
 	done := h.store.UseLibrary(owner, libraryID)
 	defer done()
-	r, release, ok := h.admitObjectPut(w, r, owner, libraryID, "blocks", objectID, r.ContentLength)
+	created, ok := h.receiveBlock(w, r, owner, libraryID, objectID)
 	if !ok {
-		return
-	}
-	defer release()
-	created, err := h.store.PutObjectSized(r.Context(), owner, libraryID, "blocks", objectID, r.Body, r.ContentLength)
-	if errors.Is(err, io.ErrUnexpectedEOF) {
-		h.invalid(w)
-		return
-	}
-	if !h.handlePutError(w, err) {
 		return
 	}
 	status := http.StatusOK
@@ -564,6 +549,29 @@ func (h *handler) putBlock(w http.ResponseWriter, r *http.Request) {
 		Size     string
 		Created  bool
 	}{ObjectID: objectID, Size: strconv.FormatInt(r.ContentLength, 10), Created: created}})
+}
+
+func (h *handler) receiveBlock(w http.ResponseWriter, r *http.Request, owner, libraryID, objectID string) (created, ok bool) {
+	contentType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if !object.ValidID(objectID) || err != nil || contentType != "application/octet-stream" || r.ContentLength <= 0 {
+		h.invalid(w)
+		return false, false
+	}
+	if r.ContentLength > object.MaxBlockSize {
+		h.writeError(w, http.StatusRequestEntityTooLarge, 3005, "block too large")
+		return false, false
+	}
+	r, release, ok := h.admitObjectPut(w, r, owner, libraryID, "blocks", objectID, r.ContentLength)
+	if !ok {
+		return false, false
+	}
+	defer release()
+	created, err = h.store.PutObjectSized(r.Context(), owner, libraryID, "blocks", objectID, r.Body, r.ContentLength)
+	if errors.Is(err, io.ErrUnexpectedEOF) {
+		h.invalid(w)
+		return false, false
+	}
+	return created, h.handlePutError(w, err)
 }
 
 func (h *handler) getBlock(w http.ResponseWriter, r *http.Request) {

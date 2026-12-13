@@ -9,6 +9,7 @@ import {
   sub,
   type Preview,
 } from "./ui.js";
+import { enableSheetTabs } from "./sheet-tabs.js";
 
 export interface PreviewItem {
   name: string;
@@ -128,7 +129,7 @@ export function showPreview(items: PreviewItem[], start = 0) {
       const size = item.size ?? (v.ModifiedAt ? String(v.Size) : "");
       footer.textContent = [
         previewLabels[v.Media],
-        v.Notice,
+        v.Sheets?.length ? "" : v.Notice,
         size ? bytes(size) : "",
       ]
         .filter(Boolean)
@@ -148,7 +149,7 @@ export function showPreview(items: PreviewItem[], start = 0) {
   };
   d.append(box("viewer-bar", close, title, tools), stage, footer);
   d.onkeydown = (e) => {
-    if (items.length < 2) return;
+    if (items.length < 2 || (e.target as Element).closest(".office-book")) return;
     if (e.key === "ArrowLeft" && index > 0) {
       e.preventDefault();
       void show(index - 1);
@@ -314,11 +315,9 @@ export function previewBody(
   thumbnail = false,
   tools?: HTMLElement,
 ) {
+  if (v.Sheets?.length) return workbookPreview(v.Sheets, v.Notice);
   const el = box("preview");
-  if (v.Sheets?.length) {
-    if (thumbnail && v.Notice) el.append(sub(v.Notice));
-    el.append(...v.Sheets.map(sheetPreview));
-  } else if (v.Media === wordMedia) {
+  if (v.Media === wordMedia) {
     el.tabIndex = 0;
     el.setAttribute("role", "region");
     el.setAttribute("aria-label", "Word 正文");
@@ -352,16 +351,56 @@ export function previewBody(
   return el;
 }
 
-function sheetPreview(
-  sheet: NonNullable<Preview["Sheets"]>[number],
-  index: number,
-) {
-  const section = n("details", "office-sheet", n("summary", "", sheet.Name));
-  section.open = index === 0;
-  if (!sheet.Columns?.length) {
-    section.append(sub("此工作表的预览区域为空。"));
-    return section;
+type Sheets = NonNullable<Preview["Sheets"]>;
+let workbookNumber = 0;
+
+function workbookPreview(sheets: Sheets, notice: string) {
+  const book = box("preview office-book");
+  book.setAttribute("role", "region");
+  book.setAttribute("aria-label", "Excel 工作簿");
+  const tabs = box("sheet-tabs");
+  const prefix = `workbook-${++workbookNumber}`;
+  if (sheets.length > 1) {
+    const previous = n("button", "bare sheet-prev", icon("chevron"));
+    const next = n("button", "bare sheet-next", icon("chevron"));
+    previous.type = next.type = "button";
+    previous.title = "上一张工作表";
+    next.title = "下一张工作表";
+    previous.setAttribute("aria-label", previous.title);
+    next.setAttribute("aria-label", next.title);
+    tabs.setAttribute("role", "tablist");
+    tabs.setAttribute("aria-label", "工作表");
+    book.append(box("sheet-bar", previous, next, tabs));
   }
+  sheets.forEach((sheet, index) => {
+    const grid = box("office-grid");
+    grid.tabIndex = 0;
+    if (notice) grid.append(sub(notice));
+    if (sheets.length === 1) {
+      grid.setAttribute("role", "region");
+      grid.setAttribute("aria-label", sheet.Name + " 表格区域");
+      grid.append(n("h2", "", sheet.Name));
+    } else {
+      const tab = n("button", "bare", n("bdi", "", sheet.Name));
+      tab.type = "button";
+      tab.title = sheet.Name;
+      tab.id = `${prefix}-tab-${index}`;
+      grid.id = `${prefix}-sheet-${index}`;
+      tab.setAttribute("role", "tab");
+      tab.setAttribute("aria-controls", grid.id);
+      grid.setAttribute("role", "tabpanel");
+      grid.setAttribute("aria-labelledby", tab.id);
+      tabs.append(tab);
+    }
+    grid.append(sheetTable(sheet));
+    book.append(grid);
+  });
+  enableSheetTabs(book);
+  return book;
+}
+
+function sheetTable(sheet: Sheets[number]) {
+  if (!sheet.Columns?.length) return sub("此工作表的预览区域为空。");
   const table = n("table");
   table.setAttribute("aria-label", sheet.Name);
   const head = table.createTHead().insertRow();
@@ -378,12 +417,7 @@ function sheetPreview(
     row.append(th);
     for (const value of cells ?? []) row.insertCell().textContent = value;
   }
-  const grid = box("office-grid", table);
-  grid.tabIndex = 0;
-  grid.setAttribute("role", "region");
-  grid.setAttribute("aria-label", sheet.Name + " 表格区域");
-  section.append(grid);
-  return section;
+  return table;
 }
 
 async function renderPDF(

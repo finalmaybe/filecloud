@@ -33,9 +33,15 @@ Web 用户修改自己的密码、管理员开户或重置密码，以及服务�
 
 浏览器登录复用现有密码校验、可撤销会话、过期规则和同一组 KDF 并发预算。每次登录独立签发；退出仅撤销本次会话。目标账号密码重置与撤销其所有 Web/CLI 会话在同一存储事务中完成。管理请求使用服务进程已持锁的 Store；密码派生使用有界预算。离线 CLI 及独占锁保留。
 
-Web 用 host-only、`Path=/`、`HttpOnly`、`SameSite=Lax` 的会话 cookie；HTTPS 强制 `Secure`，回环明文试用例外。Web 表单用 POST，共享建库接口用 PUT。所有浏览器会话写请求（含登录、退出）均要求 Origin 精确匹配配置 origin；缺失、不匹配或 `null` 均拒绝，不执行操作。不得在 GET 里改变业务状态。凭据不返回给 JS、不放在 URL、Web Storage、日志或复制命令中；含身份及私有信息的响应 `Cache-Control: no-store`。日志记录操作类别/结果，不记录表单、原始 URL 查询、用户名或文件路径。沿用 `opslog` 脱敏约定。只使用同源嵌入资源，不加载外站脚本或字体。
+Web 用 host-only、`Path=/`、`HttpOnly`、`SameSite=Lax` 的会话 cookie；HTTPS 强制 `Secure`，回环明文试用例外。Web 表单和文件上传用 POST，共享建库接口用 PUT。所有浏览器会话写请求（含登录、退出）均要求 Origin 精确匹配配置 origin；缺失、不匹配或 `null` 均拒绝，不执行操作。不得在 GET 里改变业务状态。凭据不返回给 JS、不放在 URL、Web Storage、日志或复制命令中；含身份及私有信息的响应 `Cache-Control: no-store`。日志记录操作类别/结果，不记录表单、原始 URL 查询、用户名或文件路径。沿用 `opslog` 脱敏约定。只使用同源嵌入资源，不加载外站脚本或字体。
 
 「我的资料库」用同源 JavaScript 获取列表、创建资料库。`GET /v1/libraries`、`GET /v1/libraries/{LibraryId}` 和 `PUT /v1/libraries/{LibraryId}` 共用 CLI 的 JSON 处理逻辑。文件列表页面地址为 `/libraries/{LibraryId}`，根目录、子目录和翻页数据由 `GET /v1/libraries/{LibraryId}/files` 提供。普通目录链接只带 `path`，打开或刷新时读取最新发布版本。显式带 `commit` 的目录链接固定到指定版本，进入子目录或返回上级、根目录时保留该参数。分页、文件预览和版本入口沿用列表响应中的提交。点击文件名在原地查看器中预览（[交互依据](../research/2026-11-21-nextcloud-file-viewer.md)）；`/libraries/{LibraryId}/file-preview` 也可独立打开，两者共用内容模板。「更多 → 历史版本」保留版本栏。预览按所有者和已发布快照路径读取，不开放原始对象接口。文件版本栏（含续页）使用 `GET /v1/libraries/{LibraryId}/file-history` 获取 JSON；新标签页和失败回退继续打开 `/libraries/{LibraryId}/file-history` 完整 HTML 页面，二者读取同一提交、路径和分页游标。确认删除单条记录时，网页使用 `DELETE /v1/libraries/{LibraryId}/file-history/{CommitId}`，成功后就地移除该行并保留滚动位置；独立历史页在无脚本时仍可提交表单。启用 Web 后，这些操作在没有 Authorization 头时也接受 Web cookie，沿用 Web Host 和写请求 Origin 校验。其余受保护的 `/v1` 接口仍只认 Bearer；Web 管理操作不接受 Bearer。两种会话保持独立，显式 Authorization 认证失败不回退到 cookie。
+
+### 上传文件
+
+当前目录工具栏提供多选和拖拽上传，支持未发布资料库的首次上传。搜索结果及显式固定 `commit` 的页面不接受上传。上传队列按文件顺序处理，每个文件使用 [上传预检、内容块与发布接口](./http-api.md#文件上传)，不依赖 WebDAV。浏览器逐块计算 SHA-256，同一文件中相同内容块只发送一次，回执仅保存在当前页面。完成一批后重新读取最新目录，沿用排序，清除旧分页位置。
+
+冲突弹窗提供跳过、保留两个、替换及批量选择。目录或仅大小写不同的名称不能替换。每个替换分别绑定预检时该文件的版本；确认后目标变更会再次询问，已删除的目标需核对后重试。传输中可取消，进入最终发布后显示「正在保存」，等待服务端确认。单项失败不阻塞后续文件，重试从名称预检重新开始。
 
 ## 功能兼容矩阵
 
@@ -65,6 +71,6 @@ Web 用 host-only、`Path=/`、`HttpOnly`、`SameSite=Lax` 的会话 cookie；HT
 
 ## 验收与原设计归档
 
-资料库文件名搜索的范围、续页和固定快照见[搜索验收记录](../acceptance/web-console/library-search.md)。文件列表、预览、单文件版本恢复和删除见[文件版本界面验收记录](../acceptance/web-console/file-versions.md)。构建归档仍按[发布门禁](../distribution.md)执行。
+分块上传、重名处理和中断重试见[上传验收记录](../acceptance/web-console/file-upload.md)。资料库文件名搜索的范围、续页和固定快照见[搜索验收记录](../acceptance/web-console/library-search.md)。文件列表、预览、单文件版本恢复和删除见[文件版本界面验收记录](../acceptance/web-console/file-versions.md)。构建归档仍按[发布门禁](../distribution.md)执行。
 
 原阶段规格（[#57](https://github.com/finalmaybe/filecloud/issues/57)，基线 `8f484e9`）采用「图谱」：选择资料库主线提交或合并来源，检查快照，再复制命令交给绑定设备恢复。这套工作台已由文件列表和版本栏取代。[离线原型](./web-console-prototype/README.md)、[旧版浏览器走查](../acceptance/web-console/browser.md)和[候选版发布记录](../acceptance/web-console/release.md)保留当时的页面与验收结果。

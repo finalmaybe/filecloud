@@ -14,7 +14,7 @@
 Authorization: Bearer <opaque-token>
 ```
 
-通过 `--site-url` 启用 Web 时，ListLibraries、GetLibrary、CreateLibrary、ListFiles、GetLibrarySize、GetFileHistory、DeleteFileVersion 也接受同源 Web 登录的 HttpOnly Cookie。Cookie 请求校验 Host（不匹配为 `421/1002`），建库 PUT 和删除版本 DELETE 还校验 Origin（缺失、不匹配为 `403/1002`）。显式 Authorization 头始终走 Bearer 认证，失败不回退。浏览器 Cookie 不授予会话 API、Head、资料库提交历史或对象传输权限。未启用 Web 时所有受保护接口维持 Bearer 专用。
+通过 `--site-url` 启用 Web 时，ListLibraries、GetLibrary、CreateLibrary、ListFiles、GetLibrarySize、GetFileHistory、DeleteFileVersion 和下述文件上传接口也接受同源 Web 登录的 HttpOnly Cookie。Cookie 请求校验 Host（不匹配为 `421/1002`），所有写请求和上传预检还校验 Origin（缺失、不匹配为 `403/1002`）。显式 Authorization 头始终走 Bearer 认证，失败不回退。浏览器 Cookie 不授予会话 API、Head、资料库提交历史或原始对象接口权限。未启用 Web 时所有受保护接口维持 Bearer 专用。
 
 服务端先鉴权，再查找用户请求的资料库。第一阶段只有资料库所有者可访问。
 
@@ -213,6 +213,16 @@ LibraryId 由客户端生成 UUID，并只在当前认证用户的所有者作�
 `GET /v1/libraries/{LibraryId}/files` 返回当前发布版本的根目录。可选查询参数：`CommitId` 固定已发布提交，`Path` 指定规范相对目录（默认 `.`），`Offset` 是从零开始的目录项偏移量（默认 0）。`Sort` 可取 `name`（默认）、`size`、`modified`，前缀 `-` 表示降序。先对整个目录排序，再分页；翻页时保持 `Sort` 不变。大小或修改时间相同时按同方向的名称顺序排列。
 
 响应包含 `RetCode`、`Message` 和 `Directory`。`Directory` 含 `CommitId`、`Path`、`Parent`、`Entries`（每项含 `Name`、`Type`、`ModifiedAt`、`Size`）和 `NextOffset`。`Size` 是十进制字节数字符串：文件为逻辑长度，目录为该快照下所有子文件长度之和（递归、按路径计数），空文件和空目录均为 `"0"`。每页最多 50 项；翻页沿用返回的 `CommitId` 和 `Path`，传入 `NextOffset`；零表示结束。尚未发布的资料库根目录返回 `CommitId: null` 和 `Entries: []`；已发布的空目录返回实际提交 ID 和空数组。未知库、他人资料库、未发布的提交和不存在的目录（包括该路径现为文件）返回 `404/2000`；非法参数或超出目录长度的偏移返回 `400/1000`。只读取元数据，不下载文件内容。网页与桌面浏览、搜索时发送 `Filecloud-Directory-Sizes: deferred`。按大小排序时会先统计当前目录所有条目的实际大小。其他排序下，列表直接返回已知目录的 `Size`，未知目录返回 `""`（不同于空目录的 `"0"`），不启动也不等待子树遍历。正常浏览时，两端只对进入视口的未知目录按该行 `CommitId`、`Path` 查询 `/size`；搜索不触发补算。未携带该请求头时仍返回完整大小。
+
+## 文件上传
+
+以下路径均相对 `/v1/libraries/{LibraryId}`，成功返回 `200` 及通用 JSON 字段。目录为规范相对路径，根目录填 `.`。只接受已有目录；尚无 Head 的资料库可直接上传到根目录。单个文件独立发布。
+
+1. `POST /uploads/check`：JSON `{"Directory":"docs","Names":["report.txt","photo.jpg"]}`，最大 1 MiB，1–1000 个文件名。`Targets` 按输入顺序返回 `Name`、`Type`、`ModifiedAt` 和 `Version`。`Type` 为空表示可新建，`Invalid` 表示该名称或完整路径非法，`File`、`Directory` 表示有重名条目。按协议大小写折叠查重，只有名称完全相同的文件返回非空 `Version`，供用户确认替换时回传。预检不预留名称。
+2. `POST /uploads/blocks`：`application/octet-stream`，`Content-Length` 为 1–4194304，`Filecloud-Block-Id` 为正文 SHA-256 的小写十六进制。沿用 PutBlock 的摘要、并发、磁盘空间和流量预算检查。成功返回不透明的 `Receipt`，仅可用于当前所有者、资料库及对应块长度。块写入不改变 Head；同一块可复用回执。回执不作为持久续传凭据。
+3. `POST /uploads`：JSON `{"Directory":"docs","Name":"empty.txt","Mode":"create","Version":"","Size":0,"Blocks":[]}`，最大 24 MiB。`Size` 是字节数（整数，最大 1 TiB）；`Blocks` 是按内容顺序排列的回执，除末块外每块恰好 4 MiB，空文件使用空数组。`create` 只新建；`keep` 选择未占用的 `名称 (n).扩展名`；`replace` 必须附带预检返回的原文件 `Version`，其他模式的 `Version` 为空。返回实际 `Name` 和 `CommitId`。
+
+发布前重读最新目录，核对替换目标的路径、内容和修改时间，保留同目录其他文件的更新。新建撞名、替换目标变化或最终 Head 条件冲突返回 `412/3002`，必须重新核对，原批量替换决定不自动沿用。沿用 Web 的前向提交、完整快照校验及锁检查；锁冲突返回 `503/5001`、`Reason: DAVLocked`。相同内容替换不产生重复版本。发布结果未知时先刷新目录，禁止盲目重放，尤其是 `keep`。未发布的块按现有 GC 规则回收。
 
 ## GetLibrarySize
 

@@ -42,16 +42,28 @@
   <div class="office-word">{{.Text}}</div>
 </article></section>
 {{else if .Sheets}}
-<section class="viewer-paper-scroll" tabindex="0" aria-label="{{t "Excel 工作簿"}}"><article class="viewer-paper office-book">
-  {{if .Notice}}<p class="viewer-note">{{.Notice}}</p>{{end}}
-  {{range $i, $sheet := .Sheets}}<details class="office-sheet" {{if eq $i 0}}open{{end}}>
-    <summary>{{.Name}}</summary>
-    {{if .Columns}}<div class="office-grid" tabindex="0" role="region" aria-label="{{tf "%s 表格区域" .Name}}"><table aria-label="{{.Name}}">
+<section class="office-book" aria-label="{{t "Excel 工作簿"}}">
+  {{$multiple := gt (len .Sheets) 1}}
+  {{if $multiple}}
+  <div class="sheet-bar" hidden>
+    <button type="button" class="sheet-prev" aria-label="{{t "上一张工作表"}}" title="{{t "上一张工作表"}}">{{template "icon" "prev"}}</button>
+    <button type="button" class="sheet-next" aria-label="{{t "下一张工作表"}}" title="{{t "下一张工作表"}}">{{template "icon" "next"}}</button>
+    <div class="sheet-tabs" role="tablist" aria-label="{{t "工作表"}}">
+      {{range $i, $sheet := .Sheets}}<button type="button" role="tab" id="sheet-tab-{{$i}}" aria-controls="sheet-{{$i}}" title="{{.Name}}"><bdi>{{.Name}}</bdi></button>{{end}}
+    </div>
+  </div>
+  {{end}}
+  {{range $i, $sheet := .Sheets}}
+  <div class="office-grid" tabindex="0" {{if $multiple}}id="sheet-{{$i}}" role="tabpanel" aria-labelledby="sheet-tab-{{$i}}"{{else}}role="region" aria-label="{{tf "%s 表格区域" .Name}}"{{end}}>
+    {{if $.Notice}}<p class="viewer-note">{{$.Notice}}</p>{{end}}
+    <h2>{{.Name}}</h2>
+    {{if .Columns}}<table aria-label="{{.Name}}">
       <thead><tr><th scope="col">{{t "行"}}</th>{{range .Columns}}<th scope="col">{{.}}</th>{{end}}</tr></thead>
       <tbody>{{range $r, $cells := .Rows}}<tr><th scope="row">{{rowNumber $r}}</th>{{range $cells}}<td>{{.}}</td>{{end}}</tr>{{end}}</tbody>
-    </table></div>{{else}}<p>{{t "此工作表的预览区域为空。"}}</p>{{end}}
-  </details>{{end}}
-</article></section>
+    </table>{{else}}<p>{{t "此工作表的预览区域为空。"}}</p>{{end}}
+  </div>
+  {{end}}
+</section>
 {{else if .Text}}
 <section class="viewer-paper-scroll" tabindex="0" aria-label="{{t "文本内容"}}"><article class="viewer-paper">
   {{if .Notice}}<p class="viewer-note">{{.Notice}}</p>{{end}}

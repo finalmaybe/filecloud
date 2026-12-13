@@ -110,7 +110,7 @@ func TestPublishedFilePreviews(t *testing.T) {
 	}
 	for name, markers := range map[string][]string{
 		"sample.docx": {`class="office-word"`, "季度摘要", "&lt;b&gt;原文&lt;/b&gt;"},
-		"sample.xlsx": {"<summary>预算</summary>", "<summary>汇总</summary>", "<td>&lt;b&gt;原文&lt;/b&gt;</td><td></td><td>42</td>"},
+		"sample.xlsx": {`role="tablist"`, `aria-controls="sheet-0" title="预算"`, `aria-controls="sheet-1" title="汇总"`, `role="tabpanel" aria-labelledby="sheet-tab-1"`, "<td>&lt;b&gt;原文&lt;/b&gt;</td><td></td><td>42</td>"},
 	} {
 		stage := get(name, "stage").Body.String()
 		for _, marker := range markers {

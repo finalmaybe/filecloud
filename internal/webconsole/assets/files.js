@@ -5,6 +5,7 @@ import {visibleFolderSizes} from './folder-sizes.js';
 import {searchPages} from './file-search.js';
 import {bindFileSort} from './file-sort.js';
 import {setLocalTime} from './local-time.js';
+import {bindUploads} from './uploads.js';
 
 const directoryPath = location.pathname;
 const page = new URLSearchParams(location.search);
@@ -22,8 +23,15 @@ const requestedOrder = page.get('sort');
 let order = /^-?(name|size|modified)$/.test(requestedOrder) ? requestedOrder : 'name';
 let directoryRequest = new AbortController();
 let directoryCommit = page.get('commit');
+const currentPath = page.get('path') ?? '.';
+const uploads = bindUploads(workspace.dataset.api.replace(/\/files$/, '/uploads'), currentPath, () => reloadDirectory(null));
 bindFileSort(table.tHead, order, next => {
   order = next;
+  reloadDirectory(directoryCommit);
+});
+
+function reloadDirectory(commit) {
+  directoryCommit = commit;
   directoryRequest.abort();
   directoryRequest = new AbortController();
   folderSizes.reset();
@@ -34,11 +42,13 @@ bindFileSort(table.tHead, order, next => {
   table.tBodies[0].replaceChildren();
   document.querySelector('#directory-count').hidden = true;
   const url = new URL(location.href);
-  url.searchParams.set('sort', order);
+  if (order !== 'name' || url.searchParams.has('sort')) url.searchParams.set('sort', order);
   url.searchParams.delete('offset');
   history.replaceState(null, '', url);
-  loadDirectory(directoryURL(directoryCommit, page.get('path') ?? '.', 0, order));
-});
+  document.querySelector('#unpublished').hidden = true;
+  document.querySelector('#empty-directory').hidden = true;
+  loadDirectory(directoryURL(directoryCommit, currentPath, 0, order));
+}
 let nextPage;
 const observer = new IntersectionObserver(entries => {
   if (entries.some(entry => entry.isIntersecting) && nextPage && !browse.hidden) loadDirectory(nextPage);
@@ -46,7 +56,7 @@ const observer = new IntersectionObserver(entries => {
 workspace.hidden = false;
 search.closest('label').hidden = false;
 enableSearch();
-loadDirectory(directoryURL(page.get('commit'), page.get('path') ?? '.', page.get('offset'), order));
+loadDirectory(directoryURL(directoryCommit, currentPath, page.get('offset'), order));
 
 function directoryLink(path) {
   const query = new URLSearchParams({path});
@@ -84,6 +94,7 @@ async function loadDirectory(url) {
     const {CommitId, Path, Parent, Entries, NextOffset} = await readDirectory(url, signal);
     if (signal.aborted) return;
     directoryCommit = CommitId;
+    if (!page.has('commit')) uploads.enable();
     status.textContent = '';
     if (!CommitId) { document.querySelector('#unpublished').hidden = false; return; }
     if (Path !== '.') {

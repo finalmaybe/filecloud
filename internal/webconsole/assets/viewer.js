@@ -1,7 +1,9 @@
 import {t} from './i18n.js';
+import {enableSheetTabs} from './sheet-tabs.js';
 
 const canvas = document.querySelector('.viewer-body');
 enablePicture(canvas);
+enableSheetTabs(canvas);
 checkPDFSupport(canvas);
 
 const dialog = document.querySelector('#file-viewer');
@@ -48,7 +50,7 @@ function enableViewer(viewer, body) {
   next.addEventListener('click', () => step(1));
   viewer.addEventListener('keydown', event => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    if (event.target.closest('.office-grid') || (body.contains(event.target) && body.querySelector('.picture-scroll.is-zoomed'))) return;
+    if (event.target.closest('.office-book') || (body.contains(event.target) && body.querySelector('.picture-scroll.is-zoomed'))) return;
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
     event.preventDefault();
     step(event.key === 'ArrowLeft' ? -1 : 1);
@@ -116,6 +118,7 @@ function enableViewer(viewer, body) {
       checkPDFSupport(stage.content);
       body.replaceChildren(stage.content);
       enablePicture(body);
+      enableSheetTabs(body);
     } catch {
       if (signal.aborted) return;
       const status = message('预览未能打开。');

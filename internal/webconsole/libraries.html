@@ -48,8 +48,13 @@
     <a href="/libraries">{{t "我的资料库"}}</a><span aria-hidden="true">/</span>
     <a id="directory-root" hidden>{{.Name}}</a><span id="path-separator" aria-hidden="true" hidden>/</span><h1 id="directory-title">{{.Name}}</h1>
   </div>
-  <a class="tool-link" id="directory-parent" hidden>{{t "上一级目录"}}</a>
+  <div class="directory-actions">
+    <a class="tool-link" id="directory-parent" hidden>{{t "上一级目录"}}</a>
+    <button type="button" class="action" id="upload-files" hidden>{{template "icon" "upload"}}{{t "上传文件"}}</button>
+    <input id="upload-input" type="file" multiple hidden aria-label="{{t "上传文件"}}">
+  </div>
 </header>
+{{template "uploads"}}
 <noscript>{{t "请启用 JavaScript 以浏览文件列表。"}}</noscript>
 <header class="list-toolbar" id="search-heading" hidden>
   <div class="location"><span>{{.Name}}</span><span aria-hidden="true">/</span><h1>{{t "搜索结果"}}</h1></div>
@@ -66,6 +71,39 @@
   </form>
 </dialog>
 {{template "viewer-dialog"}}
+{{end}}
+
+{{define "uploads"}}
+<div id="upload-drop" hidden>{{template "icon" "upload"}}<strong>{{t "松开即可上传到当前目录"}}</strong></div>
+<section id="upload-panel" aria-label="{{t "上传任务"}}" hidden>
+  <header>
+    <button type="button" id="upload-toggle" aria-expanded="true" aria-controls="upload-list">
+      {{template "icon" "upload"}}<span role="status"></span>{{template "icon" "upload-chevron"}}
+    </button>
+    <button type="button" id="upload-close" aria-label="{{t "关闭上传任务"}}" title="{{t "关闭上传任务"}}">{{template "icon" "close"}}</button>
+  </header>
+  <ul id="upload-list"></ul>
+</section>
+<template id="upload-row">
+  <li>
+    {{template "icon" "file"}}
+    <div><bdi></bdi><p></p><progress max="1" value="0" hidden></progress></div>
+    <button type="button">{{t "取消"}}</button>
+  </li>
+</template>
+<dialog class="panel library-dialog" id="upload-conflict" aria-labelledby="upload-title" aria-describedby="upload-name upload-detail">
+  <h2 id="upload-title">{{t "已有同名文件"}}</h2>
+  <form method="dialog" class="fields">
+    <strong id="upload-name" dir="auto"></strong>
+    <p id="upload-detail"></p>
+    <label><input type="checkbox">{{t "对本批其余同名文件执行相同操作"}}</label>
+    <div class="dialog-actions">
+      <button value="skip">{{t "跳过"}}</button>
+      <button value="replace" class="destructive">{{t "替换"}}</button>
+      <button value="keep" class="action" autofocus>{{t "保留两个"}}</button>
+    </div>
+  </form>
+</dialog>
 {{end}}
 
 {{define "row-actions-toggle"}}<summary aria-label="{{tf "%s 的更多操作" .}}">{{template "icon" "more"}}</summary>{{end}}
@@ -90,8 +128,8 @@
 {{define "library-files"}}
 <div class="file-workspace" data-api="/v1/libraries/{{.ID}}/files" hidden>
 <div class="directory-list" id="browse-list">
-<div class="empty" id="unpublished" hidden>{{template "icon" "folder"}}<h2>{{t "还没有同步过文件"}}</h2><p>{{t "请在设备上绑定文件夹并完成首次同步。"}}</p></div>
-<div class="empty" id="empty-directory" hidden>{{template "icon" "folder"}}<h2>{{t "此目录为空。"}}</h2></div>
+<div class="empty" id="unpublished" hidden>{{template "icon" "folder"}}<h2>{{t "还没有同步过文件"}}</h2><p>{{t "点击「上传文件」或将文件拖到这里。"}}</p></div>
+<div class="empty" id="empty-directory" hidden>{{template "icon" "folder"}}<h2>{{t "此目录为空。"}}</h2><p class="upload-hint" hidden>{{t "点击「上传文件」或将文件拖到这里。"}}</p></div>
 {{template "file-table" (t "文件列表")}}
 <template id="folder-row">{{template "file-list-row" "Directory"}}</template>
 <template id="file-row">{{template "file-list-row" "File"}}</template>

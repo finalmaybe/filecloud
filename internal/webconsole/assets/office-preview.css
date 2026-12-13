@@ -1,12 +1,21 @@
 .office-word { white-space: pre-wrap; overflow-wrap: anywhere; font: 1rem/1.75 system-ui, sans-serif; tab-size: 4; }
-.viewer-paper.office-book { width: 100%; }
-.office-sheet { min-width: 0; border-top: 1px solid var(--line); }
-.office-sheet summary { padding: 12px 4px; font-weight: 600; cursor: pointer; overflow-wrap: anywhere; }
-.office-sheet p { padding: 8px; }
-.office-sheet :is(summary, .office-grid):focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
-.office-grid { max-width: 100%; max-height: 52vh; overflow: auto; overscroll-behavior: contain; margin-bottom: 12px; }
-.office-grid table { border-collapse: separate; border-spacing: 0; font-size: 14px; line-height: 1.5; font-variant-numeric: tabular-nums; }
+.office-book { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.office-grid { flex: 1; overflow: auto; overscroll-behavior: contain; margin-inline: 12px; }
+.office-grid :is(h2, p) { position: sticky; left: 0; margin: 0; padding: 10px 4px; overflow-wrap: anywhere; }
+.office-grid h2 { font-size: 1rem; }
+.office-grid:focus-visible { outline: 2px solid var(--accent, var(--blue)); outline-offset: -2px; }
+/* Without script the standalone viewer still lists all sheets with their headings. */
+.office-book:has(.sheet-bar[hidden]) { display: block; overflow: auto; }
+.sheet-bar:not([hidden]) ~ .office-grid h2 { display: none; }
+.sheet-bar { order: 1; flex: none; display: flex; align-items: center; padding-inline: 6px; background: var(--side); border-top: 1px solid var(--line); }
+.sheet-bar > button { padding: 0; color: var(--quiet, var(--sub)); }
+.sheet-tabs { display: flex; min-width: 0; overflow-x: auto; overscroll-behavior-inline: contain; scrollbar-width: none; }
+.sheet-tabs button { flex: none; min-width: min(72px, 100%); max-width: min(18rem, 100%); padding-inline: 16px; border-radius: 0; box-shadow: inset -1px 0 var(--line); }
+.sheet-tabs bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.office-book .sheet-tabs button[aria-selected="true"] { color: var(--green); background: var(--paper); box-shadow: inset 0 -3px var(--green); font-weight: 600; }
+.office-grid table { width: max-content; border-collapse: separate; border-spacing: 0; font-size: 14px; line-height: 1.5; font-variant-numeric: tabular-nums; }
 .office-grid :is(td, th) { min-width: 5ch; max-width: 48ch; padding: 4px 8px; border: solid var(--line); border-width: 0 1px 1px 0; text-align: start; vertical-align: top; white-space: pre-wrap; overflow-wrap: anywhere; }
 .office-grid th { position: sticky; background: var(--wash, var(--side)); }
 .office-grid thead th { top: 0; z-index: 1; }
 .office-grid tbody th { left: 0; }
+.office-grid thead th:first-child { left: 0; z-index: 2; }
