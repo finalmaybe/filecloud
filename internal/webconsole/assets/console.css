@@ -99,8 +99,7 @@ main.explorer { padding-block: 0 32px; }
 .entry-table .entry-size { text-align: right; color: var(--quiet); font-size: 13px; font-variant-numeric: tabular-nums; }
 .entry-table td.entry-size { white-space: nowrap; }
 .files th:last-child { width: 11rem; }
-.files .file-sort { min-width: 44px; padding-inline: 0; gap: 4px; border: 0; background: transparent; font: inherit; justify-content: start; }
-.files .entry-size .file-sort { justify-content: end; }
+.files .file-sort { min-width: 44px; padding-inline: 8px; margin-inline: -8px; gap: 4px; border: 0; background: transparent; font: inherit; }
 .file-sort:is(:hover, :focus-visible), .file-sort span { color: var(--accent); }
 .trash-list th:not(:first-child) { width: clamp(9rem, 16vw, 12rem); }
 :is(.trash-list, .credential-list) .entry-link { justify-content: flex-start; border: 0; background: transparent; padding: 4px 0; text-align: left; }
@@ -394,6 +393,7 @@ html { scroll-padding-top: calc(var(--bar) + 8px); }
   #browse-list .files td.date { padding-left: 53px; white-space: normal; }
   #browse-list .files .entry-link { gap: 6px; }
   #browse-list .files td.entry-size { padding: 0 4px; }
+  #browse-list .files .file-sort { margin-inline: 0; }
   #browse-list .files thead tr { display: flex; justify-content: space-between; }
   #browse-list .files thead th { display: flex; align-items: center; width: auto; height: auto; padding: 0 4px; }
   #browse-list .files thead th:first-child { flex: 1; padding-left: 0; }
