@@ -67,22 +67,19 @@ func (c *Catalog) uploadDirectory(ctx context.Context, owner, lib, dir string) (
 	if err != nil {
 		return uploadDirectory{}, err
 	}
-	parent, err := tree.Entry(ctx, dir)
+	_, listing, err := tree.listDirectory(ctx, dir)
 	if err != nil {
 		return uploadDirectory{}, err
 	}
-	if parent.Type != "Directory" {
-		return uploadDirectory{}, storage.ErrLibraryNotFound
-	}
-	listing, err := tree.Directory(ctx, parent.ID)
-	if err != nil {
-		return uploadDirectory{}, err
-	}
-	d := uploadDirectory{tree: tree, path: dir, byName: make(map[string]object.DirectoryEntry, len(listing.Entries)), fold: cases.Fold()}
-	for _, e := range listing.Entries {
+	return indexUploadDirectory(tree, dir, listing), nil
+}
+
+func indexUploadDirectory(tree DAVTree, p string, dir object.Directory) uploadDirectory {
+	d := uploadDirectory{tree: tree, path: p, byName: make(map[string]object.DirectoryEntry, len(dir.Entries)), fold: cases.Fold()}
+	for _, e := range dir.Entries {
 		d.byName[d.fold.String(e.Name)] = e
 	}
-	return d, nil
+	return d
 }
 
 func validUploadName(dir, name string) bool {
@@ -156,7 +153,7 @@ func (h *handler) uploadJSON(w http.ResponseWriter, r *http.Request, limit int64
 		return false
 	}
 	if err := dec.Decode(out); errors.Is(err, object.ErrPayloadTooLarge) {
-		h.writeError(w, http.StatusRequestEntityTooLarge, 3005, "too many blocks")
+		h.writeError(w, http.StatusRequestEntityTooLarge, 3005, "too many upload items or blocks")
 		return false
 	} else if err != nil || len(bytes.TrimSpace(data[dec.InputOffset():])) != 0 {
 		h.invalid(w)
@@ -247,20 +244,24 @@ func (c *Catalog) publishUpload(w http.ResponseWriter, r *http.Request) {
 		h.invalid(w)
 		return
 	}
-	done := h.store.UseLibrary(owner, lib)
+	ctx, done, err := c.admitWebChange(r.Context(), owner, lib)
+	if err != nil {
+		h.writeBrowseError(w, err)
+		return
+	}
 	defer done()
-	name, commit, err := c.commitUpload(r.Context(), owner, lib, q, file)
+	name, commit, err := c.commitUpload(ctx, owner, lib, q, file)
+	h.writeUploadResult(w, name, commit, err)
+}
+
+func (h *handler) writeUploadResult(w http.ResponseWriter, name, commit string, err error) {
 	switch {
 	case errors.Is(err, storage.ErrHeadConflict):
 		h.writeError(w, http.StatusPreconditionFailed, 3002, "upload target changed")
-	case errors.Is(err, storage.ErrDAVLocked):
-		h.writeDAVLocked(w)
-	case errors.Is(err, object.ErrPayloadTooLarge):
-		h.writeError(w, http.StatusRequestEntityTooLarge, 3005, "upload too large")
 	case errors.Is(err, storage.ErrUploadRateLimited), errors.Is(err, storage.ErrUploadUnavailable):
 		h.handleUploadError(w, err)
 	case err != nil:
-		h.writeBrowseError(w, err)
+		h.writeFileActionError(w, err)
 	default:
 		h.writeJSON(w, http.StatusOK, struct {
 			RetCode       int
@@ -271,13 +272,6 @@ func (c *Catalog) publishUpload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (c *Catalog) commitUpload(ctx context.Context, owner, lib string, q uploadRequest, file object.File) (string, string, error) {
-	release, ok := c.core.headLimiter.tryAcquire(owner, lib)
-	if !ok {
-		return "", "", ErrHistoryBusy
-	}
-	defer release()
-	ctx, cancel := context.WithTimeout(ctx, c.core.headValidation.RequestTimeout)
-	defer cancel()
 	d, err := c.uploadDirectory(ctx, owner, lib, q.Directory)
 	if err != nil {
 		return "", "", err
@@ -294,7 +288,7 @@ func (c *Catalog) commitUpload(ctx context.Context, owner, lib string, q uploadR
 			return "", "", storage.ErrHeadConflict
 		}
 	case "keep":
-		name = d.copyName(name)
+		name = d.copyName(name, false)
 		if name == "" {
 			return "", "", ErrInvalidPath
 		}
@@ -332,9 +326,9 @@ func (c *Catalog) confirmUnchangedUpload(ctx context.Context, lib storage.Librar
 	return h.store.ApplyDAV(ctx, lib, storage.DAVChange{Checked: locks}, h.now())
 }
 
-func (d uploadDirectory) copyName(name string) string {
+func (d uploadDirectory) copyName(name string, folder bool) string {
 	ext := path.Ext(name)
-	if ext == name {
+	if folder || ext == name {
 		ext = ""
 	}
 	base := strings.TrimSuffix(name, ext)

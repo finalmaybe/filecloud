@@ -67,43 +67,13 @@ func (c *Catalog) removedPaths(ctx context.Context, owner, lib string, old *stri
 }
 
 func (c *Catalog) MoveToTrash(ctx context.Context, owner string, v VersionTarget) error {
-	done := c.core.store.UseLibrary(owner, v.LibraryID)
-	defer done()
 	if !object.ValidID(v.CommitID) || v.Path == "." || !object.ValidPath(v.Path) {
 		return ErrInvalidPath
 	}
-	h := c.core
-	release, ok := h.headLimiter.tryAcquire(owner, v.LibraryID)
-	if !ok {
-		return ErrHistoryBusy
-	}
-	defer release()
-	ctx, cancel := context.WithTimeout(ctx, h.headValidation.RequestTimeout)
-	defer cancel()
-	l, err := h.store.GetLibrary(ctx, owner, v.LibraryID)
-	if err != nil {
-		return err
-	}
-	if l.HeadCommitID == nil || *l.HeadCommitID != v.CommitID {
-		return storage.ErrHeadConflict
-	}
-	commit, err := h.readHistoryCommitObject(ctx, owner, v.LibraryID, v.CommitID)
-	if err != nil {
-		return err
-	}
-	entry, err := c.pathEntry(ctx, owner, v.LibraryID, commit.Root, v.Path)
-	if err != nil {
-		return err
-	}
-	root, err := c.replacePathEntry(ctx, owner, v, commit.Root, object.DirectoryEntry{})
-	if err != nil {
-		return err
-	}
-	removed := []storage.TrashEntry{{Path: v.Path, Source: v.CommitID, Kind: entry.Type, Entry: entry}}
-	if err := c.archiveRemovedHistory(ctx, owner, v.LibraryID, v.CommitID, removed); err != nil {
-		return err
-	}
-	_, err = c.publishWebRoot(ctx, owner, l, root, "移入回收站", storage.HeadChange{Removed: removed})
+	_, err := c.editFiles(ctx, owner, v.LibraryID, fileAction{
+		Action:        "delete",
+		fileSelection: fileSelection{CommitID: v.CommitID, Directory: path.Dir(v.Path), Names: []string{path.Base(v.Path)}},
+	})
 	return err
 }
 

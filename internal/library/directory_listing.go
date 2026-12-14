@@ -11,10 +11,10 @@ import (
 )
 
 type directoryListing struct {
-	CommitID     *string `json:"CommitId"`
-	Path, Parent string
-	Entries      []SnapshotEntry
-	NextOffset   int
+	CommitID          *string `json:"CommitId"`
+	Path, Parent      string
+	Entries           []SnapshotEntry
+	NextOffset, Total int
 }
 
 func (c *Catalog) listFiles(w http.ResponseWriter, r *http.Request) {
@@ -36,7 +36,7 @@ func (c *Catalog) listFiles(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, http.StatusNotFound, 2000, "directory not found")
 		return
 	}
-	listing := directoryListing{Path: page.Path, Parent: page.Parent, Entries: page.Entries, NextOffset: page.Next}
+	listing := directoryListing{Path: page.Path, Parent: page.Parent, Entries: page.Entries, NextOffset: page.Next, Total: page.Total}
 	if page.CommitID != "" {
 		listing.CommitID = &page.CommitID
 	}
@@ -98,6 +98,7 @@ func (c *Catalog) getLibrarySize(w http.ResponseWriter, r *http.Request) {
 type directoryQuery struct {
 	commit, path, sort string
 	offset             int
+	foldersOnly        bool
 }
 
 func parseDirectoryQuery(raw string) (directoryQuery, error) {
@@ -124,6 +125,11 @@ func parseDirectoryQuery(raw string) (directoryQuery, error) {
 			if err != nil || strconv.Itoa(q.offset) != value {
 				return q, ErrInvalidPage
 			}
+		case "FoldersOnly":
+			if value != "1" {
+				return q, ErrInvalidPage
+			}
+			q.foldersOnly = true
 		case "Sort":
 			switch value {
 			case "name", "-name", "size", "-size", "modified", "-modified":

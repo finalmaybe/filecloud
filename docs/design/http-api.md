@@ -14,7 +14,7 @@
 Authorization: Bearer <opaque-token>
 ```
 
-通过 `--site-url` 启用 Web 时，ListLibraries、GetLibrary、CreateLibrary、ListFiles、GetLibrarySize、GetFileHistory、DeleteFileVersion 和下述文件上传接口也接受同源 Web 登录的 HttpOnly Cookie。Cookie 请求校验 Host（不匹配为 `421/1002`），所有写请求和上传预检还校验 Origin（缺失、不匹配为 `403/1002`）。显式 Authorization 头始终走 Bearer 认证，失败不回退。浏览器 Cookie 不授予会话 API、Head、资料库提交历史或原始对象接口权限。未启用 Web 时所有受保护接口维持 Bearer 专用。
+通过 `--site-url` 启用 Web 时，ListLibraries、GetLibrary、CreateLibrary、ListFiles、GetLibrarySize、GetFileHistory、DeleteFileVersion 和下述文件管理、打包下载及上传接口也接受同源 Web 登录的 HttpOnly Cookie。Cookie 请求校验 Host（不匹配为 `421/1002`），所有写请求和上传预检还校验 Origin（缺失、不匹配为 `403/1002`）。显式 Authorization 头始终走 Bearer 认证，失败不回退。浏览器 Cookie 不授予会话 API、Head、资料库提交历史或原始对象接口权限。未启用 Web 时所有受保护接口维持 Bearer 专用。
 
 服务端先鉴权，再查找用户请求的资料库。第一阶段只有资料库所有者可访问。
 
@@ -210,9 +210,26 @@ LibraryId 由客户端生成 UUID，并只在当前认证用户的所有者作�
 
 ## ListFiles
 
-`GET /v1/libraries/{LibraryId}/files` 返回当前发布版本的根目录。可选查询参数：`CommitId` 固定已发布提交，`Path` 指定规范相对目录（默认 `.`），`Offset` 是从零开始的目录项偏移量（默认 0）。`Sort` 可取 `name`（默认）、`size`、`modified`，前缀 `-` 表示降序。先对整个目录排序，再分页；翻页时保持 `Sort` 不变。大小或修改时间相同时按同方向的名称顺序排列。
+`GET /v1/libraries/{LibraryId}/files` 返回当前发布版本的根目录。可选查询参数：`CommitId` 固定已发布提交，`Path` 指定规范相对目录（默认 `.`），`Offset` 是从零开始的目录项偏移量（默认 0）。`FoldersOnly=1` 在排序、计数、分页前仅保留子目录。`Sort` 可取 `name`（默认）、`size`、`modified`，前缀 `-` 表示降序。先对整个目录排序，再分页；翻页时保持 `Sort` 不变。大小或修改时间相同时按同方向的名称顺序排列。
 
-响应包含 `RetCode`、`Message` 和 `Directory`。`Directory` 含 `CommitId`、`Path`、`Parent`、`Entries`（每项含 `Name`、`Type`、`ModifiedAt`、`Size`）和 `NextOffset`。`Size` 是十进制字节数字符串：文件为逻辑长度，目录为该快照下所有子文件长度之和（递归、按路径计数），空文件和空目录均为 `"0"`。每页最多 50 项；翻页沿用返回的 `CommitId` 和 `Path`，传入 `NextOffset`；零表示结束。尚未发布的资料库根目录返回 `CommitId: null` 和 `Entries: []`；已发布的空目录返回实际提交 ID 和空数组。未知库、他人资料库、未发布的提交和不存在的目录（包括该路径现为文件）返回 `404/2000`；非法参数或超出目录长度的偏移返回 `400/1000`。只读取元数据，不下载文件内容。网页与桌面浏览、搜索时发送 `Filecloud-Directory-Sizes: deferred`。按大小排序时会先统计当前目录所有条目的实际大小。其他排序下，列表直接返回已知目录的 `Size`，未知目录返回 `""`（不同于空目录的 `"0"`），不启动也不等待子树遍历。正常浏览时，两端只对进入视口的未知目录按该行 `CommitId`、`Path` 查询 `/size`；搜索不触发补算。未携带该请求头时仍返回完整大小。
+响应包含 `RetCode`、`Message` 和 `Directory`。`Directory` 含 `CommitId`、`Path`、`Parent`、`Entries`（每项含 `Name`、`Type`、`ModifiedAt`、`Size`）、`Total`（匹配的直接子项总数，含未加载页）和 `NextOffset`。`Size` 是十进制字节数字符串：文件为逻辑长度，目录为该快照下所有子文件长度之和（递归、按路径计数），空文件和空目录均为 `"0"`。每页最多 50 项；翻页沿用返回的 `CommitId` 和 `Path`，传入 `NextOffset`；零表示结束。尚未发布的资料库根目录返回 `CommitId: null` 和 `Entries: []`；已发布的空目录返回实际提交 ID 和空数组。未知库、他人资料库、未发布的提交和不存在的目录（包括该路径现为文件）返回 `404/2000`；非法参数或超出目录长度的偏移返回 `400/1000`。只读取元数据，不下载文件内容。网页与桌面浏览、搜索时发送 `Filecloud-Directory-Sizes: deferred`。按大小排序时会先统计当前目录所有条目的实际大小。其他排序下，列表直接返回已知目录的 `Size`，未知目录返回 `""`（不同于空目录的 `"0"`），不启动也不等待子树遍历。正常浏览时，两端只对进入视口的未知目录按该行 `CommitId`、`Path` 查询 `/size`；搜索不触发补算。未携带该请求头时仍返回完整大小。
+
+## 文件管理与打包下载
+
+路径相对 `/v1/libraries/{LibraryId}`。选择范围由已发布的 `CommitId` 和源目录 `Directory`（根为 `.`）固定。用 `Names` 指定不重复的直接子项名称，或者用 `All: true` 选择该目录所有分页的条目，配合可选 `Except` 排除个别名称。两种方式互斥，选中和排除的名称均须实际存在；选择不能为空。
+
+`POST /file-actions` 接受最多 2 MiB 的 JSON。例如 `{"Action":"move","CommitId":"<当前提交>","Directory":"工作","Names":["报告.pdf","附件"],"Destination":"归档"}`。成功返回 `200` 和新 `CommitId`。
+
+| `Action` | 参数与结果 |
+| --- | --- |
+| `mkdir` | 只指定父目录、`CommitId` 和新 `Name`，无选择。空库首次在根目录创建时 `CommitId` 为空字符串。 |
+| `rename` | `Names` 只含一个原名，`Name` 是新名，允许仅改变大小写。 |
+| `move` / `copy` | `Destination` 是该库已有目录，不能是选中的目录或其子目录。移动须更换目录。可选 `KeepBoth: true` 给重名项加编号，文件扩展名保留；同目录复制也适用。 |
+| `delete` | 整批移入回收站，每个直接选中的条目各一条记录，包含对应子树和文件历史。 |
+
+修改要求 `CommitId` 仍为当前 Head。整批作为一次向前提交发布，校验所有路径和锁。重名（含大小写折叠冲突）返回 `409/3000`，过期选择或并发发布返回 `412/3002`，网络盘锁冲突返回 `503/5001` 和 `Reason: DAVLocked`。出错不部分发布，不覆盖已有条目。移动和改名不额外生成删除记录。
+
+`POST /archive` 使用 `application/x-www-form-urlencoded`（最多 4 MiB），同样传入 `CommitId`、`Directory`，重复 `Names`，或传 `All=1` 和可重复的 `Except`。支持仍可读取的历史快照。示例：`Directory=.&CommitId=…&Names=docs&Names=notes.txt`。成功为 `200 application/zip` 附件，相对于所选目录保留层级、空目录和文件修改时间。单选以条目名命名，多选为 `Filecloud.zip`。最多包含 100,000 个路径，路径名累计最多 32 MiB；超限返回 `413/3005`。先核对选择和目录范围，再逐块校验、流式输出 ZIP（Store，不二次压缩）。开始传输后读取或校验失败会中断连接，需重新下载。
 
 ## 文件上传
 
@@ -221,6 +238,7 @@ LibraryId 由客户端生成 UUID，并只在当前认证用户的所有者作�
 1. `POST /uploads/check`：JSON `{"Directory":"docs","Names":["report.txt","photo.jpg"]}`，最大 1 MiB，1–1000 个文件名。`Targets` 按输入顺序返回 `Name`、`Type`、`ModifiedAt` 和 `Version`。`Type` 为空表示可新建，`Invalid` 表示该名称或完整路径非法，`File`、`Directory` 表示有重名条目。按协议大小写折叠查重，只有名称完全相同的文件返回非空 `Version`，供用户确认替换时回传。预检不预留名称。
 2. `POST /uploads/blocks`：`application/octet-stream`，`Content-Length` 为 1–4194304，`Filecloud-Block-Id` 为正文 SHA-256 的小写十六进制。沿用 PutBlock 的摘要、并发、磁盘空间和流量预算检查。成功返回不透明的 `Receipt`，仅可用于当前所有者、资料库及对应块长度。块写入不改变 Head；同一块可复用回执。回执不作为持久续传凭据。
 3. `POST /uploads`：JSON `{"Directory":"docs","Name":"empty.txt","Mode":"create","Version":"","Size":0,"Blocks":[]}`，最大 24 MiB。`Size` 是字节数（整数，最大 1 TiB）；`Blocks` 是按内容顺序排列的回执，除末块外每块恰好 4 MiB，空文件使用空数组。`create` 只新建；`keep` 选择未占用的 `名称 (n).扩展名`；`replace` 必须附带预检返回的原文件 `Version`，其他模式的 `Version` 为空。返回实际 `Name` 和 `CommitId`。
+4. `POST /uploads/folders`：JSON `{"Directory":".","Name":"报告","Mode":"create","Items":[{"Path":"附件/空目录","Folder":true},{"Path":"说明.txt","Size":0,"Blocks":[]}]}`。每个 `Path` 相对于新文件夹，自动补齐中间目录，`Items: []` 创建空文件夹。文件的 `Size`、`Blocks` 与单文件一致。清单最多 24 MiB，文件和目录合计最多 10,000 项（含补齐的目录，不含最外层文件夹）。只允许 `create` 或 `keep`，不合并或替换已有目录；清单全部通过后一次发布，返回实际 `Name` 和 `CommitId`。
 
 发布前重读最新目录，核对替换目标的路径、内容和修改时间，保留同目录其他文件的更新。新建撞名、替换目标变化或最终 Head 条件冲突返回 `412/3002`，必须重新核对，原批量替换决定不自动沿用。沿用 Web 的前向提交、完整快照校验及锁检查；锁冲突返回 `503/5001`、`Reason: DAVLocked`。相同内容替换不产生重复版本。发布结果未知时先刷新目录，禁止盲目重放，尤其是 `keep`。未发布的块按现有 GC 规则回收。
 

@@ -6,6 +6,7 @@ import {searchPages} from './file-search.js';
 import {bindFileSort} from './file-sort.js';
 import {setLocalTime} from './local-time.js';
 import {bindUploads} from './uploads.js';
+import {bindFileActions} from './file-actions.js';
 
 const directoryPath = location.pathname;
 const page = new URLSearchParams(location.search);
@@ -15,8 +16,6 @@ const status = document.querySelector('#directory-status');
 const retry = document.querySelector('#directory-retry');
 const footer = browse.querySelector('.list-footer');
 const search = document.querySelector('#file-search');
-const deleteDialog = document.querySelector('#delete-dialog');
-deleteDialog.querySelector('button[type="button"]').addEventListener('click', () => deleteDialog.close());
 const folderSizes = visibleFolderSizes();
 const table = browse.querySelector('.files');
 const requestedOrder = page.get('sort');
@@ -24,13 +23,25 @@ let order = /^-?(name|size|modified)$/.test(requestedOrder) ? requestedOrder : '
 let directoryRequest = new AbortController();
 let directoryCommit = page.get('commit');
 const currentPath = page.get('path') ?? '.';
-const uploads = bindUploads(workspace.dataset.api.replace(/\/files$/, '/uploads'), currentPath, () => reloadDirectory(null));
+const api = workspace.dataset.api.replace(/\/files$/, '');
+const uploads = bindUploads(`${api}/uploads`, currentPath, () => reloadDirectory(null));
 bindFileSort(table.tHead, order, next => {
   order = next;
   reloadDirectory(directoryCommit);
 });
 
+const actions = bindFileActions({
+  api, folder: currentPath, pinned: page.has('commit'),
+  refresh() {
+    if (browse.hidden) document.querySelector('#clear-search').click();
+    reloadDirectory(null);
+  },
+  readFolders: (id, path, offset, signal) => readDirectory(`${directoryURL(id, path, offset)}&FoldersOnly=1`, signal),
+});
+
 function reloadDirectory(commit) {
+  actions.reset();
+  table.hidden = true;
   directoryCommit = commit;
   directoryRequest.abort();
   directoryRequest = new AbortController();
@@ -91,9 +102,10 @@ async function loadDirectory(url) {
   status.textContent = t('正在读取目录项…');
   const {signal} = directoryRequest;
   try {
-    const {CommitId, Path, Parent, Entries, NextOffset} = await readDirectory(url, signal);
+    const {CommitId, Path, Parent, Entries, NextOffset, Total} = await readDirectory(url, signal);
     if (signal.aborted) return;
     directoryCommit = CommitId;
+    actions.display(CommitId, Total);
     if (!page.has('commit')) uploads.enable();
     status.textContent = '';
     if (!CommitId) { document.querySelector('#unpublished').hidden = false; return; }
@@ -238,18 +250,9 @@ function appendEntry(table, commit, path, entry, showPath = false) {
   row.querySelector('.entry-link').href = folder ? directoryLink(path) : `${directoryPath}/file-preview${query}`;
   const label = showPath ? path : entry.Name;
   row.querySelector('summary').setAttribute('aria-label', t('%s 的更多操作', label));
-  row.querySelector('.move-trash').addEventListener('click', event => {
-    const form = deleteDialog.querySelector('form');
-    form.elements.namedItem('path').value = path;
-    form.elements.namedItem('commit').value = commit;
-    deleteDialog.querySelector('#delete-target').textContent = path;
-    deleteDialog.querySelector('#delete-effect span').textContent = t(folder ? '整个目录将作为一条记录移入回收站。' : '文件将移入回收站。');
-    const menu = event.currentTarget.closest('details');
-    menu.open = false;
-    menu.querySelector('summary').focus({preventScroll: true});
-    deleteDialog.showModal();
-  });
+  actions.bindRow(row, commit, path, entry, showPath);
   if (!folder) {
+    row.querySelector('.download-file').href = `${directoryPath}/file-preview${query}&mode=download`;
     row.querySelector('.entry-link use').setAttribute('href', `#i-${fileIcon(entry.Name)}`);
     const versions = row.querySelector('.open-versions');
     versions.href = `${directoryPath}/file-history${query}`;

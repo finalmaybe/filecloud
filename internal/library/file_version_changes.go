@@ -138,14 +138,13 @@ func (c *Catalog) requireHistoricalVersion(ctx context.Context, owner string, v 
 	return ErrCurrentVersion
 }
 
-// An empty source removes the leaf; neither operation changes sibling entries.
 func (c *Catalog) replacePathEntry(ctx context.Context, owner string, v VersionTarget, root string, source object.DirectoryEntry) (string, error) {
 	t := DAVTree{c: c, Library: storage.Library{ID: v.LibraryID, OwnerUserID: owner}, root: root}
 	entry, err := t.Entry(ctx, v.Path)
 	if err != nil {
 		return "", err
 	}
-	if entry.Type == "" || (source.Type != "" && entry.Type != "File") {
+	if entry.Type != "File" {
 		return "", storage.ErrLibraryNotFound
 	}
 	if entry == source {

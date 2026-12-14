@@ -1,12 +1,15 @@
 import {t} from './i18n.js';
 import {fileIcon} from './file-icon.js';
 import {formatBytes} from './byte-size.js';
+import {pickedFolders, droppedFolder, folderManifest} from './folder-upload.js';
 
 const blockSize = 4 * 1024 * 1024;
 
 export function bindUploads(api, directory, refresh) {
   const picker = document.querySelector('#upload-input');
   const choose = document.querySelector('#upload-files');
+  const folderPicker = document.querySelector('#folder-input');
+  const chooseFolder = document.querySelector('#upload-folder');
   const panel = document.querySelector('#upload-panel');
   const list = document.querySelector('#upload-list');
   const toggle = document.querySelector('#upload-toggle');
@@ -16,6 +19,21 @@ export function bindUploads(api, directory, refresh) {
   let running = false, pending = 0, done = 0;
 
   choose.onclick = () => picker.click();
+  chooseFolder.onclick = () => folderPicker.click();
+  folderPicker.onchange = () => {
+    try {
+      if (!folderPicker.files.length) throw new Error(t('未读取到文件。要保留空文件夹，请将文件夹拖到这里。'));
+      enqueue(pickedFolders(folderPicker.files));
+    }
+    catch (error) { folderError(error); }
+    folderPicker.value = '';
+  };
+  function folderError(error) {
+    const message = document.querySelector('#file-message');
+    message.textContent = error instanceof DOMException ? t('无法读取文件夹，请重新选择。') : error.message;
+    message.hidden = false;
+    message.scrollIntoView({block: 'nearest'});
+  }
   picker.onchange = () => {
     enqueue(Array.from(picker.files));
     picker.value = '';
@@ -39,16 +57,22 @@ export function bindUploads(api, directory, refresh) {
     event.dataTransfer.dropEffect = drop.hidden ? 'none' : 'copy';
   });
   document.addEventListener('dragleave', event => { if (!event.relatedTarget) drop.hidden = true; });
-  document.addEventListener('drop', event => {
+  document.addEventListener('drop', async event => {
     drop.hidden = true;
     if (!event.dataTransfer.types.includes('Files')) return;
     event.preventDefault();
     if (!canDrop()) return;
     const entries = Array.from(event.dataTransfer.items).filter(item => item.kind === 'file');
-    enqueue(entries.length ? entries.map(item => {
+    const dropped = entries.length ? entries.map(item => {
       const entry = item.webkitGetAsEntry?.();
       return entry?.isDirectory ? entry : item.getAsFile();
-    }).filter(Boolean) : Array.from(event.dataTransfer.files));
+    }).filter(Boolean) : Array.from(event.dataTransfer.files);
+    const files = [];
+    for (const item of dropped) {
+      try { files.push(item.isDirectory ? await droppedFolder(item) : item); }
+      catch (error) { folderError(error); }
+    }
+    enqueue(files);
   });
   window.addEventListener('beforeunload', event => {
     if (pending) event.preventDefault();
@@ -61,7 +85,7 @@ export function bindUploads(api, directory, refresh) {
 
   function summarize() {
     const total = list.childElementCount;
-    toggle.querySelector('span').textContent = pending ? t('上传中，还剩 %s 个文件', pending) : t('已上传 %s / %s 个文件', done, total);
+    toggle.querySelector('span').textContent = pending ? t('上传中，还剩 %s 项', pending) : t('已上传 %s / %s 项', done, total);
     close.hidden = !!pending;
   }
 
@@ -84,7 +108,7 @@ export function bindUploads(api, directory, refresh) {
     const bar = row.querySelector('progress');
     const controller = new AbortController();
     label.textContent = label.title = name;
-    row.querySelector('use').setAttribute('href', `#i-${fileIcon(name)}`);
+    row.querySelector('use').setAttribute('href', `#i-${file.isDirectory ? 'folder' : fileIcon(name)}`);
     row.dataset.state = 'pending';
     bar.setAttribute('aria-label', t('%s 的上传进度', name));
     message.textContent = t('等待上传');
@@ -115,33 +139,38 @@ export function bindUploads(api, directory, refresh) {
       const {signal} = controller;
       if (signal.aborted) return;
       if (row.offsetTop + row.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = row.offsetTop;
-      if (file.isDirectory) return finish('failed', t('暂不支持上传文件夹。'));
-      if (file.size > 2 ** 40) return finish('failed', t('文件超过 1 TiB。'));
+      if (!file.isDirectory && file.size > 2 ** 40) return finish('failed', t('文件超过 1 TiB。'));
       if (target.Type === 'Invalid') return finish('failed', t('文件名或路径无效，请改名后再试。'));
-      let blocks;
+      let manifest;
       let changed = false;
       for (;;) {
+        // A folder is published as one tree. It must never replace an existing file.
+        if (file.isDirectory) target.Version = '';
         const mode = await chooseMode(target, batch, changed);
         signal.throwIfAborted();
         if (mode === 'skip') return finish('skipped', t('已跳过'));
-        if (!blocks) {
+        if (!manifest) {
           message.textContent = t('正在准备上传…');
           bar.hidden = false;
           const started = performance.now();
-          blocks = await sendBlocks(api, file, signal, loaded => {
+          const send = (item, progress) => sendBlocks(api, item, signal, progress);
+          const progress = loaded => {
             const seconds = Math.max(0.1, (performance.now() - started) / 1000);
             bar.value = loaded / file.size;
             message.textContent = `${Math.floor(bar.value * 100)}% · ${formatBytes(loaded)} / ${formatBytes(file.size)} · ${formatBytes(loaded / seconds)}/s`;
-          });
+          };
+          manifest = file.isDirectory ? await folderManifest(file, signal, send, progress) :
+            {Size: file.size, Blocks: await send(file, progress), Version: mode === 'replace' ? target.Version : ''};
+          signal.throwIfAborted();
         }
         // Once publication starts, aborting the request cannot undo a committed Head.
         action.hidden = true;
         bar.hidden = true;
         message.textContent = t('正在保存…');
         batch.refresh = true;
-        const result = await post(api, {
-          Directory: directory, Name: name, Mode: mode, Size: file.size, Blocks: blocks,
-          Version: mode === 'replace' ? target.Version : '',
+        if (!file.isDirectory) manifest.Version = mode === 'replace' ? target.Version : '';
+        const result = await post(file.isDirectory ? `${api}/folders` : api, {
+          Directory: directory, Name: name, Mode: mode, ...manifest,
         });
         if (result.status === 412) {
           // A batch choice never approves a new version observed after transfer.
@@ -198,6 +227,7 @@ export function bindUploads(api, directory, refresh) {
 
   return {enable() {
     choose.hidden = false;
+    chooseFolder.hidden = !('webkitdirectory' in folderPicker);
     document.querySelector('.upload-hint').hidden = false;
   }};
 }
@@ -220,7 +250,7 @@ async function chooseMode(target, batch, changed) {
   dialog.querySelector('h2').textContent = t(changed ? '云端文件已变更，请重新选择' : '名称冲突');
   dialog.querySelector('strong').textContent = target.Name;
   const modified = new Date(target.ModifiedAt).toLocaleString(document.documentElement.lang);
-  dialog.querySelector('p').textContent = target.Version ? t('已有同名文件，修改于 %s。替换后可从历史版本找回原文件。', modified) : t('已有同名文件夹或大小写不同的条目。保留两个会为新文件添加编号。');
+  dialog.querySelector('p').textContent = target.Version ? t('已有同名文件，修改于 %s。替换后可从历史版本找回原文件。', modified) : t('已有同名或仅大小写不同的条目。保留两个会给新条目添加编号。');
   // Closing with Escape skips this file and never changes the batch choice.
   let choice = 'skip';
   dialog.querySelector('form').onsubmit = event => {
@@ -275,7 +305,7 @@ function sendBlock(url, blob, id, signal, progress) {
 function uploadError(status) {
   const reason = {
     400: '文件名或上传信息无效，请检查后重试。', 401: '登录已过期，请重新登录。',
-    404: '找不到该资料库或目录。', 413: '文件或目录超出大小限制。',
+    404: '找不到该资料库或目录。', 409: '文件夹内存在同名或仅大小写不同的条目。', 413: '文件或目录超出大小限制。',
     422: '内容校验失败，请重试。',
     429: '服务繁忙，请稍后重试。', 503: '服务暂不可用，请稍后重试。',
   };

@@ -24,7 +24,7 @@ type Snapshot struct {
 	Size                                                    int64
 	Blocks                                                  int
 	Entries                                                 []SnapshotEntry
-	Next                                                    int
+	Next, Total                                             int
 }
 
 type SnapshotEntry struct {
@@ -89,6 +89,10 @@ func (c *Catalog) snapshot(ctx context.Context, owner, lib string, q directoryQu
 	if err != nil {
 		return v, err
 	}
+	if q.foldersOnly {
+		d.Entries = slices.DeleteFunc(d.Entries, func(e object.DirectoryEntry) bool { return e.Type != "Directory" })
+	}
+	v.Total = len(d.Entries)
 	if offset > len(d.Entries) {
 		return v, ErrInvalidPage
 	}
@@ -99,7 +103,7 @@ func (c *Catalog) snapshot(ctx context.Context, owner, lib string, q directoryQu
 	desc := strings.HasPrefix(q.sort, "-")
 	switch q.sort {
 	case "size", "-size":
-		entries, err := c.entriesBySize(ctx, directoryKey{owner, lib, v.ID}, d.Entries)
+		entries, err := c.entriesBySize(ctx, directoryKey{owner, lib, v.ID}, d.Entries, q.foldersOnly)
 		if err != nil {
 			return v, err
 		}
@@ -125,12 +129,13 @@ func orderedPage[T any](items []T, start, end int, desc bool) []T {
 }
 
 type sizeSortedDirectory struct {
-	key     directoryKey
-	entries []SnapshotEntry
+	key         directoryKey
+	foldersOnly bool
+	entries     []SnapshotEntry
 }
 
-func (c *Catalog) entriesBySize(ctx context.Context, key directoryKey, entries []object.DirectoryEntry) ([]SnapshotEntry, error) {
-	if cached := c.sizeOrder.Load(); cached != nil && cached.key == key {
+func (c *Catalog) entriesBySize(ctx context.Context, key directoryKey, entries []object.DirectoryEntry, foldersOnly bool) ([]SnapshotEntry, error) {
+	if cached := c.sizeOrder.Load(); cached != nil && cached.key == key && cached.foldersOnly == foldersOnly {
 		return cached.entries, nil
 	}
 	rows, err := c.snapshotEntries(ctx, key.owner, key.library, entries, true)
@@ -143,7 +148,7 @@ func (c *Catalog) entriesBySize(ctx context.Context, key directoryKey, entries [
 	})
 	// Keep only the last multi-page size order, so scrolling does not reread every file.
 	if len(rows) > directoryPageSize {
-		c.sizeOrder.Store(&sizeSortedDirectory{key: key, entries: rows})
+		c.sizeOrder.Store(&sizeSortedDirectory{key: key, entries: rows, foldersOnly: foldersOnly})
 	}
 	return rows, nil
 }

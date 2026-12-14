@@ -204,8 +204,41 @@ button.setting-switch { flex: none; gap: 8px; padding: 4px 8px; border: 0; backg
 #issued-credential [data-copy-status] { margin-right: auto; }
 .credentials [id^="view-"] [data-copy-status]:not(:empty) { display: block; margin-top: 12px; }
 
+/* File actions */
+.directory-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; white-space: nowrap; margin-left: auto; }
+#directory-parent { margin-right: 8px; }
+#file-message { padding: 6px 10px; color: var(--accent); overflow-wrap: anywhere; }
+.check-area { display: inline-grid; place-items: center; flex: none; width: 30px; height: var(--control-height); margin-left: -7px; vertical-align: middle; cursor: pointer; }
+.check-area input { width: 16px; height: 16px; margin: 0; cursor: pointer; }
+.files th .check-area { margin-right: 8px; }
+#file-selection:not([hidden]) ~ .files :is(a, summary, input) { scroll-margin-top: 56px; }
+.files tr:has(.file-check:checked) { background: var(--selected); }
+.files .action-list { z-index: 2; width: 11rem; max-height: min(360px, 74dvh); overflow-y: auto; }
+.files .action-list::before { display: none; }
+.files .above .action-list { bottom: calc(100% + 5px); top: auto; }
+#file-selection { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; position: sticky; top: var(--bar); z-index: 1; padding: 7px 10px; background: var(--selected); border-radius: 9px; }
+#file-selection strong { margin-right: auto; color: var(--accent); font-size: 13px; }
+#file-selection button { border: none; background: transparent; padding-inline: 9px; }
+#file-selection button:hover { background: var(--paper); }
+:is(#file-action-dialog, #delete-dialog) .fields { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+#destination-path { padding-bottom: 8px; color: var(--quiet); }
+#destination-path button { border: 0; padding: 3px 6px; color: var(--accent); max-width: 100%; overflow-wrap: anywhere; }
+#destination-path button:disabled { color: var(--ink); opacity: 1; font-weight: 600; }
+#destination-list { max-height: min(32dvh, 300px); overflow-y: auto; overscroll-behavior: contain; }
+#destination-list button { display: flex; gap: 10px; align-items: center; justify-content: start; width: 100%; min-height: 44px; border: none; text-align: left; overflow-wrap: anywhere; }
+#destination-list button:focus-visible { outline-offset: -2px; }
+#destination-list button::after { content: ''; margin-left: auto; height: 7px; width: 7px; flex: none; border: solid var(--quiet); border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); }
+#destination-status:not(:empty) { padding: 16px 4px; text-align: center; background: var(--canvas); border-radius: 8px; }
+#destination-more { width: 100%; margin-top: 6px; }
+#keep-both { display: flex; align-items: center; margin-top: 10px; min-height: 34px; }
+#keep-both input { width: 16px; height: 16px; flex: none; }
+@media (max-width: 760px) {
+  #file-selection { top: 0; }
+  #file-selection button { padding: 0 7px; }
+  .directory-actions button { padding-inline: 9px; }
+}
+
 /* File uploads */
-.directory-actions { display: flex; align-items: center; gap: 16px; white-space: nowrap; margin-left: auto; }
 #upload-drop { position: fixed; inset: 14px; z-index: 4; display: grid; justify-items: center; align-content: center; gap: 12px; pointer-events: none; border: 2px dashed var(--accent); border-radius: 16px; background: #f3f8ffed; color: var(--accent); font-size: 18px; }
 #upload-drop .icon { width: 44px; height: 44px; }
 #upload-panel { position: fixed; z-index: 3; bottom: max(16px, env(safe-area-inset-bottom)); right: var(--gutter); width: min(390px, 100% - 2 * var(--gutter)); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 32px #1e253b24; background: var(--paper); overflow: hidden; }
@@ -229,7 +262,14 @@ button.setting-switch { flex: none; gap: 8px; padding: 4px 8px; border: 0; backg
 #upload-conflict input { margin: 0; width: 16px; height: 16px; }
 #upload-conflict strong { overflow-wrap: anywhere; }
 @media (max-width: 560px) {
-  .directory-actions { flex: 1 0 auto; justify-content: flex-end; }
+  .directory-actions { width: 100%; justify-content: flex-end; gap: 6px; }
+  .directory-actions button { padding-inline: 7px; font-size: 13px; }
+  .directory-actions button .icon { display: none; }
+  #file-selection { padding: 4px; gap: 2px; }
+  #file-selection strong { width: calc(100% - 54px); padding-left: 8px; }
+  #clear-selection { order: 1; width: 44px; }
+  #file-selection [data-file-action] { order: 2; flex: 1 0 auto; }
+  #file-selection [data-file-action] .icon { display: none; }
   #directory-parent { margin-right: auto; }
   #upload-list li { gap: 8px; padding: 10px 12px; }
 }
@@ -336,11 +376,6 @@ html { scroll-padding-top: calc(var(--bar) + 8px); }
 }
 @media (max-width: 560px) {
   .entry-table thead:not(:has(.file-sort)) { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
-  #browse-list .files tbody tr { display: table-row; }
-  #browse-list .files :is(th, td) { padding: 3px 4px; border-bottom: 1px solid var(--line); }
-  #browse-list .files th.entry-size { width: 4.5rem; }
-  #browse-list .files th:last-child { width: 6.5rem; }
-  #browse-list .entry-cell, #browse-list .entry-link { gap: 4px; }
   .entry-table tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; padding: 6px 8px; border-bottom: 1px solid var(--line); }
   .entry-table td { padding: 0; border: 0; }
   .entry-table.libraries td { height: auto; }
@@ -351,6 +386,18 @@ html { scroll-padding-top: calc(var(--bar) + 8px); }
   .account-list td:nth-child(2) { grid-column: 2; grid-row: 1 / 3; padding-left: 10px; }
   .credential-list td:last-child { grid-column: 2; grid-row: 1 / 3; }
   :is(.libraries, .files) td.entry-size { grid-column: 2; grid-row: 1 / 3; padding-left: 10px; }
+  #file-selection:not([hidden]) ~ .files :is(a, summary, input) { scroll-margin-top: 100px; }
+  #browse-list .files tbody tr { position: relative; padding-inline: 0; }
+  #browse-list .files .row-actions { position: static; }
+  #browse-list .files .entry-link > .icon { width: 20px; height: 20px; }
+  #browse-list .entry-cell { gap: 4px; }
+  #browse-list .files td.date { padding-left: 53px; white-space: normal; }
+  #browse-list .files .entry-link { gap: 6px; }
+  #browse-list .files td.entry-size { padding: 0 4px; }
+  #browse-list .files thead tr { display: flex; justify-content: space-between; }
+  #browse-list .files thead th { display: flex; align-items: center; width: auto; height: auto; padding: 0 4px; }
+  #browse-list .files thead th:first-child { flex: 1; padding-left: 0; }
+  #browse-list .files, #browse-list .files :is(tbody,thead) { display: block; }
   .trash-list tbody tr { grid-template-columns: minmax(0, 1fr); }
   .trash-list td.date { padding-left: 61px; }
   .trash-list td.date:last-child { grid-row: 3; }
