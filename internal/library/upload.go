@@ -21,11 +21,31 @@ import (
 	"golang.org/x/text/cases"
 )
 
-// A browser may publish only blocks it supplied, not arbitrary object IDs.
-// Scope receipts to this library and the exact length of the block. No upload
-// session or temporary copy of the whole file needs to survive between requests.
+// Browsers must supply the bytes or prove possession. Knowing an object ID
+// alone must never authorize publication of an unpublished block.
 func uploadScope(owner, lib string, size int64) []byte {
 	return []byte("upload-block/" + owner + "/" + lib + "/" + strconv.FormatInt(size, 10))
+}
+
+func (h *handler) sealUpload(scope, data []byte) string {
+	aead := h.pageTokenAEAD
+	nonce := make([]byte, aead.NonceSize())
+	rand.Read(nonce)
+	return base64.RawURLEncoding.EncodeToString(aead.Seal(nonce, nonce, data, scope))
+}
+
+func (h *handler) openUpload(scope []byte, token string, length int) ([]byte, bool) {
+	aead := h.pageTokenAEAD
+	n := aead.NonceSize()
+	if len(token) != base64.RawURLEncoding.EncodedLen(n+length+aead.Overhead()) {
+		return nil, false
+	}
+	sealed, err := base64.RawURLEncoding.Strict().DecodeString(token)
+	if err != nil || len(sealed) != n+length+aead.Overhead() {
+		return nil, false
+	}
+	data, err := aead.Open(nil, sealed[:n], sealed[n:], scope)
+	return data, err == nil
 }
 
 func (h *handler) uploadBlock(w http.ResponseWriter, r *http.Request) {
@@ -40,15 +60,12 @@ func (h *handler) uploadBlock(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	digest, _ := hex.DecodeString(id)
-	aead := h.pageTokenAEAD
-	nonce := make([]byte, aead.NonceSize())
-	rand.Read(nonce)
-	sealed := aead.Seal(nonce, nonce, digest, uploadScope(owner, lib, r.ContentLength))
+	receipt := h.sealUpload(uploadScope(owner, lib, r.ContentLength), digest)
 	h.writeJSON(w, http.StatusOK, struct {
 		RetCode int
 		Message string
 		Receipt string
-	}{0, "success", base64.RawURLEncoding.EncodeToString(sealed)})
+	}{0, "success", receipt})
 }
 
 type uploadTarget struct {
@@ -135,10 +152,11 @@ func (c *Catalog) checkUploadNames(w http.ResponseWriter, r *http.Request) {
 		targets[i] = d.target(name)
 	}
 	h.writeJSON(w, http.StatusOK, struct {
-		RetCode int
-		Message string
-		Targets []uploadTarget
-	}{0, "success", targets})
+		RetCode   int
+		Message   string
+		Targets   []uploadTarget
+		Challenge string
+	}{0, "success", targets, h.sealUpload(proofScope(owner, lib), nil)})
 }
 
 func (h *handler) uploadJSON(w http.ResponseWriter, r *http.Request, limit int64, out any) bool {
@@ -197,16 +215,10 @@ func (h *handler) uploadFile(owner, lib string, q uploadRequest) (object.File, b
 		return object.File{}, false
 	}
 	file := object.File{Size: *q.Size, Blocks: make([]string, len(q.Blocks))}
-	aead := h.pageTokenAEAD
-	n := aead.NonceSize()
 	for i, receipt := range q.Blocks {
-		sealed, err := base64.RawURLEncoding.DecodeString(receipt)
-		if err != nil || len(sealed) != n+sha256.Size+aead.Overhead() {
-			return object.File{}, false
-		}
 		size := min(object.MaxBlockSize, file.Size-int64(i)*object.MaxBlockSize)
-		digest, err := aead.Open(nil, sealed[:n], sealed[n:], uploadScope(owner, lib, size))
-		if err != nil {
+		digest, ok := h.openUpload(uploadScope(owner, lib, size), receipt, sha256.Size)
+		if !ok {
 			return object.File{}, false
 		}
 		file.Blocks[i] = hex.EncodeToString(digest)

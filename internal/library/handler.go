@@ -175,6 +175,7 @@ func NewHandler(store *storage.Store, logger *log.Logger, config Config) (*Catal
 		"POST /v1/libraries/{LibraryId}/archive":                   catalog.downloadArchive,
 		"POST /v1/libraries/{LibraryId}/uploads/folders":           catalog.publishFolder,
 		"POST /v1/libraries/{LibraryId}/uploads/check":             catalog.checkUploadNames,
+		"POST /v1/libraries/{LibraryId}/uploads/reuse":             h.reuseUploadBlocks,
 		"POST /v1/libraries/{LibraryId}/uploads/blocks":            h.uploadBlock,
 		"POST /v1/libraries/{LibraryId}/uploads":                   catalog.publishUpload,
 		"GET /v1/libraries/{LibraryId}/size":                       catalog.getLibrarySize,

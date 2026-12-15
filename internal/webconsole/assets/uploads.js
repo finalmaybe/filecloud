@@ -1,9 +1,8 @@
 import {t} from './i18n.js';
 import {fileIcon} from './file-icon.js';
 import {formatBytes} from './byte-size.js';
-import {pickedFolders, droppedFolder, folderManifest} from './folder-upload.js';
-
-const blockSize = 4 * 1024 * 1024;
+import {pickedFolders, droppedFolder} from './folder-upload.js';
+import {post, uploadError, uploadManifest} from './upload-transfer.js';
 
 export function bindUploads(api, directory, refresh) {
   const picker = document.querySelector('#upload-input');
@@ -141,7 +140,7 @@ export function bindUploads(api, directory, refresh) {
       if (row.offsetTop + row.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = row.offsetTop;
       if (!file.isDirectory && file.size > 2 ** 40) return finish('failed', t('文件超过 1 TiB。'));
       if (target.Type === 'Invalid') return finish('failed', t('文件名或路径无效，请改名后再试。'));
-      let manifest;
+      let manifest, reused;
       let changed = false;
       for (;;) {
         // A folder is published as one tree. It must never replace an existing file.
@@ -153,14 +152,19 @@ export function bindUploads(api, directory, refresh) {
           message.textContent = t('正在准备上传…');
           bar.hidden = false;
           const started = performance.now();
-          const send = (item, progress) => sendBlocks(api, item, signal, progress);
-          const progress = loaded => {
-            const seconds = Math.max(0.1, (performance.now() - started) / 1000);
+          const progress = (loaded, skipped, stage) => {
             bar.value = loaded / file.size;
-            message.textContent = `${Math.floor(bar.value * 100)}% · ${formatBytes(loaded)} / ${formatBytes(file.size)} · ${formatBytes(loaded / seconds)}/s`;
+            const status = `${Math.floor(bar.value * 100)}% · ${formatBytes(loaded)} / ${formatBytes(file.size)}`;
+            if (stage === 'offline') message.textContent = t('网络已断开，联网后自动继续。');
+            else if (stage === 'retrying') message.textContent = t('网络中断，正在重试…');
+            else if (stage === 'checking') message.textContent = `${t('正在核对内容…')} ${status}`;
+            else {
+              const seconds = Math.max(0.1, (performance.now() - started) / 1000);
+              const speed = loaded > skipped ? ` · ${formatBytes((loaded - skipped) / seconds)}/s` : '';
+              message.textContent = status + speed;
+            }
           };
-          manifest = file.isDirectory ? await folderManifest(file, signal, send, progress) :
-            {Size: file.size, Blocks: await send(file, progress), Version: mode === 'replace' ? target.Version : ''};
+          ({manifest, reused} = await uploadManifest(api, file, batch.challenge, signal, progress));
           signal.throwIfAborted();
         }
         // Once publication starts, aborting the request cannot undo a committed Head.
@@ -174,7 +178,7 @@ export function bindUploads(api, directory, refresh) {
         });
         if (result.status === 412) {
           // A batch choice never approves a new version observed after transfer.
-          [target] = await checkNames([name]);
+          [target] = (await checkNames([name])).Targets;
           if (!target.Type) throw new Error(t('目录已变更，请核对后重试。'));
           changed = true;
           continue;
@@ -186,7 +190,9 @@ export function bindUploads(api, directory, refresh) {
         const {Name, CommitId} = await result.json();
         if (!Name || !CommitId) throw new Error(t('未能确认上传结果，请先检查文件列表。'));
         label.textContent = label.title = Name;
-        return finish('done', t('已上传') + ' · ' + formatBytes(file.size));
+        if (reused && reused === file.size) return finish('done', t('秒传完成') + ' · ' + formatBytes(file.size));
+        const saved = reused ? ' · ' + t('复用 %s', formatBytes(reused)) : '';
+        return finish('done', t('已上传') + ' · ' + formatBytes(file.size - reused) + saved);
       }
     }
     function fail(error) {
@@ -201,7 +207,7 @@ export function bindUploads(api, directory, refresh) {
   async function checkNames(names) {
     const response = await post(`${api}/check`, {Directory: directory, Names: names});
     if (!response.ok) throw uploadError(response.status);
-    return (await response.json()).Targets;
+    return response.json();
   }
 
   async function drain() {
@@ -211,7 +217,9 @@ export function bindUploads(api, directory, refresh) {
       const batch = {multiple: tasks.length > 1};
       let targets;
       try {
-        targets = await checkNames(tasks.map(task => task.name));
+        const result = await checkNames(tasks.map(task => task.name));
+        targets = result.Targets;
+        batch.challenge = result.Challenge;
       } catch (error) {
         for (const task of tasks) task.fail(error);
         continue;
@@ -230,13 +238,6 @@ export function bindUploads(api, directory, refresh) {
     chooseFolder.hidden = !('webkitdirectory' in folderPicker);
     document.querySelector('.upload-hint').hidden = false;
   }};
-}
-
-function post(url, data) {
-  return fetch(url, {
-    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data),
-    redirect: 'error', signal: AbortSignal.timeout(180000),
-  });
 }
 
 async function chooseMode(target, batch, changed) {
@@ -262,52 +263,4 @@ async function chooseMode(target, batch, changed) {
   dialog.showModal();
   await new Promise(resolve => dialog.addEventListener('close', resolve, {once: true}));
   return choice;
-}
-
-async function sendBlocks(api, file, signal, progress) {
-  const blocks = [];
-  const sent = new Map();
-  for (let start = 0; start < file.size; start += blockSize) {
-    const blob = file.slice(start, start + blockSize, 'application/octet-stream');
-    const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
-    signal.throwIfAborted();
-    const id = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
-    if (!sent.has(id)) {
-      const receipt = await sendBlock(`${api}/blocks`, blob, id, signal, n => progress(start + n));
-      sent.set(id, receipt);
-    }
-    blocks.push(sent.get(id));
-    progress(start + blob.size);
-  }
-  return blocks;
-}
-
-function sendBlock(url, blob, id, signal, progress) {
-  return new Promise((resolve, reject) => {
-    const request = new XMLHttpRequest();
-    const cancel = () => request.abort();
-    signal.addEventListener('abort', cancel, {once: true});
-    request.open('POST', url);
-    request.setRequestHeader('Filecloud-Block-Id', id);
-    request.responseType = 'json';
-    request.timeout = 180000;
-    request.upload.onprogress = event => progress(event.loaded);
-    request.onloadend = () => {
-      signal.removeEventListener('abort', cancel);
-      if (signal.aborted) reject(signal.reason);
-      else if (request.status === 200 && request.response?.Receipt) resolve(request.response.Receipt);
-      else reject(uploadError(request.status));
-    };
-    request.send(blob);
-  });
-}
-
-function uploadError(status) {
-  const reason = {
-    400: '文件名或上传信息无效，请检查后重试。', 401: '登录已过期，请重新登录。',
-    404: '找不到该资料库或目录。', 409: '文件夹内存在同名或仅大小写不同的条目。', 413: '文件或目录超出大小限制。',
-    422: '内容校验失败，请重试。',
-    429: '服务繁忙，请稍后重试。', 503: '服务暂不可用，请稍后重试。',
-  };
-  return new Error(t(reason[status] || '上传失败，请重试。'));
 }

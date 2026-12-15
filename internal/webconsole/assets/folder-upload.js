@@ -50,19 +50,3 @@ export async function droppedFolder(entry) {
   await walk(entry, '');
   return root;
 }
-
-export async function folderManifest(root, signal, send, progress) {
-  const items = [];
-  let offset = 0;
-  for (const {path, file} of root.items) {
-    signal.throwIfAborted();
-    if (!file) items.push({Path: path, Folder: true});
-    else {
-      if (file.size > 2 ** 40) throw new Error(t('文件超过 1 TiB。'));
-      const blocks = await send(file, n => progress(offset + n));
-      items.push({Path: path, Size: file.size, Blocks: blocks});
-      offset += file.size;
-    }
-  }
-  return {Items: items};
-}
