@@ -138,6 +138,7 @@ type bindOptions struct {
 	delta                                               *incrementalCheckoutPlan
 	prefetchFiles                                       map[string][]byte
 	prefetchBlocks                                      map[string]blockSource
+	replacementBase                                     []string
 }
 
 type clientBinding struct {
@@ -146,10 +147,11 @@ type clientBinding struct {
 }
 
 type openedWorktree struct {
-	path      string
-	directory *os.File
-	device    uint64
-	inode     uint64
+	recoveryChecks map[string]string
+	path           string
+	directory      *os.File
+	device         uint64
+	inode          uint64
 }
 
 type bindIntent struct {

@@ -561,7 +561,7 @@ func actionPathState(parent *os.File, name string, value fsAction) (bool, bool, 
 	return true, matches, nil
 }
 
-func verifyFSRemovalObject(parent *os.File, value fsAction) error {
+func (root *openedWorktree) verifyFSRemovalObject(ctx context.Context, parent *os.File, value fsAction) error {
 	if value.Op != fsOpUnlink || value.ExpectedObject == "" {
 		return nil
 	}
@@ -571,8 +571,7 @@ func verifyFSRemovalObject(parent *os.File, value fsAction) error {
 	}
 	defer file.Close()
 	mtime := canonicalProtocolMtime(info.ModTime())
-	snapshot := worktreeSnapshot{blocks: make(map[string]blockSource)}
-	id, err := scanRegularFile(file, value.Source, info, &snapshot)
+	id, err := root.recoveryFileID(ctx, file, info)
 	if err != nil || id != value.ExpectedObject || info.Size() != value.ExpectedSize || mtime != value.ExpectedMtime {
 		return errors.Join(errors.New("filesystem removal action source content changed"), err)
 	}
@@ -904,7 +903,7 @@ func completeFSAction(ctx context.Context, db *sql.DB, root *openedWorktree, val
 					return err
 				}
 			}
-			if err := verifyFSRemovalObject(parent, value); err != nil {
+			if err := root.verifyFSRemovalObject(ctx, parent, value); err != nil {
 				return err
 			}
 			if _, matches, err := actionPathState(parent, value.Source, value); err != nil || !matches {

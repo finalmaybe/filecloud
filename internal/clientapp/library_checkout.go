@@ -1148,10 +1148,17 @@ func stageCheckoutFileAt(ctx context.Context, db *sql.DB, options bindOptions, v
 		if err := temp.Close(); err != nil {
 			return nil, err
 		}
-		return staged, verifyStagedFileReplacement(options, value, parent, staged)
+		return staged, verifyStagedFileReplacement(ctx, options, value, parent, staged)
+	}
+	var source *os.File
+	if value.path == options.syncFileReplacement && value.size >= parallelHashSize {
+		source = openReplacementSource(parent, value.path)
+		if source != nil {
+			defer source.Close()
+		}
 	}
 	if info.Size() != 0 {
-		if _, err := verifiedCheckoutTempID(temp, info, options.cacheRoot, value.id, value.size); err != nil {
+		if _, err := verifiedCheckoutTempID(temp, info, options.cacheRoot, value.id, value.size, source); err != nil {
 			return nil, errors.Join(err, temp.Close())
 		}
 	}
@@ -1161,10 +1168,27 @@ func stageCheckoutFileAt(ctx context.Context, db *sql.DB, options bindOptions, v
 	}
 	file, _ := object.VerifyFile(fileData, value.id)
 	var written int64
-	for _, blockID := range file.Blocks {
-		block, err := cachedRemoteBlock(ctx, options, blockID)
-		if err != nil {
+	var buf []byte
+	for index, blockID := range file.Blocks {
+		if err := ctx.Err(); err != nil {
 			return nil, errors.Join(err, temp.Close())
+		}
+		var block []byte
+		length := min(file.Size-written, object.MaxBlockSize)
+		if source != nil && (options.delta == nil || options.sharesBlock(index, blockID)) {
+			if buf == nil {
+				buf = make([]byte, object.MaxBlockSize)
+			}
+			block = replacementBlock(source, written, buf[:length], blockID)
+		}
+		if block == nil {
+			block, err = cachedRemoteBlock(ctx, options, blockID)
+			if err != nil {
+				return nil, errors.Join(err, temp.Close())
+			}
+		}
+		if int64(len(block)) != length {
+			return nil, errors.Join(errors.New("checkout file size mismatch"), temp.Close())
 		}
 		count, err := temp.WriteAt(block, written)
 		written += int64(count)
@@ -1189,7 +1213,7 @@ func stageCheckoutFileAt(ctx context.Context, db *sql.DB, options bindOptions, v
 		return nil, fmt.Errorf("set checkout file mtime %q: %w", value.path, err)
 	}
 	if options.syncFileReplacement != "" {
-		if err := verifyStagedFileReplacement(options, value, parent, staged); err != nil {
+		if err := verifyStagedFileReplacement(ctx, options, value, parent, staged); err != nil {
 			return nil, err
 		}
 	}
@@ -1521,20 +1545,8 @@ func verifyInstalledFile(ctx context.Context, db *sql.DB, options bindOptions, v
 	if err != nil || expected.Size != value.size {
 		return nil, errors.New("cached checkout file metadata changed")
 	}
-	buffer := make([]byte, object.MaxBlockSize)
-	for index, blockID := range expected.Blocks {
-		size := object.MaxBlockSize
-		if index == len(expected.Blocks)-1 {
-			size = int(expected.Size - int64(index*object.MaxBlockSize))
-		}
-		count, readErr := io.ReadFull(installed, buffer[:size])
-		if readErr != nil || count != size || object.ID(buffer[:count]) != blockID {
-			return nil, errors.New("installed checkout file content changed")
-		}
-	}
-	var extra [1]byte
-	if count, readErr := installed.Read(extra[:]); count != 0 || !errors.Is(readErr, io.EOF) {
-		return nil, errors.New("installed checkout file size changed")
+	if err := verifyCheckoutBlocks(ctx, installed, expected); err != nil {
+		return nil, fmt.Errorf("installed %w", err)
 	}
 	if err := verifyCheckoutFileIdentity(fd, expectedDevice, expectedInode); err != nil {
 		return nil, fmt.Errorf("installed checkout file identity changed before recovery: %w", err)
@@ -1622,7 +1634,7 @@ func finalizeCheckout(ctx context.Context, db *sql.DB, options bindOptions, pend
 
 // verifiedCheckoutTempID returns the content ID to journal only if every byte could
 // have been written by this checkout. A reused inode alone doesn't establish that.
-func verifiedCheckoutTempID(file *os.File, info os.FileInfo, cacheRoot *os.File, targetID string, targetSize int64) (string, error) {
+func verifiedCheckoutTempID(file *os.File, info os.FileInfo, cacheRoot *os.File, targetID string, targetSize int64, source *os.File) (string, error) {
 	size := info.Size()
 	if size > targetSize {
 		return "", errors.New("checkout temporary file content exceeds target size; pending checkout retained")
@@ -1633,7 +1645,7 @@ func verifiedCheckoutTempID(file *os.File, info os.FileInfo, cacheRoot *os.File,
 	}
 	expected := targetID
 	if size < targetSize {
-		id, err := checkoutPrefixID(cacheRoot, targetID, targetSize, size)
+		id, err := checkoutPrefixID(cacheRoot, targetID, targetSize, size, source)
 		if err != nil {
 			return "", fmt.Errorf("verify checkout temporary file content: %w", err)
 		}
@@ -1650,7 +1662,7 @@ func verifiedCheckoutTempID(file *os.File, info os.FileInfo, cacheRoot *os.File,
 	return expected, nil
 }
 
-func checkoutPrefixID(cacheRoot *os.File, targetID string, targetSize, size int64) (string, error) {
+func checkoutPrefixID(cacheRoot *os.File, targetID string, targetSize, size int64, source *os.File) (string, error) {
 	metadata, err := readCachedCheckoutFile(cacheRoot, targetID)
 	if err != nil || metadata.Size != targetSize {
 		return "", errors.Join(errors.New("cached checkout File metadata is missing or changed"), err)
@@ -1659,9 +1671,19 @@ func checkoutPrefixID(cacheRoot *os.File, targetID string, targetSize, size int6
 	blocks := metadata.Blocks[:full]
 	if tail := size % object.MaxBlockSize; tail != 0 {
 		id := metadata.Blocks[full]
-		block, err := readLocalCheckoutObject(cacheRoot, "blocks", id)
-		if err != nil || int64(len(block)) != min(targetSize-full*object.MaxBlockSize, int64(object.MaxBlockSize)) || object.ID(block) != id {
-			return "", errors.Join(errors.New("cached checkout block is missing or changed"), err)
+		offset := full * object.MaxBlockSize
+		length := min(targetSize-offset, object.MaxBlockSize)
+		// A crash may leave part of a locally copied block. Authenticate the
+		// entire original block before using any prefix for offline rollback.
+		var block []byte
+		if source != nil {
+			block = replacementBlock(source, offset, make([]byte, length), id)
+		}
+		if block == nil {
+			block, err = readLocalCheckoutObject(cacheRoot, "blocks", id)
+			if err != nil || int64(len(block)) != length || object.ID(block) != id {
+				return "", errors.Join(errors.New("cached checkout block is missing or changed"), err)
+			}
 		}
 		blocks = append(blocks, object.ID(block[:tail]))
 	}
@@ -1744,7 +1766,20 @@ func cleanupCheckoutTemps(ctx context.Context, db *sql.DB, root *openedWorktree,
 				parent.Close()
 				return err
 			}
-			expectedObject, err = verifiedCheckoutTempID(file, info, cacheRoot, temp.objectID, temp.size)
+			var source *os.File
+			if info.Size() < temp.size && info.Size()%object.MaxBlockSize != 0 {
+				replacement, loadErr := loadCheckoutFileReplacement(ctx, db, worktree)
+				if loadErr != nil {
+					return errors.Join(loadErr, file.Close(), parent.Close())
+				}
+				if replacement == temp.checkoutPath {
+					source = openReplacementSource(parent, replacement)
+				}
+			}
+			expectedObject, err = verifiedCheckoutTempID(file, info, cacheRoot, temp.objectID, temp.size, source)
+			if source != nil {
+				source.Close()
+			}
 			expectedSize = info.Size()
 			expectedMtime = canonicalProtocolMtime(info.ModTime())
 			if closeErr := file.Close(); err != nil || closeErr != nil {

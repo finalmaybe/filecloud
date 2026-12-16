@@ -166,6 +166,15 @@ go test ./internal/clientapp -run '^TestCrossPlatformAcceptanceMatrix$' -count=1
 
 稳定绑定、同步、传输恢复和 checkout 崩溃恢复场景输出以 `FILECLOUD_ATTESTATION` 开头的严格 JSON 记录。门禁按精确白名单拒绝缺失、重复、未知、无法完整解码或带未知字段的记录，并分别验证 `Head == Sync Base`、`Head Root == Sync Base Root ==` 独立重扫的工作树快照、完整 Head parent 历史对象可达、确认输入摘要集合完整保留、journal 清空且无未登记内部路径。真实恢复证明还要求 SourceCommit/Root/Path、PreviousHead/ExpectedHead、CandidateCommit、ResultRoot、五类变化统计、pending 清理、Source/PreviousHead 可达性和非空的恢复前输入摘要集合；期望摘要与从最终历史实际观测到的保留摘要必须完全一致。双空场景允许确认输入集合为空；100 MiB 场景以流式 SHA-256 验证内容，不在 Oracle 中重复缓存整文件。完整 bind/sync checkout 文件系统动作矩阵的每个动作和崩溃边界各自产生证明，顶层矩阵测试名也在 required-pass 清单中。对象发布和 Head 更新矩阵在每个真实子进程 `SIGKILL` 点重开存储，输出旧 Head 与当前 Head，并逐对象验证旧 Head 的 Commit、Directory、File 和 Block 仍可读。当前三平台门禁精确要求 115 条结构化证明：既有收敛、可读性和 bind/sync `between_create_identity` 恢复证明，加上一条由真实构建二进制、真实 `serve` 进程和两个 CLI 客户端完成创建、读取、双向同步、冲突收敛、服务重启及 token 撤销的生命周期证明、两条分别对应成功目录恢复和根恢复的真实二进制证明、一条固定向量证明、两条固定双设备收敛证明和一条平台文件系统原语证明。固定向量由生产规范化、冲突命名、合并和 restore planner 实际计算，并与冻结 ObjectId map 及规范 restore Commit 字节比较；固定收敛使用相同设备 ID、整秒 mtime 和提交时钟，要求两端及三平台均得到 Root `746abb68bf9a6fb9cc2251b96be467622a28dd8a7d6686c73a5f0db97a703599` 与 Head `6b604c48ae82f9a829370976c3f08ce34dee7ea01a1791a336b3363175fcee53`。这些进程测试只证明进程崩溃恢复，不证明物理断电、控制器缓存或硬件故障下的持久性。
 
+### 2026-12-16：大文件局部修改接收
+
+基线 `94f182f` 加本次客户端优化。Linux/ext4、SQLite、Go 1.27.4。使用 Linux `.deb` 内 CLI 和隔离临时服务端，核对 AppImage 内 CLI 字节相同。
+
+- `TestLargeReplacementReusesLocalBlocks`：接收方先发布原文件，另一端只改一块。确认只有变动块写入本机缓存；部分写入后重启、安装后重启均正确收敛。解绑时对未缓存块的半截前缀做完整块验证，内容不匹配时保留临时文件；正确前缀可离线回退。
+- `TestLargeReplacementDetectsSameSizeSave`：分别在组装时、提交同步基线前和清理删除前修改相同长度的内容并恢复 mtime。均检测到变化并保留本地字节，基线提交前被阻断的两例不推进基线。
+- 在已有 503 个背景文件的资料库里，用服务端上传接口对 1 GiB 文件原位修改 6 字节。分别在临时文件部分写入、已安装尚未提交基线、已提交基线尚未清理时对 CLI 发送 SIGKILL。三次重启均续跑成功，核对 SHA-256、背景文件 inode、同步基线、待办、SQLite `quick_check`、再次同步无变化和服务端 `integrity check`。
+- 10 GiB 非稀疏文件的前后对比见[性能基线](../operations/performance-baseline.md#大文件局部修改接收)。
+
 ### 2026-12-14：增量落盘与旧版中断续跑
 
 Linux/ext4，基线 `3385eb7`，客户端 SQLite v30 → v31。

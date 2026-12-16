@@ -43,7 +43,7 @@
 
 首次续传完成后，已核对原生客户端收到的完整文件 SHA-256、同步基线、零待办以及 503 个已有文件的 inode。
 
-独立运行 `library watch --interval 2s` 复测 10 GiB 文件原位修改：原生端先发布，网页替换仍只传 4 MiB。从网页报告成功开始，到接收端同步基线等于新 Head、checkout 和文件系统操作待办清空，用时 **181.28 秒**。仅登记一个安装路径，约第 92 秒已安装，第 156 秒基线提交，随后完成清理。核对整文件 SHA-256、503 个原有文件的 inode 和客户端状态库 `quick_check`。Linux `/proc/<watch-pid>/io` 在收敛后采样约 `rchar=190 GiB`、`wchar=20 GiB`，为进程累计逻辑读写量。大文件接收端的重复读取值得单独分析。
+独立运行 `library watch --interval 2s` 复测 10 GiB 文件原位修改：原生端先发布，网页替换仍只传 4 MiB。从网页报告成功开始，到接收端同步基线等于新 Head、checkout 和文件系统操作待办清空，用时 **181.28 秒**。仅登记一个安装路径，约第 92 秒已安装，第 156 秒基线提交，随后完成清理。核对整文件 SHA-256、503 个原有文件的 inode 和客户端状态库 `quick_check`。Linux `/proc/<watch-pid>/io` 在收敛后采样约 `rchar=190 GiB`、`wchar=20 GiB`，为进程累计逻辑读写量。后续客户端优化及同规模复测见[大文件局部修改接收](../../operations/performance-baseline.md#大文件局部修改接收)。
 
 其他实测：
 

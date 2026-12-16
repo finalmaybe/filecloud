@@ -71,6 +71,7 @@ type worktreeScanConfig struct {
 	trackedPaths               map[string]bool
 	syncFileIndex              map[string]checkoutPath // Optional comparison baseline, not used by the scanner.
 	verifiedFiles              scanFileCache
+	recheckFile                string // Force an independent byte comparison even on a stamp hit.
 	warning                    io.Writer
 	fault                      func(scanFault) error
 	ignoreUntrackedUnsupported bool
@@ -379,14 +380,25 @@ func (session *scanSession) scanRegularFile(file *os.File, path string, state *f
 		if session.config.verifiedFiles != nil {
 			stamp = scanStamp(before)
 			if cached, ok := session.config.verifiedFiles.lookup(path, stamp, before.size); ok {
-				if !verifyCachedBytes {
+				if !verifyCachedBytes && session.config.recheckFile != path {
 					return session.recordFile(path, before, cached.id, cached.data, cached.blocks, attempt)
 				}
-				actual, err := session.readFileBlocks(file)
+				if err := prepareScanVerification(file); err != nil {
+					return "", err
+				}
+				actual, err := session.readFileBlocks(file, before.size)
 				if err != nil {
 					return "", err
 				}
 				if equalStrings(cached.blocks, actual) {
+					after, err := stateOf(file)
+					if err != nil {
+						return "", err
+					}
+					if !sameState(before, after) {
+						*state = after
+						continue
+					}
 					return session.recordFile(path, before, cached.id, cached.data, cached.blocks, attempt)
 				}
 			}
@@ -396,7 +408,7 @@ func (session *scanSession) scanRegularFile(file *os.File, path string, state *f
 				}
 			}
 		}
-		first, err := session.readFileBlocks(file)
+		first, err := session.readFileBlocks(file, before.size)
 		if err != nil {
 			return "", fmt.Errorf("read worktree file %q: %w", path, err)
 		}
@@ -407,7 +419,7 @@ func (session *scanSession) scanRegularFile(file *os.File, path string, state *f
 		if err != nil {
 			return "", fmt.Errorf("inspect worktree file %q: %w", path, err)
 		}
-		second, err := session.readFileBlocks(file)
+		second, err := session.readFileBlocks(file, middle.size)
 		if err != nil {
 			return "", fmt.Errorf("reread worktree file %q: %w", path, err)
 		}
@@ -447,7 +459,10 @@ func (session *scanSession) recordFile(path string, state fileState, id string, 
 	return id, nil
 }
 
-func (session *scanSession) readFileBlocks(file *os.File) ([]string, error) {
+func (session *scanSession) readFileBlocks(file *os.File, size int64) ([]string, error) {
+	if size >= parallelHashSize {
+		return largeFileBlocks(session.ctx, file, size)
+	}
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return nil, err
 	}
@@ -526,7 +541,7 @@ func (session *scanSession) validateDirectory(directory *os.File, relative strin
 		if entry.kind == "Directory" {
 			err = session.validateDirectory(child, path)
 		} else if state.ctime == (fscompat.Timespec{}) {
-			blocks, readErr := session.readFileBlocks(child)
+			blocks, readErr := session.readFileBlocks(child, state.size)
 			if readErr != nil {
 				err = readErr
 			} else {

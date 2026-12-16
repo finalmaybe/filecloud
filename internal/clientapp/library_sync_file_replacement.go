@@ -124,7 +124,7 @@ func cancelChangedFileReplacementCapture(ctx context.Context, db *sql.DB, root *
 	if err != nil || !visible {
 		return false, err
 	}
-	if statMatchesRecovery(source, recovery) && verifyNamedRecovery(parent, action.Source, recovery) == nil {
+	if statMatchesRecovery(source, recovery) && root.verifyNamedRecovery(ctx, parent, action.Source, recovery) == nil {
 		return false, nil
 	}
 	current, visible, err := visibleWithoutRecovery()
@@ -320,13 +320,13 @@ func stageSyncFileReplacement(ctx context.Context, db *sql.DB, options bindOptio
 	return stageCheckoutFileAt(ctx, db, options, target, parent, config)
 }
 
-func verifyStagedFileReplacement(options bindOptions, target checkoutPath, parent *os.File, staged *stagedCheckoutFile) error {
+func verifyStagedFileReplacement(ctx context.Context, options bindOptions, target checkoutPath, parent *os.File, staged *stagedCheckoutFile) error {
 	before, err := statAt(parent, staged.name)
 	if err != nil {
 		return err
 	}
 	expected := rollbackCheckoutPath{path: target.path, kind: "File", id: target.id, mtime: target.mtime, size: target.size}
-	if err := verifyRollbackCheckoutTarget(parent, options.cacheRoot, staged.name, expected, staged.device, staged.inode); err != nil {
+	if err := verifyRollbackCheckoutTarget(ctx, parent, options.cacheRoot, staged.name, expected, staged.device, staged.inode); err != nil {
 		return fmt.Errorf("verify staged checkout file %q: %w", target.path, err)
 	}
 	after, err := statAt(parent, staged.name)
@@ -537,10 +537,10 @@ func rollbackFileReplacementSave(ctx context.Context, db *sql.DB, root *openedWo
 	// Only fall through to the normal (destructive) rollback after checking
 	// for a completed recovery unlink. A user can move the exact installed
 	// inode back while that deletion is being replayed.
-	if verifyRollbackCheckoutTarget(parent, cacheRoot, name, value, value.tempDevice, value.tempInode) == nil {
+	if verifyRollbackCheckoutTarget(ctx, parent, cacheRoot, name, value, value.tempDevice, value.tempInode) == nil {
 		return false, nil
 	}
-	if err := verifyNamedRecovery(parent, recovery.name, recovery); err != nil {
+	if err := root.verifyNamedRecovery(ctx, parent, recovery.name, recovery); err != nil {
 		return true, err
 	}
 	for ordinal := 1; ; ordinal++ {
@@ -649,7 +649,7 @@ func rollbackChangedFileReplacementOnApplyError(ctx context.Context, db *sql.DB,
 		return errors.Join(applyErr, err)
 	}
 	expected := rollbackCheckoutPath{path: target.path, kind: "File", id: target.id, mtime: target.mtime, size: target.size}
-	changed := verifyRollbackCheckoutTarget(parent, options.cacheRoot, installed.Target, expected, installed.ExpectedDevice, installed.ExpectedInode)
+	changed := verifyRollbackCheckoutTarget(ctx, parent, options.cacheRoot, installed.Target, expected, installed.ExpectedDevice, installed.ExpectedInode)
 	if err := parent.Close(); err != nil || changed == nil {
 		return errors.Join(applyErr, err)
 	}
