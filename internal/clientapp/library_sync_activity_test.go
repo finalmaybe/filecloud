@@ -143,6 +143,80 @@ func TestSyncProgressCountsTransferredFiles(t *testing.T) {
 	}
 }
 
+func TestSyncProgressCompletesDuplicateDownloads(t *testing.T) {
+	t.Setenv(syncignore.Env, "")
+	_, aDir, a, bDir, b, _, _ := newSyncPair(t)
+	const data = "same block"
+	for _, name := range []string{"one", "two"} {
+		writeLibraryIgnoreFile(t, filepath.Join(a, name), data)
+	}
+	if err := syncTestWorktree(t, aDir, a); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runSyncFileActivityTest(t, bDir, b, libraryClientConfig{}, "--output=jsonl", "--progress")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec := json.NewDecoder(strings.NewReader(out))
+	var last syncProgress
+	for dec.More() {
+		var p syncProgress
+		if err := dec.Decode(&p); err != nil {
+			t.Fatal(err)
+		}
+		if p.Stage == "download" {
+			last = p
+		}
+	}
+	size := int64(len(data))
+	if last.Completed != 2 || last.Total != 2 || last.Bytes != 2*size || last.Transferred != size || last.Path != "two" {
+		t.Fatalf("expected two files with one transfer, got %+v", last)
+	}
+}
+
+func TestSyncRecoveryAfterLibraryDeletionDuringPublish(t *testing.T) {
+	t.Setenv(syncignore.Env, "")
+	env, aDir, a, bDir, b, _, _ := newSyncPair(t)
+	ctx := t.Context()
+	lib, err := env.store.GetLibrary(ctx, testClientUserID, testClientLibraryID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeLibraryIgnoreFile(t, filepath.Join(a, "from-A"), "A")
+	writeLibraryIgnoreFile(t, filepath.Join(b, "from-B"), "B")
+	// Delete after A has uploaded its candidate, before the Head CAS. B is offline.
+	config := libraryClientConfig{beforeHeadCAS: func() error {
+		return env.store.TrashLibrary(ctx, lib.OwnerUserID, lib.ID, lib.Name, lib.HeadVersion, time.Now())
+	}}
+	for _, device := range []struct{ dir, tree string }{{aDir, a}, {bDir, b}} {
+		out, err := runSyncFileActivityTest(t, device.dir, device.tree, config, "--output=jsonl", "--progress")
+		if err == nil || !strings.Contains(out, "library_unavailable") {
+			t.Fatalf("expected a stopped sync, got %v: %s", err, out)
+		}
+		config.beforeHeadCAS = nil
+	}
+	if err := env.store.RestoreLibrary(ctx, lib.OwnerUserID, lib.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := env.store.GetLibrary(ctx, lib.OwnerUserID, lib.ID)
+	if err != nil || restored.HeadCommitID == nil || *restored.HeadCommitID != *lib.HeadCommitID {
+		t.Fatalf("restoration changed the published version: %v", err)
+	}
+	for _, device := range []struct{ dir, tree string }{{bDir, b}, {aDir, a}, {bDir, b}, {aDir, a}} {
+		if err := syncTestWorktree(t, device.dir, device.tree); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tree := range []string{a, b} {
+		for name, want := range map[string]string{"base": "base", "from-A": "A", "from-B": "B"} {
+			got, err := os.ReadFile(filepath.Join(tree, name))
+			if err != nil || string(got) != want {
+				t.Fatalf("%s did not converge: %q, %v", name, got, err)
+			}
+		}
+	}
+}
+
 func TestSyncStreamBoundsFileActivity(t *testing.T) {
 	var out bytes.Buffer
 	stream := syncStream{writer: &out}

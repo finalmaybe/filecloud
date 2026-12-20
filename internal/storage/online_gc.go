@@ -111,14 +111,47 @@ func (s *Store) NewOnlineGCRound(ctx context.Context) (*OnlineGCRound, error) {
 	}
 	defer rows.Close()
 	r := &OnlineGCRound{store: s}
+	known := make(map[gcScope]bool)
 	for rows.Next() {
 		var scope gcScope
 		if err := rows.Scan(&scope.owner, &scope.library); err != nil {
 			return nil, err
 		}
+		known[scope] = true
 		r.pending = append(r.pending, scope)
 	}
-	return r, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// Expiry removes the library row before unlinking. A restart or a grace
+	// period can leave objects behind. Schedule their scope, not a cached plan:
+	// collectIdleLibrary rechecks live roots and foreground activity at sweep time.
+	owners, err := os.ReadDir(s.objectsDir)
+	if err != nil {
+		return nil, err
+	}
+	for _, owner := range owners {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if !owner.IsDir() || !validObjectScopeID(owner.Name()) {
+			continue
+		}
+		libraries, err := os.ReadDir(filepath.Join(s.objectsDir, owner.Name()))
+		if errors.Is(err, os.ErrNotExist) {
+			continue // Account removed during enumeration.
+		}
+		if err != nil {
+			return nil, err
+		}
+		for _, library := range libraries {
+			scope := gcScope{owner.Name(), library.Name()}
+			if library.IsDir() && validObjectScopeID(scope.library) && !known[scope] {
+				r.pending = append(r.pending, scope)
+			}
+		}
+	}
+	return r, nil
 }
 
 func (r *OnlineGCRound) Run(ctx context.Context) (OnlineGCReport, error) {

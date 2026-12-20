@@ -745,15 +745,15 @@ func downloadMaterializedFiles(ctx context.Context, options bindOptions, paths [
 		if p.kind != "File" {
 			continue
 		}
+		progress.current(p.path)
 		if _, needed := options.prefetchFiles[p.id]; !needed {
 			if progress != nil {
 				progress.Completed++
 				progress.Bytes += p.size
-				progress.emit(false)
+				progress.emit(progress.Completed == progress.Total)
 			}
 			continue
 		}
-		progress.current(p.path)
 		file, err := downloadCheckoutFile(ctx, options, p.id, false)
 		if err != nil {
 			return fmt.Errorf("download checkout file %q: %w", p.path, err)

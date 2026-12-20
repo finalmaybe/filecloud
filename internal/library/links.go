@@ -61,39 +61,39 @@ func (c *Catalog) fileMarks(w http.ResponseWriter, r *http.Request) {
 	}{0, marks})
 }
 
-// Only the stored snapshot and path select public content. The visitor never
-// supplies an object, library, commit, or descendant path.
-func (c *Catalog) LinkKind(ctx context.Context, l storage.PublicLink) (string, error) {
+// LinkTarget returns the Head version that validated the path. Issuing the
+// grant must still match this version, even for a link to an older snapshot.
+func (c *Catalog) LinkTarget(ctx context.Context, l storage.PublicLink) (kind string, headVersion int64, err error) {
 	if !object.ValidPath(l.Path) {
-		return "", ErrInvalidPath
+		return "", 0, ErrInvalidPath
 	}
 	ctx, release, err := c.admit(ctx, l.Owner)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	defer release()
 	tree, err := c.DAVTree(ctx, l.Owner, l.Library)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	entry, err := tree.Entry(ctx, l.Path)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	if l.Kind == "Collect" && entry.Type == "Directory" {
-		return "Collect", nil
+		return "Collect", tree.Library.HeadVersion, nil
 	}
 	if l.Kind == "Collect" || entry.Type == "" || l.Path == "." || !object.ValidID(l.Snapshot) {
-		return "", ErrInvalidPath
+		return "", 0, ErrInvalidPath
 	}
 	pinned, err := c.publishedEntry(ctx, l.Owner, l.Library, l.Snapshot, l.Path)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	if pinned.Type != entry.Type {
-		return "", storage.ErrLibraryNotFound
+		return "", 0, storage.ErrLibraryNotFound
 	}
-	return pinned.Type, nil
+	return pinned.Type, tree.Library.HeadVersion, nil
 }
 
 func (c *Catalog) DownloadLink(w http.ResponseWriter, r *http.Request, l storage.PublicLink) error {

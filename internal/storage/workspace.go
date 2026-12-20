@@ -121,11 +121,14 @@ type PublicLink struct {
 	Remaining                                                           int
 }
 
-func (s *Store) CreateLink(ctx context.Context, l PublicLink) error {
+func (s *Store) CreateLink(ctx context.Context, l PublicLink, headVersion int64) error {
 	res, err := s.execMetadataWrite(ctx, `INSERT INTO public_links(id,owner,library,path,snapshot,kind,password_hash,expires,remaining)
-		SELECT $1,owner_user_id,id,$2,$3,$4,$5,$6,$7 FROM libraries WHERE owner_user_id=$8 AND id=$9 AND deleted_until=0`, l.ID, l.Path, l.Snapshot, l.Kind, l.PasswordHash, l.Expires, l.Remaining, l.Owner, l.Library)
-	return requireAffectedRow(res, err, ErrLibraryNotFound)
+		SELECT $1,owner_user_id,id,$2,$3,$4,$5,$6,$7 FROM libraries
+		WHERE owner_user_id=$8 AND id=$9 AND deleted_until=0 AND head_version=$10`,
+		l.ID, l.Path, l.Snapshot, l.Kind, l.PasswordHash, l.Expires, l.Remaining, l.Owner, l.Library, headVersion)
+	return requireAffectedRow(res, err, ErrHeadConflict)
 }
+
 func (s *Store) LookupLink(ctx context.Context, id string, now time.Time) (PublicLink, error) {
 	var l PublicLink
 	err := s.db.QueryRowContext(ctx, `SELECT p.id,p.owner,p.library,p.path,p.snapshot,p.kind,p.password_hash,p.expires,p.remaining FROM public_links p JOIN libraries l ON p.owner=l.owner_user_id AND p.library=l.id WHERE p.id=$1 AND l.deleted_until=0 AND p.expires>$2 AND p.remaining>0`, id, now.Unix()).Scan(&l.ID, &l.Owner, &l.Library, &l.Path, &l.Snapshot, &l.Kind, &l.PasswordHash, &l.Expires, &l.Remaining)

@@ -61,6 +61,48 @@ func TestDeletedLibrarySurvivesUntilDeadline(t *testing.T) {
 	}
 }
 
+func TestOnlineGCResumesExpiredLibraryAfterRestart(t *testing.T) {
+	dir, _, _ := newGarbageCollectionFixture(t)
+	ctx := t.Context()
+	s, err := OpenForServe(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib, err := s.GetLibrary(ctx, _gcTestOwnerA, _gcTestLibrary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if err := s.TrashLibrary(ctx, lib.OwnerUserID, lib.ID, lib.Name, lib.HeadVersion, now.Add(-31*24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	// The row expires now but the object is still within its grace period.
+	path := s.objectPath(lib.OwnerUserID, lib.ID, "commits", *lib.HeadCommitID)
+	if _, _, err := s.collectIdleLibrary(ctx, gcScope{lib.OwnerUserID, lib.ID}, now); err != nil {
+		t.Fatal(err)
+	}
+	closeObjectStore(t, s)
+	aged := now.Add(-48 * time.Hour)
+	if err := os.Chtimes(path, aged, aged); err != nil {
+		t.Fatalf("object was not kept for the grace period: %v", err)
+	}
+	s, err = OpenForServe(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeObjectStore(t, s)
+	round, err := s.NewOnlineGCRound(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := round.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expired library object survived restart: %v", err)
+	}
+}
+
 func TestOnlineGCRetriesOnlyBusyOwnerLibrary(t *testing.T) {
 	dir, old, _ := newGarbageCollectionFixture(t)
 	ctx := t.Context()

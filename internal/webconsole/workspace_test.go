@@ -176,7 +176,7 @@ func TestWorkspaceLegacyLinkRenewal(t *testing.T) {
 	id := fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
 	link := storage.PublicLink{ID: id, Owner: d.owner, Library: d.lib, Kind: "File", Path: "notes.txt",
 		Snapshot: *lib.HeadCommitID, Remaining: 1, Expires: time.Now().Unix() - 1}
-	if err := d.db.CreateLink(t.Context(), link); err != nil {
+	if err := d.db.CreateLink(t.Context(), link, lib.HeadVersion); err != nil {
 		t.Fatal(err)
 	}
 	page := d.req("GET", "/links", nil)
@@ -215,6 +215,14 @@ func TestWorkspaceLinksDoNotFollowRecreatedPaths(t *testing.T) {
 	d.call(201, "PUT", "inbox/a", "v1")
 	file := issuePublicLink(t, d, "inbox/a", "", false)
 	collect := issuePublicLink(t, d, "inbox", "", true)
+	// A second creation request can still be deriving its password when the
+	// first link is revoked by a rename. Its original path check is now stale.
+	pending := storage.PublicLink{ID: strings.Repeat("a", 64), Owner: d.owner, Library: d.lib,
+		Path: "inbox", Kind: "Collect", Remaining: 100, Expires: time.Now().Add(time.Hour).Unix()}
+	_, version, err := d.config.Catalog.LinkTarget(t.Context(), pending)
+	if err != nil {
+		t.Fatal(err)
+	}
 	lib, err := d.db.GetLibrary(t.Context(), d.owner, d.lib)
 	if err != nil {
 		t.Fatal(err)
@@ -225,6 +233,9 @@ func TestWorkspaceLinksDoNotFollowRecreatedPaths(t *testing.T) {
 	}
 	d.call(201, "MKCOL", "inbox/", "")
 	d.call(201, "PUT", "inbox/a", "v2")
+	if err := d.db.CreateLink(t.Context(), pending, version); !errors.Is(err, storage.ErrHeadConflict) {
+		t.Fatalf("issued a stale collection link: %v", err)
+	}
 	for _, link := range []string{file, collect} {
 		if w := d.req("GET", link, nil); w.Code != 404 {
 			t.Fatal("link survived path reuse")
@@ -275,6 +286,18 @@ func TestWorkspaceCollectionOnlyAddsFiles(t *testing.T) {
 	if err != nil || len(links) != 1 || links[0].Remaining != 99 {
 		t.Fatal("quota not charged exactly once")
 	}
+	ctx := t.Context()
+	grant, err := d.db.LookupLink(ctx, links[0].ID, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.db.RevokeLink(ctx, d.owner, grant.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.config.Catalog.CollectFile(ctx, grant, "late.txt", strings.NewReader("late")); !errors.Is(err, storage.ErrLibraryNotFound) {
+		t.Fatalf("expected publication to reject the revoked grant: %v", err)
+	}
+	d.call(404, "GET", "late.txt", "")
 }
 
 func TestWorkspaceLibraryRecoveryAndMarks(t *testing.T) {
@@ -306,6 +329,9 @@ func TestWorkspaceLibraryRecoveryAndMarks(t *testing.T) {
 	}
 	if w := d.req("POST", manage, url.Values{"action": {"delete"}, "version": {strconv.FormatInt(lib.HeadVersion, 10)}, "confirm": {"Notes"}}); w.Code != 303 {
 		t.Fatal("trash", w.Code)
+	}
+	if _, err := d.db.CreateDAVCredential(ctx, d.owner, d.lib, "late", "Laptop", d.now); !errors.Is(err, storage.ErrLibraryNotFound) {
+		t.Fatalf("created a credential after library deletion: %v", err)
 	}
 	if w := d.libraryAPI("GET", "/"+d.lib, ""); w.Code != 404 {
 		t.Fatal("deleted head visible", w.Code)

@@ -45,8 +45,10 @@ func (s *Store) CreateDAVCredential(ctx context.Context, owner, lib, id, name st
 		return "", err
 	}
 	hash := sha256.Sum256([]byte(secret))
-	_, err = s.execMetadataWrite(ctx, `INSERT INTO dav_credentials(id,owner,library,name,secret,created,expires) VALUES($1,$2,$3,$4,$5,$6,$7)`, id, owner, lib, s.metadataName(name), hash[:], now.Unix(), now.AddDate(1, 0, 0).Unix())
-	if err != nil {
+	res, err := s.execMetadataWrite(ctx, `INSERT INTO dav_credentials(id,owner,library,name,secret,created,expires)
+		SELECT $1,owner_user_id,id,$2,$3,$4,$5 FROM libraries WHERE owner_user_id=$6 AND id=$7 AND deleted_until=0`,
+		id, s.metadataName(name), hash[:], now.Unix(), now.AddDate(1, 0, 0).Unix(), owner, lib)
+	if err := requireAffectedRow(res, err, ErrLibraryNotFound); err != nil {
 		return "", err
 	}
 	return secret, nil

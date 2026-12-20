@@ -141,7 +141,7 @@ func (c *console) newLink(w http.ResponseWriter, r *http.Request, who identity) 
 		l.Snapshot = ""
 		l.Remaining = 100
 	}
-	kind, err := c.Catalog.LinkKind(ctx, l)
+	kind, headVersion, err := c.Catalog.LinkTarget(ctx, l)
 	if err != nil {
 		c.problem(w, r, who, err)
 		return
@@ -186,7 +186,11 @@ func (c *console) newLink(w http.ResponseWriter, r *http.Request, who identity) 
 		return
 	}
 	l.Expires = time.Now().Add(time.Duration(days) * 24 * time.Hour).Unix()
-	if err := c.Store.CreateLink(ctx, l); err != nil {
+	if err := c.Store.CreateLink(ctx, l, headVersion); err != nil {
+		if errors.Is(err, storage.ErrHeadConflict) && r.Header.Get("Accept") == "text/plain" {
+			c.httpError(w, r, "资料库已更新，请重新打开文件列表，再选择要操作的版本。", http.StatusConflict)
+			return
+		}
 		c.problem(w, r, who, err)
 		return
 	}
@@ -292,7 +296,18 @@ func (c *console) publicLink(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := c.Catalog.CollectFile(ctx, l, part.FileName(), http.MaxBytesReader(w, part, maxSize)); err != nil {
-			render(409, "提交失败，请检查文件大小或联系收件人。")
+			_, tooLarge := errors.AsType[*http.MaxBytesError](err)
+			switch {
+			case tooLarge:
+				render(http.StatusRequestEntityTooLarge, "文件超过 32 MiB，请选择较小的文件。")
+			case errors.Is(err, library.ErrHistoryBusy), errors.Is(err, storage.ErrUploadRateLimited):
+				w.Header().Set("Retry-After", "1")
+				render(http.StatusTooManyRequests, "服务繁忙，请稍后重试。")
+			case errors.Is(err, storage.ErrLibraryNotFound):
+				unavailable()
+			default:
+				render(http.StatusConflict, "提交失败，请检查文件大小或联系收件人。")
+			}
 			return
 		}
 		data.Done = true
@@ -307,7 +322,7 @@ func (c *console) publicLink(w http.ResponseWriter, r *http.Request) {
 	if !verify(r.PostForm.Get("password")) {
 		return
 	}
-	if kind, err := c.Catalog.LinkKind(ctx, l); err != nil || kind != l.Kind {
+	if kind, _, err := c.Catalog.LinkTarget(ctx, l); err != nil || kind != l.Kind {
 		unavailable()
 		return
 	}

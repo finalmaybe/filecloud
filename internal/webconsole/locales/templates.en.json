@@ -39,6 +39,7 @@
   "重试失败项": "Retry failed", "取消排队": "Cancel queued", "有效期为 1–365 天。": "Choose 1–365 days.",
   "请设置 6–128 字节的密码，或稍后重试。": "Enter a password of 6–128 bytes or try again later.",
   "密码不正确或请求过于频繁。": "Incorrect password or too many attempts.", "链接已失效或不可用。": "Link expired or unavailable.",
+  "文件超过 32 MiB，请选择较小的文件。": "This file exceeds 32 MiB. Choose a smaller file.",
   "请选择一个文件。": "Select a file.", "提交失败，请检查文件大小或联系收件人。": "Upload failed. Check file size or contact the recipient.",
   "%s 的 PDF 预览": "PDF preview of %s",
   "%s 的更多操作": "More actions for %s",
