@@ -700,6 +700,44 @@ func TestDesktopTwoDevices(t *testing.T) {
 			t.Fatal("did not catch up before the fallback poll")
 		}
 	})
+	t.Run("cloud actions honor snapshot and owner marks", func(t *testing.T) {
+		s := makeDevice("files")
+		must(t, s.CreateLibrary("云端文件", 0, 0))
+		var lib string
+		for key, name := range s.data.Names {
+			if name == "云端文件" {
+				lib = key
+			}
+		}
+		must(t, s.ChangeFiles(lib, FileAction{Action: "mkdir", Directory: ".", Name: "收件"}))
+		root, err := s.Files(lib, "", ".", 0, "name")
+		must(t, err)
+		must(t, s.MarkFile(lib, "收件", "favorite"))
+		must(t, s.MarkFile(lib, "收件", "visit"))
+		marks, err := s.FileMarks(lib)
+		must(t, err)
+		if len(marks) != 1 || !marks[0].Favorite || marks[0].Visited == 0 {
+			t.Fatal("missing mark")
+		}
+		copy := FileAction{Action: "copy", Directory: ".", Names: []string{"收件"}, Destination: ".", KeepBoth: true, CommitId: root.CommitId}
+		must(t, s.ChangeFiles(lib, copy))
+		if err := s.ChangeFiles(lib, copy); err == nil {
+			t.Fatal("stale snapshot accepted")
+		}
+		root, err = s.Files(lib, "", ".", 0, "name")
+		must(t, err)
+		folders, err := s.DestinationFolders(lib, root.CommitId, ".", 0)
+		must(t, err)
+		if len(folders.Entries) != 2 {
+			t.Fatal("copy missing")
+		}
+		must(t, s.ChangeFiles(lib, FileAction{Action: "delete", Directory: ".", Names: []string{folders.Entries[0].Name, folders.Entries[1].Name}, CommitId: root.CommitId}))
+		marks, err = s.FileMarks(lib)
+		must(t, err)
+		if len(marks) != 0 {
+			t.Fatal("deleted paths still bookmarked")
+		}
+	})
 	t.Run("relogin refreshes multiple bindings independently", func(t *testing.T) {
 		s := makeDevice("many")
 		var ids []string

@@ -20,6 +20,18 @@ test('sparse searches yield to the caller and resume at the same snapshot and of
   assert.deepEqual(calls, [0, 1, 2, 3, 4].map(i => [i ? 'first' : '', '.', i]));
 });
 
+test('folder and date filters still search inside non-matching directories', async () => {
+  const read = async (_, dir) => ({CommitId: 'published', Entries: dir === '.'
+    ? [{Name: 'old', Type: 'Directory', ModifiedAt: '2024-01-01T00:00:00Z'}]
+    : [{Name: 'report', Type: 'Directory', ModifiedAt: '2025-06-01T00:00:00Z'},
+       {Name: 'report.pdf', Type: 'File', ModifiedAt: '2024-01-01T00:00:00Z'},
+       {Name: 'report2.pdf', Type: 'File', ModifiedAt: '2025-06-02T00:00:00Z'}], NextOffset: 0});
+  for (const [kind, path] of [['directory', 'old/report'], ['pdf', 'old/report2.pdf']]) {
+    const next = searchPages(read, 'report', 2, kind, '2025-06-01T00:00:00Z');
+    assert.deepEqual((await next(() => true)).hits.map(e => e.Path), [path]);
+  }
+});
+
 test('an unpublished library has no matches or continuation', async () => {
   const next = searchPages(async () => ({CommitId: null, Entries: [], NextOffset: 0}), '合同', 8);
   assert.deepEqual(await next(() => true), {commit: null, hits: [], more: false});

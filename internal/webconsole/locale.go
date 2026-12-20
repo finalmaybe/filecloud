@@ -6,6 +6,7 @@ import (
 	"html/template"
 	"net/http"
 	"path"
+	"time"
 
 	"golang.org/x/text/language"
 )
@@ -42,7 +43,9 @@ func loadLocales() (map[string]*locale, error) {
 	for _, l := range locales {
 		shell, err := template.New("shell.html").Funcs(template.FuncMap{
 			"locale": func() string { return l.tag }, "t": l.text, "tf": l.format,
-			"byteSize": byteSize, "versionRow": versionRow, "pathBase": path.Base,
+			"unixTime":  func(s int64) string { return time.Unix(s, 0).UTC().Format(time.RFC3339) },
+			"visitTime": func(ms int64) string { return time.UnixMilli(ms).UTC().Format(time.RFC3339) },
+			"byteSize":  byteSize, "versionRow": versionRow, "pathBase": path.Base,
 			"pathDir": path.Dir, "rowNumber": func(i int) int { return i + 1 },
 		}).ParseFS(files, "*.html")
 		if err != nil {

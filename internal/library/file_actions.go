@@ -172,6 +172,7 @@ func (c *Catalog) editFiles(ctx context.Context, owner, lib string, q fileAction
 		dir.Entries = append(dir.Entries, object.DirectoryEntry{Name: q.Name, Type: "Directory", ID: id, ModifiedAt: c.core.now().UTC().Format(time.RFC3339)})
 	case "rename":
 		message = "重命名"
+		change.Unlinked = []string{path.Join(q.Directory, selected[0].Name)}
 		selected[0].Name = q.Name
 		dir.Entries = append(rest, selected[0])
 	case "delete":
@@ -187,6 +188,9 @@ func (c *Catalog) editFiles(ctx context.Context, owner, lib string, q fileAction
 		message = "复制"
 		for _, e := range selected {
 			p := path.Join(q.Directory, e.Name)
+			if q.Action == "move" {
+				change.Unlinked = append(change.Unlinked, p)
+			}
 			if e.Type == "Directory" && (p == q.Destination || strings.HasPrefix(q.Destination, p+"/")) {
 				return "", ErrInvalidPath
 			}

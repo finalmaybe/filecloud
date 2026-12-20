@@ -131,6 +131,7 @@ func metadataMigrations() []migration {
 				CHECK(web_avatar_png IS NULL OR (typeof(web_avatar_png) = 'blob' AND length(web_avatar_png) > 0))`,
 		}},
 		{version: 14, statements: totpMigration},
+		{version: 15, statements: workspaceMigration},
 	}
 }
 

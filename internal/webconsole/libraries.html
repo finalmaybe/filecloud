@@ -17,7 +17,10 @@
         <a class="entry-link folder">{{template "icon" "folder"}}<span class="entry-name"></span></a>
         <details class="row-actions" name="row-actions">
           {{template "row-actions-toggle" (t "资料库")}}
-          <div class="action-list"><button type="button" aria-haspopup="dialog" aria-controls="info-dialog">{{template "icon" "info"}}{{t "详情"}}</button></div>
+          <div class="action-list">
+            <button type="button" aria-haspopup="dialog" aria-controls="info-dialog">{{template "icon" "info"}}{{t "详情"}}</button>
+            <button type="button" class="manage-library" aria-haspopup="dialog" aria-controls="manage-dialog">{{template "icon" "settings"}}{{t "管理资料库"}}</button>
+          </div>
         </details>
       </div></td>
       <td class="entry-size">{{t "统计中…"}}</td>
@@ -25,6 +28,25 @@
     </tr>
 </template>
 {{template "info-dialog"}}
+<dialog class="panel library-dialog" id="manage-dialog" aria-labelledby="manage-title">
+  <h2 id="manage-title" data-delete="{{t "删除资料库？"}}">{{t "管理资料库"}}</h2>
+  <form id="rename-library" class="fields" method="post">
+    <input type="hidden" name="action" value="rename"><input type="hidden" name="original">
+    <label>{{t "资料库名称"}}<input name="name" required maxlength="128" pattern=".*\S.*" autofocus></label>
+    <div class="dialog-actions">
+      <button type="button" class="destructive" id="show-library-delete">{{template "icon" "trash"}}{{t "删除资料库"}}</button>
+      <button type="button" data-cancel>{{t "取消"}}</button><button type="submit" class="action" disabled>{{t "重命名"}}</button>
+    </div>
+  </form>
+  <form id="delete-library" class="fields" method="post" hidden>
+    <input type="hidden" name="action" value="delete"><input type="hidden" name="version">
+    <strong id="delete-library-name"></strong>
+    <p>{{t "资料库将保留 30 天，期间可恢复。设备停止同步，本地文件保留。分享链接和 WebDAV 应用密码将立即撤销。"}}</p>
+    <label>{{t "输入资料库名称确认删除"}}<input required autocomplete="off" name="confirm"></label>
+    <div class="dialog-actions"><button type="button" data-cancel>{{t "取消"}}</button><button type="submit" class="destructive" disabled>{{t "删除资料库"}}</button></div>
+  </form>
+  <p role="alert" hidden></p>
+</dialog>
 {{template "filter-empty"}}
 <footer class="list-footer" hidden><span role="status">{{t "当前显示的资料库数："}}<b id="visible-count"></b></span></footer>
 <div id="list-end"></div>
@@ -44,23 +66,57 @@
 
 {{define "library"}}
 <header class="list-toolbar" id="directory-heading">
-  <div class="location">
-    <a href="/libraries">{{t "我的资料库"}}</a><span aria-hidden="true">/</span>
-    <a id="directory-root" hidden>{{.Name}}</a><span id="path-separator" aria-hidden="true" hidden>/</span><h1 id="directory-title">{{.Name}}</h1>
-  </div>
-  <div class="directory-actions">
-    <a class="tool-link" id="directory-parent" hidden>{{t "上一级目录"}}</a>
-    <button type="button" id="new-folder" aria-haspopup="dialog" hidden>{{template "icon" "folder-plus"}}{{t "新建文件夹"}}</button>
-    <button type="button" id="upload-folder" hidden>{{template "icon" "folder"}}{{t "上传文件夹"}}</button>
+  <nav id="directory-path" aria-label="{{t "目录路径"}}">
+    <a class="directory-tool" id="directory-parent" aria-label="{{t "上一级目录"}}" title="{{t "上一级目录"}}" hidden>{{template "icon" "prev"}}</a>
+    <div id="directory-trail"><a href="/libraries">{{t "我的资料库"}}</a></div>
+    <h1 id="directory-title" aria-current="page" dir="auto">{{.Name}}</h1>
+    <details class="row-actions" id="directory-ancestors" name="row-actions" hidden>
+      <summary class="directory-tool" aria-label="{{t "目录路径"}}" title="{{t "目录路径"}}">{{template "icon" "upload-chevron"}}</summary>
+      <div class="action-list"></div>
+    </details>
+  </nav>
+  <div id="directory-tools" hidden>
+    <button type="button" class="directory-tool" id="new-folder" aria-haspopup="dialog" aria-label="{{t "新建文件夹"}}" title="{{t "新建文件夹"}}" hidden>{{template "icon" "folder-plus"}}</button>
+    <button type="button" class="directory-tool" id="upload-files" aria-label="{{t "上传文件"}}" title="{{t "上传文件"}}">{{template "icon" "upload"}}</button>
+    <details class="row-actions" name="row-actions" id="directory-more">
+      <summary class="directory-tool" aria-label="{{t "更多操作"}}" title="{{t "更多操作"}}">{{template "icon" "more"}}</summary>
+      <div class="action-list">
+        <button type="button" id="upload-folder" hidden>{{template "icon" "folder"}}{{t "上传文件夹"}}</button>
+        <a id="collect-here" aria-haspopup="dialog">{{template "icon" "download"}}{{t "收集文件"}}</a>
+      </div>
+    </details>
     <input id="folder-input" type="file" webkitdirectory multiple hidden aria-label="{{t "上传文件夹"}}">
-    <button type="button" class="action" id="upload-files" hidden>{{template "icon" "upload"}}{{t "上传文件"}}</button>
     <input id="upload-input" type="file" multiple hidden aria-label="{{t "上传文件"}}">
   </div>
 </header>
 {{template "uploads"}}
+<dialog class="panel library-dialog" id="new-link" aria-labelledby="new-link-title" data-list-dialogs>
+  <h2 id="new-link-title" data-done="{{t "链接已创建"}}"></h2>
+  <p><bdi></bdi></p>
+  <form class="fields" method="post">
+    <p data-share>{{t "访客只能下载创建链接时的版本。路径删除、版本过期或撤销后不可下载。"}}</p>
+    <p data-collect>{{t "访客只能上传，无法查看目录。每个链接限 100 份文件，每份不超过 32 MiB，重名自动编号。"}}</p>
+    {{template "link-fields"}}
+    <p role="alert" hidden></p>
+    <div class="dialog-actions">
+      <button type="button" commandfor="new-link" command="close">{{t "取消"}}</button><button class="action">{{t "创建链接"}}</button>
+    </div>
+  </form>
+  <div class="link-created" hidden>
+    <code id="public-url" class="share-url"></code>
+    <p>{{t "可随时在「我的分享」查看链接、修改到期时间或撤销分享。"}}</p>
+    <small role="status" data-copy-status></small>
+    <div class="dialog-actions">
+      <a class="tool-link" href="/links">{{t "我的分享"}}</a>
+      <button type="button" commandfor="new-link" command="close">{{t "关闭"}}</button>
+      <button type="button" class="action" data-copy="public-url">{{t "复制链接"}}</button>
+    </div>
+  </div>
+</dialog>
 <noscript>{{t "请启用 JavaScript 以浏览文件列表。"}}</noscript>
 <header class="list-toolbar" id="search-heading" hidden>
   <div class="location"><span>{{.Name}}</span><span aria-hidden="true">/</span><h1>{{t "搜索结果"}}</h1></div>
+  <div id="search-filters"></div>
   <button type="button" id="clear-search">{{t "返回文件列表"}}</button>
 </header>
 <p id="file-message" role="status" hidden></p>
@@ -103,6 +159,12 @@
     </button>
     <button type="button" id="upload-close" aria-label="{{t "关闭上传任务"}}" title="{{t "关闭上传任务"}}">{{template "icon" "close"}}</button>
   </header>
+  <div class="upload-summary">
+    <progress id="upload-progress" aria-label="{{t "总上传进度"}}"></progress>
+    <span id="upload-total"></span>
+    <button type="button" id="retry-failed" hidden>{{t "重试失败项"}}</button>
+    <button type="button" id="cancel-waiting" hidden>{{t "取消排队"}}</button>
+  </div>
   <ul id="upload-list"></ul>
 </section>
 <template id="upload-row">
@@ -195,13 +257,16 @@
 
 {{define "file-list-row"}}
 <tr>
-  <td><div class="entry-cell">{{if eq . "Directory"}}<a class="entry-link folder">{{template "icon" "folder"}}<span class="sr">{{t "目录："}}</span><span class="entry-name"></span></a>
+  <td><div class="entry-cell">{{if eq . "Directory"}}<a class="entry-link folder">{{template "icon" "folder"}}<span class="sr">{{t "目录："}}</span><span><span class="entry-name"></span><small class="entry-path" hidden></small></span></a>
     {{else}}<a class="entry-link open-preview" aria-haspopup="dialog">{{template "icon" "file"}}<span><span class="entry-name"></span><small class="entry-path" hidden></small></span></a>{{end}}
       <details class="row-actions" name="row-actions">
         {{if eq . "Directory"}}{{template "row-actions-toggle" (t "目录")}}{{else}}{{template "row-actions-toggle" (t "文件")}}{{end}}
         <div class="action-list">
           {{if eq . "Directory"}}<button type="button" data-file-action="archive">{{template "icon" "download"}}{{t "打包下载"}}</button>{{else}}<a class="download-file">{{template "icon" "download"}}{{t "下载"}}</a>
           <a class="open-versions" aria-controls="version-sidebar">{{template "icon" "history"}}{{t "版本历史"}}</a>{{end}}
+          <button type="button" class="favorite-file">{{template "icon" "star"}}<span>{{t "收藏"}}</span></button>
+          <a class="share-file" aria-haspopup="dialog">{{template "icon" "share"}}{{t "只读分享"}}</a>
+          {{if eq . "Directory"}}<a class="collect-files" aria-haspopup="dialog">{{template "icon" "upload"}}{{t "收集文件"}}</a>{{end}}
           <button type="button" data-file-action="rename" aria-haspopup="dialog">{{template "icon" "rename"}}{{t "重命名"}}</button>
           <button type="button" data-file-action="move" aria-haspopup="dialog">{{template "icon" "move"}}{{t "移动"}}</button>
           <button type="button" data-file-action="copy" aria-haspopup="dialog">{{template "icon" "copy"}}{{t "复制"}}</button>

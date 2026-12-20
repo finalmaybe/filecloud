@@ -2,6 +2,7 @@
 <section class="global-settings" aria-labelledby="account-security-heading">
   <h1 id="account-security-heading">{{.Title}}</h1>
   {{if .Message}}<p role="alert">{{.Message}}</p>{{end}}
+  <a class="tool-link" href="/user-settings/devices">{{t "管理登录设备"}}</a>
   <section aria-labelledby="password-heading">
     <h2 id="password-heading">{{t "修改密码"}}</h2>
     <p id="password-hint">{{t "修改后，所有设备上的 Web、CLI 和桌面会话以及 WebDAV 应用密码都会失效。请使用新密码重新登录。"}}</p>

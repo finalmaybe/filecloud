@@ -545,7 +545,7 @@ function libraryPage() {
         "row-state",
         status(l),
         ...(l.Running
-          ? [n("progress", "indeterminate")]
+          ? [syncProgress(l)]
           : l.LastSuccess && !attention(l)
             ? [sub(date(l.LastSuccess))]
             : []),
@@ -596,6 +596,42 @@ function libraryPage() {
     pane.append(sub("显示本机记录，远端资料库尚未刷新。"));
   main.replaceChildren(root);
   void fillSummaries(root);
+}
+function syncProgress(l: LibraryView) {
+  const p = l.Progress;
+  const bar = n("progress");
+  const stage = state(l)[1];
+  bar.setAttribute("aria-label", `${nameOf(l)} · ${stage}`);
+  if (p.TotalBytes || p.Total) {
+    bar.max = p.TotalBytes || p.Total;
+    bar.value = p.TotalBytes ? p.Bytes : p.Completed;
+    const percent = Math.floor(bar.position * 100);
+    bar.title = `${stage} ${percent}%`;
+    bar.setAttribute('aria-valuetext', `${percent}%`);
+  }
+  return bar;
+}
+function syncDetail(l: LibraryView) {
+  if (!l.Running) {
+    const detail = box("");
+    if (l.Problem && l.ProblemPath) detail.append(n("bdi", "selectable", "最后处理：" + l.ProblemPath));
+    if (l.RetryAt) detail.append(sub("下次自动重试：" + new Date(l.RetryAt).toLocaleTimeString()));
+    return detail;
+  }
+  const p = l.Progress;
+  const parts = [];
+  if (p.Total) parts.push(`${p.Completed} / ${p.Total} 个文件`);
+  else if (p.Completed) parts.push(`已检查 ${p.Completed} 个文件`);
+  if (p.TotalBytes) parts.push(`${bytes(p.Bytes)} / ${bytes(p.TotalBytes)}`);
+  if (p.Transferred) parts.push(`已传输 ${bytes(p.Transferred)}`);
+  if (p.Rate) parts.push(`${bytes(p.Rate)}/s`);
+  const bar = syncProgress(l);
+  const detail = box('sync-progress');
+  if (p.Path) detail.append(n('bdi', 'selectable', p.Path));
+  detail.append(bar);
+  if (bar.position >= 0) parts.unshift(`${Math.floor(bar.position * 100)}%`);
+  if (parts.length) detail.append(sub(parts.join(' · ')));
+  return detail;
 }
 function activities() {
   const issues = page === "attention",
@@ -681,8 +717,8 @@ function activities() {
             sub(
               l.Deleted
                 ? `${l.Deleted} 个路径待核对`
-                : l.Running && l.Scanned
-                  ? "已完成本地扫描"
+                : l.Running
+                  ? ""
                   : l.Problem === "offline" ||
                       l.Problem === "dav_locked" ||
                       l.Problem === "retry_later"
@@ -691,6 +727,7 @@ function activities() {
                       ? "后续自动检查已暂停"
                       : "最近成功同步 · " + date(l.LastSuccess),
             ),
+            syncDetail(l),
           ),
           n("span", "", text),
           actions,

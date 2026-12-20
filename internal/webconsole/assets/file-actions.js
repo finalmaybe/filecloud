@@ -108,12 +108,6 @@ export function bindFileActions({api, folder, pinned, refresh, readFolders}) {
     }
     const menu = row.querySelector('.row-actions');
     const summary = menu.querySelector('summary');
-    menu.addEventListener('toggle', () => {
-      if (!menu.open) return;
-      const rect = menu.getBoundingClientRect();
-      const height = menu.querySelector('.action-list').offsetHeight + 12;
-      menu.classList.toggle('above', innerHeight - rect.bottom < height && rect.top > height);
-    });
     for (const button of menu.querySelectorAll('[data-file-action]')) {
       const action = button.dataset.fileAction;
       button.hidden = pinned && action !== 'archive';

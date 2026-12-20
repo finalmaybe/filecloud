@@ -34,7 +34,7 @@ func TestVerifiedLoginDuringPasswordChange(t *testing.T) {
 		result := make(chan error, 1)
 		go func(current User) {
 			<-start
-			result <- s.CreateVerifiedSession(ctx, current, token, "device\x00tag", now, now.Add(time.Hour))
+			result <- s.CreateVerifiedSession(ctx, current, token, "device\x00tag", "CLI", now, now.Add(time.Hour))
 		}(user)
 		close(start)
 		changed := s.ChangePassword(ctx, user, next, now)

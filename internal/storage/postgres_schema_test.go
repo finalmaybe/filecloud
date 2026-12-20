@@ -93,6 +93,7 @@ func TestPostgresSchemaLifecycle(t *testing.T) {
 	}
 	postgresSchemaTestExec(t, db, `SET default_transaction_read_only = off`)
 
+	postgresSchemaTestExec(t, db, `DELETE FROM filecloud.schema_migrations WHERE version=2`)
 	const p2 = `CREATE TABLE filecloud.p2 (id integer)`
 	p3 := `CREATE TABLE filecloud.p3 (id integer); SELECT no_such_column;`
 	migrations := []string{postgresSchemaP1, p2, p3}

@@ -15,10 +15,27 @@ export function bindUploads(api, directory, refresh) {
   const close = document.querySelector('#upload-close');
   const drop = document.querySelector('#upload-drop');
   const batches = [];
-  let running = false, pending = 0, done = 0;
+  const totalBytes = document.querySelector('#upload-total');
+  const totalProgress = document.querySelector('#upload-progress');
+  const retryFailed = document.querySelector('#retry-failed');
+  const cancelWaiting = document.querySelector('#cancel-waiting');
+  const failed = new Map(), waiting = new Set();
+  let running = false, pending = 0, done = 0, bytes = 0, completed = 0;
+  retryFailed.onclick = () => {
+    const files = [];
+    for (const [row, file] of failed) { row.remove(); bytes -= file.size; files.push(file); }
+    failed.clear();
+    enqueue(files);
+  };
+  cancelWaiting.onclick = () => { for (const action of waiting) action.click(); };
 
   choose.onclick = () => picker.click();
-  chooseFolder.onclick = () => folderPicker.click();
+  chooseFolder.onclick = () => {
+    const menu = chooseFolder.closest('details');
+    menu.open = false;
+    menu.querySelector('summary').focus({preventScroll: true});
+    folderPicker.click();
+  };
   folderPicker.onchange = () => {
     try {
       if (!folderPicker.files.length) throw new Error(t('未读取到文件。要保留空文件夹，请将文件夹拖到这里。'));
@@ -41,7 +58,8 @@ export function bindUploads(api, directory, refresh) {
   close.onclick = () => {
     panel.hidden = true;
     list.replaceChildren();
-    done = 0;
+    done = bytes = completed = 0;
+    failed.clear();
     choose.focus({preventScroll: true});
   };
 
@@ -82,10 +100,32 @@ export function bindUploads(api, directory, refresh) {
     list.hidden = !open;
   }
 
+  function showProgress() {
+    totalProgress.hidden = !pending;
+    if (bytes) {
+      totalProgress.max = bytes;
+      totalProgress.value = completed;
+    } else totalProgress.removeAttribute('value');
+    totalBytes.textContent = bytes ? `${formatBytes(completed)} / ${formatBytes(bytes)}` : '';
+  }
+
   function summarize() {
     const total = list.childElementCount;
-    toggle.querySelector('span').textContent = pending ? t('上传中，还剩 %s 项', pending) : t('已上传 %s / %s 项', done, total);
+    let title = t('上传中，还剩 %s 项', pending);
+    if (!pending) {
+      const summary = [t('已上传 %s / %s 项', done, total)];
+      for (const [state, label] of [['failed', '失败 %s 项'], ['cancelled', '已取消 %s 项'], ['skipped', '已跳过 %s 项']]) {
+        const count = list.querySelectorAll(`[data-state="${state}"]`).length;
+        if (count) summary.push(t(label, count));
+      }
+      title = summary.join(' · ');
+    }
+    toggle.querySelector('span').textContent = title;
+    toggle.setAttribute('aria-label', title);
     close.hidden = !!pending;
+    retryFailed.hidden = !failed.size;
+    cancelWaiting.hidden = !waiting.size;
+    showProgress();
   }
 
   function enqueue(files) {
@@ -106,6 +146,9 @@ export function bindUploads(api, directory, refresh) {
     const action = row.querySelector('button');
     const bar = row.querySelector('progress');
     const controller = new AbortController();
+    bytes += file.size;
+    waiting.add(action);
+    let loadedBytes = 0;
     label.textContent = label.title = name;
     row.querySelector('use').setAttribute('href', `#i-${file.isDirectory ? 'folder' : fileIcon(name)}`);
     row.dataset.state = 'pending';
@@ -120,7 +163,11 @@ export function bindUploads(api, directory, refresh) {
 
     function finish(state, text, retry = false) {
       pending--;
-      if (state === 'done') done++;
+      waiting.delete(action);
+      completed -= loadedBytes;
+      if (state === 'cancelled' || state === 'skipped') bytes -= file.size;
+      if (state === 'done') { done++; completed += file.size; }
+      if (state === 'failed' && retry) failed.set(row, file);
       row.dataset.state = state;
       message.textContent = text;
       bar.hidden = true;
@@ -129,7 +176,11 @@ export function bindUploads(api, directory, refresh) {
       if (retry) {
         action.textContent = t('重试');
         action.setAttribute('aria-label', t('重新上传 %s', name));
-        action.onclick = () => { row.remove(); enqueue([file]); };
+        action.onclick = () => {
+          if (failed.delete(row)) bytes -= file.size;
+          row.remove();
+          enqueue([file]);
+        };
       }
       summarize();
     }
@@ -137,6 +188,8 @@ export function bindUploads(api, directory, refresh) {
     async function upload(target, batch) {
       const {signal} = controller;
       if (signal.aborted) return;
+      waiting.delete(action);
+      cancelWaiting.hidden = !waiting.size;
       if (row.offsetTop + row.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = row.offsetTop;
       if (!file.isDirectory && file.size > 2 ** 40) return finish('failed', t('文件超过 1 TiB。'));
       if (target.Type === 'Invalid') return finish('failed', t('文件名或路径无效，请改名后再试。'));
@@ -153,7 +206,10 @@ export function bindUploads(api, directory, refresh) {
           bar.hidden = false;
           const started = performance.now();
           const progress = (loaded, skipped, stage) => {
-            bar.value = loaded / file.size;
+            completed += loaded - loadedBytes;
+            loadedBytes = loaded;
+            showProgress();
+            bar.value = file.size ? loaded / file.size : 1;
             const status = `${Math.floor(bar.value * 100)}% · ${formatBytes(loaded)} / ${formatBytes(file.size)}`;
             if (stage === 'offline') message.textContent = t('网络已断开，联网后自动继续。');
             else if (stage === 'retrying') message.textContent = t('网络中断，正在重试…');
@@ -186,6 +242,7 @@ export function bindUploads(api, directory, refresh) {
         if (result.status === 503 && (await result.json()).Reason === 'DAVLocked') {
           throw new Error(t('文件正在网络盘中编辑，请关闭后重试。'));
         }
+        if (result.status >= 500) throw new Error(t('未能确认上传结果，请先检查文件列表。'));
         if (!result.ok) throw uploadError(result.status);
         const {Name, CommitId} = await result.json();
         if (!Name || !CommitId) throw new Error(t('未能确认上传结果，请先检查文件列表。'));
@@ -199,25 +256,37 @@ export function bindUploads(api, directory, refresh) {
       if (controller.signal.aborted) return;
       const interrupted = error instanceof TypeError || error instanceof SyntaxError || error instanceof DOMException;
       const fallback = action.hidden ? t('未能确认上传结果，请先检查文件列表。') : t('上传失败，请重试。');
-      finish('failed', interrupted ? fallback : error.message, true);
+      const unknown = action.hidden && (interrupted || error.message === t('未能确认上传结果，请先检查文件列表。'));
+      finish('failed', interrupted ? fallback : error.message, !unknown);
     }
-    return {name, upload, fail};
+    return {name, upload, fail, signal: controller.signal, message};
   }
 
-  async function checkNames(names) {
-    const response = await post(`${api}/check`, {Directory: directory, Names: names});
-    if (!response.ok) throw uploadError(response.status);
-    return response.json();
+  async function checkNames(names, tasks = []) {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const response = await post(`${api}/check`, {Directory: directory, Names: names});
+        if (response.ok) return await response.json();
+        if (![429, 502, 503, 504].includes(response.status) || attempt === 3) throw uploadError(response.status);
+      } catch (error) {
+        if (attempt === 3 || !(error instanceof TypeError || error instanceof SyntaxError || error.name === 'TimeoutError')) throw error;
+      }
+      for (const task of tasks) if (!task.signal.aborted) task.message.textContent = t('网络中断，正在重试…');
+      await new Promise(resolve => setTimeout(resolve, 1000 * 2 ** attempt));
+      if (tasks.length && tasks.every(task => task.signal.aborted)) throw new DOMException('Cancelled', 'AbortError');
+    }
   }
 
   async function drain() {
     running = true;
     while (batches.length) {
-      const tasks = batches.shift();
+      const tasks = batches.shift().filter(task => !task.signal.aborted);
+      if (!tasks.length) continue;
       const batch = {multiple: tasks.length > 1};
       let targets;
       try {
-        const result = await checkNames(tasks.map(task => task.name));
+        const result = await checkNames(tasks.map(task => task.name), tasks);
+        for (const task of tasks) if (!task.signal.aborted) task.message.textContent = t('等待上传');
         targets = result.Targets;
         batch.challenge = result.Challenge;
       } catch (error) {
@@ -234,7 +303,6 @@ export function bindUploads(api, directory, refresh) {
   }
 
   return {enable() {
-    choose.hidden = false;
     chooseFolder.hidden = !('webkitdirectory' in folderPicker);
     document.querySelector('.upload-hint').hidden = false;
   }};

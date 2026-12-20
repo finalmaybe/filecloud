@@ -1,6 +1,8 @@
+import {fileIcon} from './file-icon.js';
+
 // Only directory pages are read. All paths and continuations belong to the Head
 // returned by the first root page, even if another device publishes mid-search.
-export function searchPages(read, query, pageBudget = Infinity) {
+export function searchPages(read, query, pageBudget = Infinity, kind = 'file', since = '') {
   const term = query.toLowerCase(), pending = [];
   let dir = ".", offset = 0, commit = "";
   return async active => {
@@ -16,8 +18,10 @@ export function searchPages(read, query, pageBudget = Infinity) {
       for (const e of page.Entries || []) {
         const path = dir === "." ? e.Name : `${dir}/${e.Name}`;
         if (e.Type === "Directory") pending.push(path);
-        else if (e.Type === "File" && e.Name.toLowerCase().includes(term))
-          hits.push({ ...e, Path: path });
+        if (!e.Name.toLowerCase().includes(term) || (since && e.ModifiedAt < since)) continue;
+        if (kind !== 'all' && kind !== e.Type.toLowerCase() &&
+            !(e.Type === 'File' && kind === fileIcon(e.Name))) continue;
+        hits.push({ ...e, Path: path });
       }
       offset = page.NextOffset;
       if (!offset) dir = pending.pop();

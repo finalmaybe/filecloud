@@ -635,6 +635,9 @@ func cachedRemoteBlock(ctx context.Context, options bindOptions, id string) ([]b
 		if status != http.StatusOK {
 			return nil, fmt.Errorf("server returned %s", http.StatusText(status))
 		}
+		if progress := progressFor(ctx); progress != nil {
+			progress.Transferred += int64(len(data))
+		}
 		return data, nil
 	}, func(data []byte) error {
 		if len(data) == 0 || len(data) > object.MaxBlockSize || object.ID(data) != id {
@@ -853,9 +856,15 @@ func materializeCheckoutDirectories(ctx context.Context, db *sql.DB, options bin
 
 func materializeCheckoutFiles(ctx context.Context, db *sql.DB, options bindOptions, paths []checkoutPath,
 	config libraryClientConfig, staged *stagedCheckoutFile) error {
+	var completedSize int64
 	for _, value := range paths {
 		if value.kind != "File" {
 			continue
+		}
+		progress := progressFor(ctx)
+		progress.current(value.path)
+		if progress != nil {
+			progress.Bytes = completedSize
 		}
 		fileOptions := options
 		if options.delta != nil && options.delta.captures[value.path].kind == "File" {
@@ -866,6 +875,12 @@ func materializeCheckoutFiles(ctx context.Context, db *sql.DB, options bindOptio
 				return rollbackChangedFileReplacementOnApplyError(ctx, db, fileOptions, value, config, err)
 			}
 			return err
+		}
+		completedSize += value.size
+		if progress != nil {
+			progress.Completed++
+			progress.Bytes = completedSize
+			progress.emit(progress.Completed == progress.Total)
 		}
 	}
 	for index := len(paths) - 1; index >= 0; index-- {
@@ -1167,6 +1182,8 @@ func stageCheckoutFileAt(ctx context.Context, db *sql.DB, options bindOptions, v
 		return nil, errors.Join(err, temp.Close())
 	}
 	file, _ := object.VerifyFile(fileData, value.id)
+	progress := progressFor(ctx)
+	progress.current(value.path)
 	var written int64
 	var buf []byte
 	for index, blockID := range file.Blocks {
@@ -1192,6 +1209,10 @@ func stageCheckoutFileAt(ctx context.Context, db *sql.DB, options bindOptions, v
 		}
 		count, err := temp.WriteAt(block, written)
 		written += int64(count)
+		if progress != nil {
+			progress.Bytes += int64(count)
+			progress.emit(false)
+		}
 		if err != nil || count != len(block) {
 			return nil, errors.Join(errors.New("write checkout file failed"), err, temp.Close())
 		}

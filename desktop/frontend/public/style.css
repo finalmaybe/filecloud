@@ -1192,6 +1192,11 @@ dialog.wide {
   padding: 5px 8px 5px 14px;
   box-shadow: 0 4px 20px #30220316;
 }
+#notice.success {
+  color: var(--ink);
+  background: var(--paper);
+  border-color: var(--line);
+}
 .detail-host {
   height: 100%;
 }
@@ -1263,6 +1268,48 @@ dialog.wide {
   padding: 10px;
   border-radius: 8px;
 }
+.sync-progress progress {
+  width: min(100%, 360px);
+  height: 8px;
+  accent-color: var(--blue);
+  display: block;
+  margin-block: 6px;
+}
+.sync-progress bdi, .folder-picker, .cloud-target, .dialog-body > [role='status'] { overflow-wrap: anywhere; }
+.sync-progress .sub { font-variant-numeric: tabular-nums; }
+.file-filters, .file-filters label { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.file-filters { flex-basis: 100%; color: var(--sub); margin-top: 6px; }
+.file-filters :is(select, input) { width: auto; color: var(--ink); min-height: 34px; }
+.file-filters input { padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; }
+.file-filters button { color: #0069dc; border-color: transparent; background: transparent; }
+.file-filters button:enabled:hover { background: var(--selected); }
+dialog:has(.cloud-target) button.danger { color: #bc2922; border-color: var(--line); background: var(--paper); }
+dialog:has(.cloud-target) button.danger:hover { background: #fff0ef; }
+.folder-picker { max-height: 42vh; overflow-y: auto; overscroll-behavior: contain; }
+.folder-picker .tools > button.menu-link { flex: 1; min-width: 0; }
+.folder-picker .menu-link { text-align: left; padding: 9px 6px; }
+.folder-picker .menu-link > div { min-width: 0; }
+.folder-picker .menu-link:focus-visible { outline-offset: -3px; }
+.picker-path { padding: 6px; background: var(--canvas); border-radius: 8px; position: sticky; top: 0; }
+.picker-path strong { flex: 1; min-width: 0; }
+.folder-choices > .sub { padding: 16px 6px; text-align: center; }
+.mark-list .tools + .tools { border-top: 1px solid var(--line); }
+.dialog-body > [role='status']:empty { display: none; }
+.cloud-target summary { color: var(--blue); cursor: pointer; }
+.selection-preview { display: grid; gap: 4px; margin-top: 6px; max-height: 16vh; overflow-y: auto; }
+.selection-actions:not(:empty) { position: sticky; top: 0; z-index: 1; padding: 5px 8px; background: var(--selected); border-radius: 8px; }
+.selection-actions strong { margin-right: auto; color: var(--blue); }
+.cloud-select { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--blue); }
+.file-row:has(.cloud-select:checked) { background: var(--selected); }
+.file-row .identity > .icon.favorite-indicator { width: 15px; height: 15px; color: var(--blue); fill: currentColor; }
+.file-row .menu-items .icon { width: 17px; height: 17px; }
+.file-row .menu-items [aria-pressed='true'] .icon { fill: currentColor; }
+.menu-items .menu-group { border-top: 1px solid var(--line); border-radius: 0; }
+.menu-items .menu-link > .icon:first-child { color: currentColor; }
+.menu-items .menu-link.destructive, button.destructive { color: #bc2922; }
+.menu-items .menu-link:focus-visible { outline-offset: -2px; }
+.menu-items .menu-link > .icon + .icon { margin-left: auto; }
+.row-menu summary:focus-visible { outline: 2px solid var(--blue); }
 .row-state progress {
   display: block;
   height: 6px;
@@ -1903,6 +1950,8 @@ dialog.wizard-dialog {
   background: #dbe7f5;
 }
 .menu-items {
+  max-height: min(50vh, 380px);
+  overflow-y: auto;
   position: absolute;
   z-index: 2;
   right: 0;
@@ -1913,6 +1962,9 @@ dialog.wizard-dialog {
   border: 1px solid var(--line);
   border-radius: 9px;
   box-shadow: 0 6px 22px #0002;
+}
+@supports not ((anchor-scope: --row-trigger) and (position-area: bottom span-left)) {
+  .row-menu.above .menu-items { top: auto; bottom: 100%; }
 }
 @supports (anchor-scope: --row-trigger) and (position-area: bottom span-left) {
   .row-menu {
@@ -1931,7 +1983,9 @@ dialog.wizard-dialog {
   }
 }
 .menu-items .menu-link {
-  padding: 7px 9px;
+  padding: 6px 10px;
+  min-width: 162px;
+  text-align: left;
 }
 .menu-items .icon:last-child {
   margin-left: 0;

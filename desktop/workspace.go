@@ -70,7 +70,14 @@ type status struct {
 	}
 	Restore *RestoreImpact
 }
+type SyncProgress struct {
+	Stage, Path                          string
+	Completed, Total                     int
+	Bytes, TotalBytes, Transferred, Rate int64
+}
 type LibraryView struct {
+	Progress                                    SyncProgress
+	RetryAt, ProblemPath                        string
 	ID, Name, Worktree, Phase, Pending, Problem string
 	Paused, Running, Scanned, CanReselect       bool
 	Deleted                                     int64
@@ -113,6 +120,8 @@ type Workspace struct {
 	bound                                     map[string]library
 	states                                    map[string]status
 	problems                                  map[string]string
+	progress                                  SyncProgress
+	problemPaths                              map[string]string
 	due                                       map[string]time.Time
 	delays                                    map[string]time.Duration
 	watches                                   map[string]*bindingWatch
@@ -165,6 +174,8 @@ func (s *Workspace) loadProfile() error {
 	s.states = map[string]status{}
 	s.problems = map[string]string{}
 	s.due = map[string]time.Time{}
+	s.problemPaths = make(map[string]string)
+	s.progress = SyncProgress{}
 	s.delays = map[string]time.Duration{}
 	s.review = nil
 	s.restoreReview = nil
@@ -321,7 +332,14 @@ func (s *Workspace) publish() {
 			if d := s.states[id].Deletion; d != nil {
 				deleted = d.Deleted
 			}
-			v.Libraries = append(v.Libraries, LibraryView{CanReselect: s.bound[id].Phase == "", Scanned: s.running == id && s.scanDone, Deleted: deleted, DeviceId: b.DeviceId, ID: id, Name: name, Worktree: b.Worktree, Phase: b.Phase, Pending: s.states[id].Pending, Problem: s.problems[id], Paused: s.data.Paused[id], Running: s.running == id, LastSuccess: s.data.LastSuccess[id], Conflicts: slices.Clone(s.data.Conflicts[id])})
+			var progress SyncProgress
+			var retryAt string
+			if s.running == id {
+				progress = s.progress
+			} else if s.problems[id] != "" && !s.due[id].IsZero() && s.autoSyncEnabled(id) {
+				retryAt = s.due[id].UTC().Format(time.RFC3339)
+			}
+			v.Libraries = append(v.Libraries, LibraryView{Progress: progress, RetryAt: retryAt, ProblemPath: s.problemPaths[id], CanReselect: s.bound[id].Phase == "", Scanned: s.running == id && s.scanDone, Deleted: deleted, DeviceId: b.DeviceId, ID: id, Name: name, Worktree: b.Worktree, Phase: b.Phase, Pending: s.states[id].Pending, Problem: s.problems[id], Paused: s.data.Paused[id], Running: s.running == id, LastSuccess: s.data.LastSuccess[id], Conflicts: slices.Clone(s.data.Conflicts[id])})
 		}
 		sort.Slice(v.Libraries, func(i, j int) bool {
 			a, b := v.Libraries[i], v.Libraries[j]

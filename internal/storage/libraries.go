@@ -83,7 +83,7 @@ func (s *Store) CreateLibrary(ctx context.Context, library Library, now time.Tim
 
 	existing, err := scanLibrary(tx.QueryRowContext(ctx, `
 		SELECT id, owner_user_id, name, head_commit_id, head_version, created_at, updated_at
-		, trash_days, history_days FROM libraries WHERE owner_user_id = $1 AND id = $2`, library.OwnerUserID, library.ID))
+		, trash_days, history_days FROM libraries WHERE owner_user_id = $1 AND id = $2 AND deleted_until=0`, library.OwnerUserID, library.ID))
 	if err == nil {
 		if existing.Name != display {
 			return Library{}, false, ErrLibraryObjectConflict
@@ -103,7 +103,7 @@ func (s *Store) CreateLibrary(ctx context.Context, library Library, now time.Tim
 func (s *Store) GetLibrary(ctx context.Context, ownerUserID, libraryID string) (Library, error) {
 	return scanLibrary(s.db.QueryRowContext(ctx, `
 		SELECT id, owner_user_id, name, head_commit_id, head_version, created_at, updated_at
-		, trash_days, history_days FROM libraries WHERE owner_user_id = $1 AND id = $2`, ownerUserID, libraryID))
+		, trash_days, history_days FROM libraries WHERE owner_user_id = $1 AND id = $2 AND deleted_until=0`, ownerUserID, libraryID))
 }
 
 // IsCommitPublished reports whether commitID is reachable from a successfully published Head.
@@ -130,6 +130,7 @@ func (s *Store) GetPublishedCommitRole(ctx context.Context, ownerUserID, library
 		  ON published.owner_user_id = roles.owner_user_id
 		 AND published.library_id = roles.library_id
 		 AND published.commit_id = roles.commit_id
+		JOIN libraries l ON l.owner_user_id=roles.owner_user_id AND l.id=roles.library_id AND l.deleted_until=0
 		WHERE roles.owner_user_id = $1 AND roles.library_id = $2 AND roles.commit_id = $3`, ownerUserID, libraryID, commitID).
 		Scan(&role.CommitID, &role.Role, &role.MainlineCommitID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -179,7 +180,7 @@ func (s *Store) PublishHead(ctx context.Context, ownerUserID, libraryID string, 
 	result, err := tx.ExecContext(ctx, `
 		UPDATE libraries
 		SET head_commit_id = $1, head_version = head_version + 1, updated_at = $2
-		WHERE owner_user_id = $3 AND id = $4 AND head_version = $5
+		WHERE owner_user_id = $3 AND id = $4 AND head_version = $5 AND deleted_until=0
 		  AND head_commit_id IS NOT DISTINCT FROM $6`,
 		commitID, formatTime(now), ownerUserID, libraryID, expectedVersion, expectedHead)
 	if err != nil {
@@ -191,6 +192,12 @@ func (s *Store) PublishHead(ctx context.Context, ownerUserID, libraryID string, 
 	}
 	if changed != 1 {
 		return Library{}, ErrHeadConflict
+	}
+	if change.Collection != "" {
+		res, err := tx.ExecContext(ctx, `UPDATE public_links SET remaining=remaining-1 WHERE id=$1 AND owner=$2 AND library=$3 AND kind='Collect' AND remaining>0 AND expires>$4`, change.Collection, ownerUserID, libraryID, now.Unix())
+		if err := requireAffectedRow(res, err, ErrLibraryNotFound); err != nil {
+			return Library{}, err
+		}
 	}
 	if err := change.DAV.apply(ctx, tx, ownerUserID, libraryID, now); err != nil {
 		return Library{}, err
@@ -242,7 +249,15 @@ func (s *Store) PublishHead(ctx context.Context, ownerUserID, libraryID string, 
 		return Library{}, errors.New("candidate published commit role is missing")
 	}
 	for _, t := range change.Removed {
+		if t.Kind != "Version" {
+			change.Unlinked = append(change.Unlinked, t.Path)
+		}
 		if err := insertTrash(ctx, tx, ownerUserID, libraryID, t, now); err != nil {
+			return Library{}, err
+		}
+	}
+	if len(change.Unlinked) > 0 {
+		if err := removePathLinks(ctx, tx, ownerUserID, libraryID, change.Unlinked); err != nil {
 			return Library{}, err
 		}
 	}
@@ -275,7 +290,7 @@ func (s *Store) ListLibraries(ctx context.Context, ownerUserID string, cursorTim
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, owner_user_id, name, head_commit_id, head_version, created_at, updated_at
 		, trash_days, history_days FROM libraries
-		WHERE owner_user_id = $1 AND ($2 = '' OR created_at > $2 OR (created_at = $2 AND id > $3))
+		WHERE owner_user_id = $1 AND deleted_until=0 AND ($2 = '' OR created_at > $2 OR (created_at = $2 AND id > $3))
 		ORDER BY created_at, id
 		LIMIT $4`, ownerUserID, cursor, cursorID, limit)
 	if err != nil {

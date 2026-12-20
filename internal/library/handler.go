@@ -172,6 +172,8 @@ func NewHandler(store *storage.Store, logger *log.Logger, config Config) (*Catal
 		"DELETE /v1/libraries/{LibraryId}/file-history/{CommitId}": catalog.deleteFileVersion,
 		"GET /v1/libraries/{LibraryId}/files":                      catalog.listFiles,
 		"POST /v1/libraries/{LibraryId}/file-actions":              catalog.changeFiles,
+		"GET /v1/libraries/{LibraryId}/marks":                      catalog.fileMarks,
+		"POST /v1/libraries/{LibraryId}/marks":                     catalog.fileMarks,
 		"POST /v1/libraries/{LibraryId}/archive":                   catalog.downloadArchive,
 		"POST /v1/libraries/{LibraryId}/uploads/folders":           catalog.publishFolder,
 		"POST /v1/libraries/{LibraryId}/uploads/check":             catalog.checkUploadNames,
@@ -235,7 +237,7 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 		h.invalid(w)
 		return
 	}
-	name, err = validateName(name)
+	name, err = ValidateName(name)
 	if err != nil {
 		h.invalid(w)
 		return
@@ -875,7 +877,7 @@ func validJSONSurrogates(raw []byte) bool {
 	return true
 }
 
-func validateName(name string) (string, error) {
+func ValidateName(name string) (string, error) {
 	if !utf8.ValidString(name) {
 		return "", errors.New("name is not valid utf-8")
 	}

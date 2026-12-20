@@ -144,7 +144,7 @@ func (s *Store) ResetTOTP(ctx context.Context, username string, now time.Time) e
 }
 
 // CreateVerifiedTOTPSession consumes the step and persists the session in the same transaction.
-func (s *Store) CreateVerifiedTOTPSession(ctx context.Context, verified User, secret []byte, step int64, tokenHash [sha256.Size]byte, device string, now, expires time.Time) error {
+func (s *Store) CreateVerifiedTOTPSession(ctx context.Context, verified User, secret []byte, step int64, tokenHash [sha256.Size]byte, device, client string, now, expires time.Time) error {
 	tx, err := beginMetadataWrite(ctx, s.db)
 	if err != nil {
 		return err
@@ -156,8 +156,8 @@ func (s *Store) CreateVerifiedTOTPSession(ctx context.Context, verified User, se
 	if err := requireAffectedRow(res, err, ErrTOTPState); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO access_tokens(user_id, token_hash, device_name, created_at, expires_at)
-		VALUES ($1, $2, $3, $4, $5)`, verified.ID, tokenHash[:], s.metadataName(device), formatTime(now), formatTime(expires)); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO access_tokens(user_id, token_hash, device_name, created_at, expires_at, client_type, last_seen)
+		VALUES ($1, $2, $3, $4, $5, $6, $4)`, verified.ID, tokenHash[:], s.metadataName(device), formatTime(now), formatTime(expires), client); err != nil {
 		return err
 	}
 	return tx.Commit()

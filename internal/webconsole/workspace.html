@@ -1,0 +1,141 @@
+{{define "share-path"}}{{if eq . "."}}{{t "资料库根目录"}}{{else}}{{.}}{{end}}{{end}}
+
+{{define "workspace-tools"}}
+<section class="workspace-tools" data-list-dialogs>
+  <header class="list-toolbar"><h1>{{.Title}}</h1>{{if eq .View "devices"}}<a class="tool-link" href="/libraries">{{t "我的资料库"}}</a>{{end}}</header>
+  {{if .Message}}<p role="alert">{{.Message}}</p>{{end}}
+  {{if eq .View "devices"}}
+    <div class="workspace-list">
+      {{range .Data}}
+      <div class="workspace-item">
+        {{template "icon" "monitor"}}
+        <div class="workspace-info"><strong>{{.Device}}</strong>{{if and .Client (ne .Client .Device)}} · {{.Client}}{{end}}
+          <p>{{t "最近活动"}} <time datetime="{{.Seen}}">{{.Seen}}</time></p>
+          <p>{{t "登录时间"}} <time datetime="{{.Created}}">{{.Created}}</time></p>
+        </div>
+        {{if .Current}}<span class="state">{{t "当前会话"}}</span>{{else}}
+        <button type="button" commandfor="logout-{{.ID}}" command="show-modal" aria-haspopup="dialog">{{t "注销此会话"}}</button>
+        <dialog class="panel library-dialog" id="logout-{{.ID}}" aria-label="{{t "注销此会话"}}">
+          <h2>{{tf "注销「%s」的会话？" .Device}}</h2>
+          <p>{{t "该设备需要重新登录。本地文件会保留。"}}</p>
+          <form class="dialog-actions" method="post"><input type="hidden" name="session" value="{{.ID}}">
+            <button type="button" commandfor="logout-{{.ID}}" command="close" autofocus>{{t "取消"}}</button><button class="destructive">{{t "注销此会话"}}</button>
+          </form>
+        </dialog>{{end}}
+      </div>
+      {{end}}
+    </div>
+    <p class="workspace-note">{{t "最近活动约每五分钟更新一次。注销不会删除设备上的文件。"}}</p>
+    {{if gt (len .Data) 1}}
+    <button type="button" class="destructive" commandfor="logout-others" command="show-modal" aria-haspopup="dialog">{{t "注销其他所有会话"}}</button>
+    <dialog class="panel library-dialog" id="logout-others" aria-labelledby="logout-title">
+      <h2 id="logout-title">{{t "注销其他所有会话？"}}</h2>
+      <p>{{t "当前会话会保留。其他设备需要重新登录才能继续同步，本地文件会保留。"}}</p>
+      <form class="dialog-actions" method="post"><input type="hidden" name="session" value="others">
+        <button type="button" commandfor="logout-others" command="close" autofocus>{{t "取消"}}</button><button class="destructive">{{t "注销其他所有会话"}}</button>
+      </form>
+    </dialog>{{end}}
+  {{else if eq .View "deleted-libraries"}}
+    <div class="workspace-list">
+      {{range .Data}}<div class="workspace-item">
+        {{template "icon" "folder"}}<div class="workspace-info"><strong>{{.Name}}</strong>
+          <p>{{t "可恢复至"}} <time datetime="{{.Until.Format "2006-01-02T15:04:05Z"}}">{{.Until}}</time></p></div>
+        <form method="post" action="/deleted-libraries/{{.ID}}/restore"><button>{{t "恢复资料库"}}</button></form>
+      </div>{{else}}<div class="empty">{{template "icon" "trash"}}<h2>{{t "没有可恢复的资料库。"}}</h2></div>{{end}}
+    </div>
+  {{else if eq .View "link-form"}}
+    {{with .Data}}<h2>{{if eq .Kind "Collect"}}{{t "收集文件"}}{{else}}{{t "只读分享"}}{{end}} · <bdi>{{template "share-path" .Path}}</bdi></h2>
+    {{if .URL}}
+      <p>{{t "可随时在「我的分享」查看链接、修改到期时间或撤销分享。"}}</p>
+      <div class="workspace-item"><code id="public-url">{{.URL}}</code><button type="button" data-copy="public-url">{{t "复制链接"}}</button></div>
+      <a class="tool-link" href="/links">{{t "我的分享"}}</a>
+    {{else}}
+      {{if eq .Kind "Collect"}}<p>{{t "访客只能上传，无法查看目录。每个链接限 100 份文件，每份不超过 32 MiB，重名自动编号。"}}</p>
+      {{else}}<p>{{t "访客只能下载创建链接时的版本。路径删除、版本过期或撤销后不可下载。"}}</p>{{end}}
+      <form class="fields" method="post">{{template "link-fields"}}
+        <div class="dialog-actions"><button class="action">{{t "创建链接"}}</button></div></form>
+    {{end}}
+    <a class="tool-link" href="/libraries/{{.Library}}">{{t "返回文件列表"}}</a>{{end}}
+  {{else if eq .View "links"}}
+    <div class="workspace-list share-list">
+      {{range .Data}}
+      <div class="workspace-item" id="link-{{.ID}}">
+        {{if eq .Kind "Collect"}}{{template "icon" "upload"}}{{else if eq .Kind "Directory"}}{{template "icon" "folder"}}{{else}}{{template "icon" "file"}}{{end}}
+        <div class="workspace-info">
+          <button type="button" class="share-name" commandfor="view-{{.ID}}" command="show-modal" aria-haspopup="dialog" title="{{t "查看链接"}}"><bdi>{{template "share-path" .Path}}</bdi></button>
+          <p><a href="/libraries/{{.Library}}">{{.LibraryName}}</a> · {{if eq .Kind "Collect"}}{{t "收集文件"}} · {{tf "剩余 %d 份" .Remaining}}{{else}}{{t "只读分享"}}{{end}}</p>
+          <p><span class="expired" {{if not .Expired}}hidden{{end}}>{{t "已失效"}} · </span>{{t "到期时间"}} <time datetime="{{unixTime .Expires}}">{{unixTime .Expires}}</time></p>
+        </div>
+        <div class="share-actions">
+          <button type="button" data-copy="url-{{.ID}}" aria-label="{{t "复制链接"}}" title="{{t "复制链接"}}">{{template "icon" "copy"}}</button>
+          <span role="status" class="workspace-feedback"></span>
+          <details class="row-actions" name="row-actions">{{if eq .Path "."}}{{template "row-actions-toggle" .LibraryName}}{{else}}{{template "row-actions-toggle" .Path}}{{end}}
+            <div class="action-list">
+              <button type="button" commandfor="view-{{.ID}}" command="show-modal" aria-haspopup="dialog">{{template "icon" "share"}}{{t "查看链接"}}</button>
+              <button type="button" commandfor="expiry-{{.ID}}" command="show-modal" aria-haspopup="dialog" {{if not .Remaining}}disabled{{end}}>{{template "icon" "history"}}{{t "设置到期时间"}}</button>
+              <button type="button" class="destructive" commandfor="revoke-{{.ID}}" command="show-modal" aria-haspopup="dialog">{{template "icon" "close"}}{{t "撤销链接"}}</button>
+            </div>
+          </details>
+        </div>
+      </div>
+      <dialog class="panel library-dialog" id="revoke-{{.ID}}" aria-labelledby="revoke-title-{{.ID}}">
+        <h2 id="revoke-title-{{.ID}}">{{t "撤销此链接？"}}</h2>
+        <p><bdi>{{.LibraryName}} / {{template "share-path" .Path}}</bdi></p>
+        <p>{{t "所有已发出的地址会立即失效。要重新分享，需要创建新链接。"}}</p>
+        <form class="dialog-actions" method="post" action="/links/{{.ID}}/revoke">
+          <button type="button" commandfor="revoke-{{.ID}}" command="close" autofocus>{{t "取消"}}</button><button class="destructive">{{t "撤销链接"}}</button>
+        </form>
+      </dialog>
+      <dialog class="panel library-dialog" id="view-{{.ID}}" aria-labelledby="view-title-{{.ID}}">
+        <h2 id="view-title-{{.ID}}">{{t "查看链接"}}</h2>
+        <p><bdi>{{.LibraryName}} / {{template "share-path" .Path}}</bdi></p>
+        <a class="share-url" id="url-{{.ID}}" href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.URL}}</a>
+        <div class="dialog-actions">
+          <small role="status" data-copy-status></small>
+          <button type="button" commandfor="view-{{.ID}}" command="close">{{t "关闭"}}</button>
+          <button type="button" class="action" data-copy="url-{{.ID}}" aria-label="{{t "复制链接"}}" title="{{t "复制链接"}}" autofocus>{{template "icon" "copy"}}</button>
+        </div>
+      </dialog>
+      <dialog class="panel library-dialog" id="expiry-{{.ID}}" aria-labelledby="expiry-title-{{.ID}}">
+        <h2 id="expiry-title-{{.ID}}">{{t "设置到期时间"}}</h2>
+        <p><bdi>{{.LibraryName}} / {{template "share-path" .Path}}</bdi></p>
+        <form class="fields link-expiry" method="post" action="/links/{{.ID}}/expiry" data-row="link-{{.ID}}">
+          <label>{{t "到期时间（本地时间）"}}<input type="datetime-local" data-expires="{{.Expires}}" required autofocus></label>
+          <input type="hidden" name="expires">
+          <p>{{t "请选择未来 365 天内的到期时间。"}}</p>
+          <p role="alert" hidden></p>
+          <div class="dialog-actions"><button type="button" commandfor="expiry-{{.ID}}" command="close">{{t "取消"}}</button><button class="action">{{t "保存"}}</button></div>
+        </form>
+      </dialog>
+      {{else}}<div class="empty">{{template "icon" "share"}}<h2>{{t "还没有分享链接"}}</h2><p>{{t "从文件或目录的更多操作创建分享链接。"}}</p></div>{{end}}
+    </div>
+  {{else if eq .View "marks"}}
+    <div class="workspace-list">
+      {{range .Data}}<div class="workspace-item">
+        {{if .Favorite}}{{template "icon" "star"}}{{else}}{{template "icon" "history"}}{{end}}
+        <a class="workspace-info" href="{{.URL}}"><strong><bdi>{{pathBase .Path}}</bdi></strong>
+          <p>{{.Name}}{{if ne (pathDir .Path) "."}} / <bdi>{{pathDir .Path}}</bdi>{{end}}</p></a>
+        {{if eq $.Title (t "最近访问")}}<time class="workspace-note" datetime="{{visitTime .Visited}}">{{visitTime .Visited}}</time>{{end}}
+        {{if .Favorite}}<form method="post" action="/favorites/remove"><input type="hidden" name="lib" value="{{.Library}}"><input type="hidden" name="path" value="{{.Path}}"><button>{{t "取消收藏"}}</button></form>{{end}}
+      </div>{{else}}<div class="empty">{{if eq $.Title (t "收藏")}}{{template "icon" "star"}}<h2>{{t "还没有收藏"}}</h2>{{else}}{{template "icon" "history"}}<h2>{{t "还没有最近访问的项目"}}</h2>{{end}}</div>{{end}}
+    </div>
+  {{end}}
+</section>
+{{end}}
+
+{{define "link-fields"}}
+  <label>{{t "有效期（天）"}}<input type="number" name="days" required min="1" max="365" value="7"></label>
+  <label>{{t "访问密码（可选）"}}<input type="password" name="password" minlength="6" maxlength="128" autocomplete="new-password"></label>
+{{end}}
+
+{{define "public-link"}}
+<section class="panel login"><p class="brand">{{template "icon" "folder"}}Filecloud</p>
+<h1>{{if .Data.Collect}}{{t "提交文件"}}{{else}}{{t "下载分享"}}{{end}}</h1>
+{{if .Message}}<p role="alert">{{.Message}}</p>{{end}}
+{{if .Data.Done}}<p role="status">{{t "文件已提交。"}}</p>{{else}}
+<form class="fields" method="post" {{if not .Data.Collect}}data-download{{end}} {{if .Data.Collect}}enctype="multipart/form-data"{{end}}>
+ {{if .Data.Locked}}<label>{{t "访问密码"}}<input name="password" type="password" required autocomplete="off"></label>{{end}}
+ {{if .Data.Collect}}<label>{{t "选择文件（最大 32 MiB）"}}<input type="file" name="file" required></label>{{else}}<strong><bdi>{{.Data.Name}}</bdi></strong>{{end}}
+ <button class="action">{{if .Data.Collect}}{{t "提交文件"}}{{else}}{{t "下载"}}{{end}}</button>
+</form>{{end}}</section>
+{{end}}

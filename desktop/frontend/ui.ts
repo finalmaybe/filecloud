@@ -48,6 +48,11 @@ const paths = {
   play: "M12 2a10 10 0 1 1 0 20 10 10 0 1 1 0-20ZM10 8l6 4-6 4Z",
   search: "M10 3a7 7 0 1 1 0 14 7 7 0 1 1 0-14Zm5 12 6 6",
   plus: "M12 4v16M4 12h16",
+  star: "M12 2.5l3 6.1 6.8 1-4.9 4.7 1.2 6.7-6.1-3.2L5.9 21l1.2-6.7-4.9-4.7 6.8-1Z",
+  share: "M12 15V2m-5 5 5-5 5 5M6 10H3v11h18V10h-3",
+  rename: "M4 16 16 4a2.8 2.8 0 0 1 4 4L8 20l-5 1Zm10-10 4 4M13 21h8",
+  move: "M4 12h16m-6-6 6 6-6 6M4 4v16",
+  upload: "M12 16V3m-5 5 5-5 5 5M3 16v5h18v-5",
   minusLine: "M4 12h16",
   chevron: "m9 5 7 7-7 7",
   back: "m12 5-7 7 7 7M5 12h15",
@@ -231,6 +236,8 @@ const labels: Record<string, string> = {
   status_unavailable: "本机状态不可读，请检查工作目录。",
   worktree_overlap: "这个文件夹与另一个同步目录重叠。请选择互不包含的文件夹；已有重叠绑定请先解除其中一个。",
   directory_missing: "云端目录或快照已不存在，请重新打开文件列表。",
+  disk_full: "本机磁盘空间不足，请释放空间后重试。",
+  library_unavailable: "资料库已删除或不可用，自动同步已停止。本地文件保留，恢复资料库后可立即同步。",
   sync_base_unavailable: "云端历史缺少之前的同步版本，自动同步已停止。请保留本地文件，核对服务器备份后再重试。",
   worktree_replaced: "此路径已换成另一个文件夹，自动同步已停止。",
   worktree_missing: "找不到原来的同步文件夹，自动同步已停止。",
@@ -252,8 +259,12 @@ export function attention(l: LibraryView) {
       l.Conflicts?.length,
   );
 }
+const syncStages: Record<string, string> = {
+  scan: "扫描本地文件", compare: "比对云端版本", upload: "正在上传", publish: "保存云端版本",
+  download: "正在接收", write: "写入本地文件", verify: "正在校验", cleanup: "正在清理",
+};
 export function state(l: LibraryView): [Icon, string, string] {
-  if (l.Running) return ["sync", "正在同步…", "blue spinning"];
+  if (l.Running) return ["sync", syncStages[l.Progress.Stage] || "正在同步…", "blue spinning"];
   if (lostWorktree(l)) return ["issue", describe(l.Problem), "orange"];
   if (l.Pending.endsWith("-confirmation") || l.Problem)
     return [
@@ -277,8 +288,9 @@ export function status(l: LibraryView) {
 let noticeTimer: number | undefined;
 // Reset on close because browsers can keep a stale :hover after hiding.
 let noticeHovered = false;
-export function tell(msg: string) {
+export function tell(msg: string, kind: 'notice' | 'success' = 'notice') {
   const e = document.getElementById("notice")!;
+  e.classList.toggle('success', kind === 'success');
   const pause = () => window.clearTimeout(noticeTimer);
   const resume = () => {
     pause();
@@ -388,26 +400,40 @@ export function menu(label: string, items: HTMLElement[], caption = "···") {
   const choices = box("menu-items", ...items);
   el.append(trigger, choices);
   el.ontoggle = () => {
-    if (el.open)
-      document
-        .querySelectorAll<HTMLDetailsElement>(".row-menu[open]")
-        .forEach((other) => {
-          if (other !== el) other.open = false;
-        });
+    if (!el.open) return;
+    for (const other of document.querySelectorAll<HTMLDetailsElement>('.row-menu[open]')) {
+      if (other !== el) other.open = false;
+    }
+    const {top, bottom} = trigger.getBoundingClientRect();
+    const below = window.innerHeight - bottom;
+    choices.style.maxHeight = `${Math.max(top, below) - 12}px`;
+    el.classList.toggle('above', top > below && choices.offsetHeight + 12 > below);
+    choices.scrollTop = 0;
   };
   el.onkeydown = (e) => {
+    if (!el.open) return;
     if (e.key === "Escape") {
       e.stopPropagation();
       el.open = false;
       trigger.focus();
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      const buttons = items.filter(item => !item.hidden && !item.matches(':disabled'));
+      if (!buttons.length) return;
+      e.preventDefault();
+      const index = buttons.indexOf(document.activeElement as HTMLElement);
+      const next = e.key === "ArrowDown" ? index + 1 : Math.max(0, index) - 1;
+      buttons[(next + buttons.length) % buttons.length].focus();
     }
   };
   el.addEventListener("focusout", (e) => {
     if (!el.contains(e.relatedTarget as Node)) el.open = false;
   });
-  choices.onclick = () => {
+  // Move focus before an action opens a dialog so Esc restores the menu trigger.
+  choices.addEventListener("click", event => {
+    if (!(event.target as Element).closest('button')) return;
     el.open = false;
-  };
+    trigger.focus({ preventScroll: true });
+  }, true);
   return el;
 }
 export function field(label: string, type = "text", value = "") {
@@ -447,6 +473,7 @@ export function dialog(
     onAccept?: () => Promise<void>;
     layout?: "wide" | "review-sheet" | "deletion-review";
     symbol?: Icon;
+    edit?: { input: HTMLInputElement; selectionEnd: number };
     frame?: (actions: HTMLButtonElement[]) => HTMLElement;
     cancel?: string;
   } = {},
@@ -500,7 +527,14 @@ export function dialog(
     };
     document.body.append(d);
     d.showModal();
-    no.focus();
+    if (opts.edit && !opts.danger) {
+      const {input, selectionEnd} = opts.edit;
+      input.focus();
+      input.setSelectionRange(0, selectionEnd);
+      input.onkeydown = event => {
+        if (event.key === 'Enter' && !event.isComposing) yes.click();
+      };
+    } else no.focus();
   });
 }
 export function filterRows(container: HTMLElement, term: string) {

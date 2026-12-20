@@ -286,9 +286,11 @@ func (s *Workspace) syncOne(id, prefix string) error {
 	}
 	s.running = id
 	s.scanDone = false
+	s.progress = SyncProgress{}
+	delete(s.problemPaths, id)
 	s.publish()
-	defer func() { s.running = ""; s.publish() }()
-	args := []string{"library", "sync", "--output=jsonl", "--conflict-paths", "--file-changes", "--client-dir", s.clientDir(), "--worktree", b.Worktree}
+	defer func() { s.running = ""; s.progress = SyncProgress{}; s.publish() }()
+	args := []string{"library", "sync", "--output=jsonl", "--progress", "--conflict-paths", "--file-changes", "--client-dir", s.clientDir(), "--worktree", b.Worktree}
 	if prefix != "" {
 		args = append(args, "--confirm-delete", prefix)
 	}
@@ -314,7 +316,10 @@ func (s *Workspace) syncOne(id, prefix string) error {
 	if runErr == nil {
 		dec := json.NewDecoder(stdout)
 		for {
-			var msg struct{ Type, Outcome, Code, Source, Target, Direction, Change, Path string }
+			var msg struct {
+				Type, Outcome, Code, Source, Target, Direction, Change string
+				SyncProgress
+			}
 			err := dec.Decode(&msg)
 			if err == io.EOF {
 				break
@@ -335,6 +340,9 @@ func (s *Workspace) syncOne(id, prefix string) error {
 				if len(files) < maxDesktopActivity && validFileActivity(msg.Direction, msg.Change, msg.Path) {
 					files = append(files, Activity{LibraryID: id, Kind: msg.Type, Path: msg.Path, Direction: msg.Direction, Change: msg.Change})
 				}
+			case "progress":
+				s.progress = msg.SyncProgress
+				s.publish()
 			case "scan_completed":
 				scanned = true
 				s.scanDone = true
@@ -364,6 +372,12 @@ func (s *Workspace) syncOne(id, prefix string) error {
 	stamp := now.UTC().Format(time.RFC3339Nano)
 	old := s.problems[id]
 	s.problems[id] = code
+	if code != "" && code != "head_advanced" && s.progress.Path != "" {
+		if s.problemPaths == nil {
+			s.problemPaths = make(map[string]string)
+		}
+		s.problemPaths[id] = s.progress.Path
+	}
 	delay := fallbackSyncInterval
 	switch code {
 	case "":

@@ -142,6 +142,9 @@ func (s *Workspace) doCatalogRequest(ctx context.Context, client *http.Client, i
 		}
 		return nil, errors.New("找不到所选资料库、路径或版本，请刷新资料库后重试。")
 	case 409:
+		if endpoint == "file-actions" {
+			return nil, errors.New("名称已被占用，请改名或选择保留两个。")
+		}
 		if endpoint == "trash/restore" {
 			return nil, errors.New("恢复位置有同名项目，本次未恢复。请单独恢复冲突项并修改名称。")
 		}
@@ -149,6 +152,9 @@ func (s *Workspace) doCatalogRequest(ctx context.Context, client *http.Client, i
 	case 410:
 		return nil, errors.New("此快照已到期。")
 	case 412:
+		if endpoint == "file-actions" {
+			return nil, errors.New("云端目录已更新，请刷新后重新操作。")
+		}
 		return nil, commandError("stale_candidate")
 	case 429, 503:
 		return nil, commandError("retry_later")
@@ -191,6 +197,61 @@ func (s *Workspace) Files(id, commit, dir string, offset int, order string) (Dir
 	var v struct{ Directory Directory }
 	err := s.catalogJSON(id, "files", q, nil, &v)
 	return v.Directory, err
+}
+
+type FileAction struct {
+	CommitId, Directory, Action, Name, Destination string
+	Names                                          []string
+	KeepBoth                                       bool
+}
+
+func (s *Workspace) ChangeFiles(id string, change FileAction) error {
+	return s.catalogJSON(id, "file-actions", nil, change, nil)
+}
+func (s *Workspace) DestinationFolders(id, commit, dir string, offset int) (Directory, error) {
+	var v struct{ Directory Directory }
+	err := s.catalogJSON(id, "files", url.Values{"Path": {dir}, "CommitId": {commit}, "FoldersOnly": {"1"}, "Offset": {strconv.Itoa(offset)}}, nil, &v)
+	return v.Directory, err
+}
+
+type FileMark struct {
+	Path     string
+	Favorite bool
+	Visited  int64
+}
+
+func (s *Workspace) FileMarks(id string) ([]FileMark, error) {
+	var v struct{ Marks []FileMark }
+	err := s.catalogJSON(id, "marks", nil, nil, &v)
+	return v.Marks, err
+}
+func (s *Workspace) MarkFile(id, file, action string) error {
+	q := struct {
+		Path     string
+		Favorite *bool `json:",omitempty"`
+	}{Path: file}
+	if action != "visit" {
+		value := action == "favorite"
+		q.Favorite = &value
+	}
+	return s.catalogJSON(id, "marks", nil, q, nil)
+}
+func (s *Workspace) OpenLinkForm(id, commit, file string, collect bool) error {
+	p := s.readSnapshot()
+	if _, ok := p.known[id]; !ok || p.token == "" {
+		return errSession
+	}
+	u, err := url.Parse(p.view.Server)
+	if err != nil {
+		return errSession
+	}
+	u = u.JoinPath("libraries", id, "link")
+	q := url.Values{"path": {file}, "commit": {commit}}
+	if collect {
+		q.Set("collect", "1")
+	}
+	u.RawQuery = q.Encode()
+	return s.openWeb(u.String())
 }
 func (s *Workspace) DirectorySize(id, commit, dir string) (string, error) {
 	var v struct{ Size string }

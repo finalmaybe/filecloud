@@ -218,8 +218,12 @@ func (session *scanSession) scanDirectory(directory *os.File, relative string) (
 	// carry their own verified states without a second map of every path.
 	session.directories[relative] = scannedDirectory{state: before, entries: second}
 	values := make([]scanEntry, 0, len(second))
+	progress := progressFor(session.ctx)
 	for i, entry := range second {
 		childPath := joinScanPath(relative, entry.name)
+		if progress != nil && (progress.Stage == "scan" || progress.Stage == "verify") {
+			progress.current(childPath)
+		}
 		if err := session.runFault("before-open", childPath, 1); err != nil {
 			return "", fmt.Errorf("open worktree path %q: %w", childPath, err)
 		}
@@ -250,6 +254,9 @@ func (session *scanSession) scanDirectory(directory *os.File, relative string) (
 		size := int64(0)
 		if entry.kind == "File" {
 			size = stable.size
+			if progress != nil && (progress.Stage == "scan" || progress.Stage == "verify") {
+				progress.Completed++
+			}
 		}
 		session.snapshot.paths = append(session.snapshot.paths, checkoutPath{path: childPath, kind: entry.kind, id: id,
 			mtime: modified, size: size, device: stable.device, inode: stable.inode})

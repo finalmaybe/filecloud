@@ -122,6 +122,7 @@ func syncLibrary(ctx context.Context, session *_lockedBoundWorktreeSession, opti
 		return _errNoProtectedDeletion
 	}
 
+	progressFor(ctx).begin("scan", 0, 0)
 	snapshot, err := scanSyncSnapshot(ctx, options, binding.SyncBaseRoot)
 	if err != nil {
 		return fmt.Errorf("scan worktree: %w", err)
@@ -131,6 +132,7 @@ func syncLibrary(ctx context.Context, session *_lockedBoundWorktreeSession, opti
 			return err
 		}
 	}
+	progressFor(ctx).begin("compare", 0, 0)
 	head, err := getRemoteHead(ctx, options.base, binding.LibraryID, options.token)
 	if err != nil {
 		return err
@@ -448,6 +450,7 @@ func continueSyncCheckout(ctx context.Context, db *sql.DB, options bindOptions, 
 				check.scanConfig.verifiedFiles.invalidate(slices.Collect(maps.Keys(plan.captures)))
 			}
 		}
+		progressFor(ctx).begin("verify", 0, 0)
 		verified, err := scanSyncSnapshot(ctx, check, binding.SyncBaseRoot)
 		if err != nil || verified.root != binding.SyncBaseRoot {
 			if cleanupErr := clearUnstartedCheckout(ctx, db, binding.Worktree); cleanupErr != nil {
@@ -508,6 +511,7 @@ func continueSyncCheckout(ctx context.Context, db *sql.DB, options bindOptions, 
 			return err
 		}
 	}
+	progressFor(ctx).files("write", materializePaths)
 	var staged *stagedCheckoutFile
 	if options.syncFileReplacement != "" {
 		if err := validateFileReplacementIntents(ctx, db, options, materializePaths, len(promotions)); err != nil {
@@ -549,6 +553,7 @@ func continueSyncCheckout(ctx context.Context, db *sql.DB, options bindOptions, 
 	if err := materializeCheckoutFiles(ctx, db, options, materializePaths, config, staged); err != nil {
 		return err
 	}
+	progressFor(ctx).begin("verify", 0, 0)
 	var installed checkoutIdentities
 	if incremental {
 		installed, err = installedCheckoutIdentities(ctx, db, binding.Worktree, materializePaths)
@@ -728,6 +733,8 @@ func downloadMaterializedFiles(ctx context.Context, options bindOptions, paths [
 	if len(options.prefetchFiles) == 0 {
 		return nil
 	}
+	progress := progressFor(ctx)
+	progress.files("download", paths)
 	options.prefetchBlocks = stable.blocks
 	for _, obj := range stable.objects {
 		if _, needed := options.prefetchFiles[obj.id]; needed && obj.kind == "files" {
@@ -735,20 +742,36 @@ func downloadMaterializedFiles(ctx context.Context, options bindOptions, paths [
 		}
 	}
 	for _, p := range paths {
-		if _, needed := options.prefetchFiles[p.id]; !needed || p.kind != "File" {
+		if p.kind != "File" {
 			continue
 		}
+		if _, needed := options.prefetchFiles[p.id]; !needed {
+			if progress != nil {
+				progress.Completed++
+				progress.Bytes += p.size
+				progress.emit(false)
+			}
+			continue
+		}
+		progress.current(p.path)
 		file, err := downloadCheckoutFile(ctx, options, p.id, false)
 		if err != nil {
 			return fmt.Errorf("download checkout file %q: %w", p.path, err)
 		}
 		for i, id := range file.Blocks {
-			if options.sharesBlock(i, id) {
-				continue
+			if !options.sharesBlock(i, id) {
+				if _, err := cachedRemoteBlock(ctx, options, id); err != nil {
+					return fmt.Errorf("download checkout file %q: %w", p.path, err)
+				}
 			}
-			if _, err := cachedRemoteBlock(ctx, options, id); err != nil {
-				return fmt.Errorf("download checkout file %q: %w", p.path, err)
+			if progress != nil {
+				progress.Bytes += min(file.Size-int64(i)*object.MaxBlockSize, object.MaxBlockSize)
+				progress.emit(false)
 			}
+		}
+		if progress != nil {
+			progress.Completed++
+			progress.emit(progress.Completed == progress.Total)
 		}
 		delete(options.prefetchFiles, p.id)
 	}

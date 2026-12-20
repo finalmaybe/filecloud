@@ -93,6 +93,8 @@ const metadataTransferFixture = `
 		('dav-revoked', 'é-owner', 'shared-lib', '', X'', 1, 2, 1);
 	INSERT INTO dav_locks (token, credential, path, deep, expires) VALUES ('dav-lock', 'dav-current', '/目录', 1, 5000000014);
 	UPDATE server_settings SET webdav_enabled=1, history_global_capacity=59, history_user_capacity=19 WHERE id=1;
+	INSERT INTO file_marks VALUES ('z-owner','shared-lib','notes',1,5000000000);
+	INSERT INTO public_links VALUES ('key','z-owner','shared-lib','notes','head','File','',5000000001,1);
 `
 
 func TestPostgresMetadataTransferRows(t *testing.T) {
@@ -103,7 +105,7 @@ func TestPostgresMetadataTransferRows(t *testing.T) {
 	want := []transferTableCount{
 		{"users", 2}, {"access_tokens", 2}, {"libraries", 2}, {"published_commits", 3}, {"upload_charges", 300},
 		{"published_commit_roles", 3}, {"deleted_file_versions", 2}, {"retention_defaults", 1}, {"trash_entries", 1},
-		{"trash_versions", 2}, {"dav_credentials", 2}, {"dav_locks", 1}, {"server_settings", 1},
+		{"trash_versions", 2}, {"dav_credentials", 2}, {"dav_locks", 1}, {"server_settings", 1}, {"public_links", 1}, {"file_marks", 1},
 	}
 	metadataTransferCheckSchemaCoverage(t, src, dst)
 	if err := checkTransferSourceTables(ctx, src); err != nil {
@@ -160,7 +162,7 @@ func TestPostgresMetadataTransferRows(t *testing.T) {
 		"dav_locks":           `SELECT (token, credential, path, deep, expires) = ('dav-lock', 'dav-current', '/目录', 1, 5000000014) FROM filecloud.dav_locks`,
 		"server_settings":     `SELECT (id, webdav_enabled, history_global_capacity, history_user_capacity) = (1, 1, 59, 19) FROM filecloud.server_settings`,
 		"P1 store identity":   `SELECT store_id='target-store-id' FROM filecloud.store_identity WHERE id = 1`,
-		"P1 history":          `SELECT COUNT(*)=1 AND bool_and(version=1 AND applied_at='target-p1') FROM filecloud.schema_migrations`,
+		"P1 history":          `SELECT COUNT(*)=2 AND bool_and(version IN (1,2) AND applied_at='target-p1') FROM filecloud.schema_migrations`,
 		"P1 views": `SELECT COUNT(*)=2 AND bool_and(expires_at=253402300799 AND bin_deadline=5000000010 AND restored=5000000011)
 			FROM filecloud.trash_content WHERE library='shared-lib'`,
 	}

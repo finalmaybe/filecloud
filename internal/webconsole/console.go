@@ -7,6 +7,7 @@ import (
 	"embed"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/mingming-cn/filecloud/internal/auth"
 	"github.com/mingming-cn/filecloud/internal/library"
@@ -29,6 +30,7 @@ type console struct {
 	Config
 	locales map[string]*locale
 	origin  *auth.BrowserOrigin
+	linkKey []byte
 }
 type page struct {
 	Title, View, Message       string
@@ -55,6 +57,13 @@ func NewHandler(origin *auth.BrowserOrigin, config Config) (http.Handler, error)
 		}
 		c.admins[u.ID] = true
 	}
+	if config.Store != nil {
+		c.linkKey, err = config.Store.ShareSigningKey()
+		if err != nil {
+			return nil, err
+		}
+	}
+	c.workspaceRoutes(mux)
 	mux.HandleFunc("GET /{$}", c.private(func(w http.ResponseWriter, r *http.Request, _ identity) {
 		http.Redirect(w, r, "/libraries", http.StatusSeeOther)
 	}))
@@ -106,7 +115,7 @@ func NewHandler(origin *auth.BrowserOrigin, config Config) (http.Handler, error)
 	mux.HandleFunc("POST /accounts/reset", c.admin(c.saveAccount))
 	mux.HandleFunc("POST /accounts/{account}/clear-totp", c.admin(c.clearAccountTOTP))
 	mux.HandleFunc("POST /accounts/{account}/delete", c.admin(c.deleteAccount))
-	for _, name := range []string{"assets/console.css", "assets/atlas.svg", "assets/console.js", "assets/page-end.js", "assets/trash-selection.js", "assets/i18n.js", "assets/local-time.js", "assets/byte-size.js", "assets/file-icon.js", "assets/file-search.js", "assets/file-sort.js", "assets/folder-sizes.js", "assets/libraries.js", "assets/files.js", "assets/file-actions.js", "assets/uploads.js", "assets/upload-transfer.js", "assets/folder-upload.js", "assets/viewer.js", "assets/sheet-tabs.js", "assets/viewer.css", "assets/office-preview.css"} {
+	for _, name := range []string{"assets/console.css", "assets/atlas.svg", "assets/console.js", "assets/share-links.js", "assets/page-end.js", "assets/trash-selection.js", "assets/i18n.js", "assets/local-time.js", "assets/byte-size.js", "assets/file-icon.js", "assets/file-search.js", "assets/file-filters.js", "assets/file-sort.js", "assets/folder-sizes.js", "assets/libraries.js", "assets/files.js", "assets/file-actions.js", "assets/uploads.js", "assets/upload-transfer.js", "assets/folder-upload.js", "assets/viewer.js", "assets/sheet-tabs.js", "assets/viewer.css", "assets/office-preview.css"} {
 		mux.HandleFunc("GET /"+name, func(w http.ResponseWriter, r *http.Request) {
 			http.ServeFileFS(w, r, files, name)
 		})
@@ -125,7 +134,7 @@ func NewHandler(origin *auth.BrowserOrigin, config Config) (http.Handler, error)
 			http.Error(w, http.StatusText(status), status)
 			return
 		}
-		if r.Method == http.MethodPost && r.URL.Path != avatarPath {
+		if r.Method == http.MethodPost && r.URL.Path != avatarPath && !strings.HasPrefix(r.URL.Path, "/s/") {
 			r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 			if err := r.ParseForm(); err != nil {
 				c.httpError(w, r, "无效表单", 400)

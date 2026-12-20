@@ -6,17 +6,24 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
 //go:embed postgres_schema_p1.sql
 var postgresSchemaP1 string
 
+func postgresMigrations() []string {
+	// The new tables use the same bytewise text ordering as the SQLite transfer source.
+	p2 := strings.ReplaceAll(strings.Join(workspaceMigration, ";\n"), " TEXT ", ` TEXT COLLATE pg_catalog."C" `)
+	return []string{postgresSchemaP1, `SET LOCAL search_path = filecloud, pg_temp; ` + p2}
+}
+
 // postgresSchema runs while the caller holds the database lifecycle lock.
 // Only a pending initialization may create the schema history and identity.
 func postgresSchema(ctx context.Context, db *sql.DB, storeID string, initialize, migrate bool) error {
 	// The position in this list defines the version, starting with P1.
-	return migratePostgresSchema(ctx, db, storeID, initialize, migrate, []string{postgresSchemaP1})
+	return migratePostgresSchema(ctx, db, storeID, initialize, migrate, postgresMigrations())
 }
 
 func migratePostgresSchema(ctx context.Context, db *sql.DB, storeID string, initialize, migrate bool, migrations []string) error {

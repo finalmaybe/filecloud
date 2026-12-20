@@ -15,6 +15,52 @@ import (
 	"github.com/mingming-cn/filecloud/internal/object"
 )
 
+func TestDeletedLibrarySurvivesUntilDeadline(t *testing.T) {
+	dir, _, _ := newGarbageCollectionFixture(t)
+	ctx := t.Context()
+	s, err := OpenForServe(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeObjectStore(t, s)
+	owner, lib := _gcTestOwnerA, _gcTestLibrary
+	load := func() Library {
+		t.Helper()
+		l, err := s.GetLibrary(ctx, owner, lib)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	l := load()
+	now := time.Now()
+	scope := gcScope{owner, lib}
+	if err := s.TrashLibrary(ctx, owner, lib, l.Name, l.HeadVersion, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.collectIdleLibrary(ctx, scope, now.Add(24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RestoreLibrary(ctx, owner, lib, now.Add(48*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if *load().HeadCommitID != *l.HeadCommitID {
+		t.Fatal("restoration lost the head")
+	}
+	if err := s.TrashLibrary(ctx, owner, lib, l.Name, l.HeadVersion, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.collectIdleLibrary(ctx, scope, now.Add(31*24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RestoreLibrary(ctx, owner, lib, now); !errors.Is(err, ErrLibraryNotFound) {
+		t.Fatal("expired row was retained", err)
+	}
+	if _, err := s.GetLibrary(ctx, _gcTestOwnerB, lib); err != nil {
+		t.Fatal("other owner affected", err)
+	}
+}
+
 func TestOnlineGCRetriesOnlyBusyOwnerLibrary(t *testing.T) {
 	dir, old, _ := newGarbageCollectionFixture(t)
 	ctx := t.Context()

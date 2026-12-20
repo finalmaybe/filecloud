@@ -632,19 +632,44 @@ func uploadSnapshotChanges(ctx context.Context, options bindOptions, snapshot wo
 	if err != nil {
 		return err
 	}
+	progress := progressFor(ctx)
+	var remaining map[string]int
+	if progress != nil {
+		remaining = make(map[string]int)
+		var size int64
+		for id, src := range snapshot.blocks {
+			if missing["blocks\x00"+id] {
+				remaining[src.path]++
+				size += src.size
+			}
+		}
+		progress.begin("upload", len(remaining), size)
+	}
 	for _, ref := range references {
 		id := ref.ObjectID
 		if ref.ObjectType != "Block" || !missing["blocks\x00"+id] {
 			continue
 		}
-		data, err := options.worktreeRoot.readBlock(snapshot.blocks[id], id)
+		src := snapshot.blocks[id]
+		progress.current(src.path)
+		data, err := options.worktreeRoot.readBlock(src, id)
 		if err != nil {
 			return err
 		}
 		if err := putBlock(ctx, options.base, options.libraryID, options.token, id, data); err != nil {
 			return err
 		}
+		if progress != nil {
+			remaining[src.path]--
+			if remaining[src.path] == 0 {
+				progress.Completed++
+			}
+			progress.Bytes += src.size
+			progress.Transferred += src.size
+			progress.emit(progress.Completed == progress.Total)
+		}
 	}
+	progress.begin("publish", 0, 0)
 	for _, value := range snapshot.objects {
 		key := value.kind + "\x00" + value.id
 		if !missing[key] {
@@ -1034,6 +1059,7 @@ func runLibrarySync(ctx context.Context, args []string, stdin io.Reader, stdout,
 	output := flags.String("output", "text", "text or jsonl")
 	hasHints := flags.Bool("changed-paths-stdin", false, "Read changed relative paths from the desktop watcher as JSON")
 	reportCopies := flags.Bool("conflict-paths", false, "Include relative conflict-copy paths in local JSONL output")
+	reportProgress := flags.Bool("progress", false, "Report phase progress and relative paths in JSONL output")
 	reportFileChanges := flags.Bool("file-changes", false, "Include relative file changes in local JSONL output")
 	confirmDelete := flags.String("confirm-delete", "", "Confirm a protected deletion candidate")
 	files := registerLibrarySyncFiles(flags)
@@ -1053,6 +1079,14 @@ func runLibrarySync(ctx context.Context, args []string, stdin io.Reader, stdout,
 			}
 		}
 		defer func() { retErr = stream.finish(retErr) }()
+		if *reportProgress {
+			ctx = withSyncProgress(ctx, stdout)
+			defer func() {
+				if retErr != nil {
+					progressFor(ctx).emit(true)
+				}
+			}()
+		}
 		stdout = io.Discard
 	case "text":
 	default:
@@ -1123,6 +1157,7 @@ func runLibrarySync(ctx context.Context, args []string, stdin io.Reader, stdout,
 	if err != nil {
 		return err
 	}
+	progressFor(ctx).begin("cleanup", 0, 0)
 	if err := options.scanConfig.verifiedFiles.save(ctx, db, binding.Worktree); err != nil {
 		fmt.Fprintln(stderr, "warning: could not cache file verification; next sync will rescan")
 	}
@@ -3292,6 +3327,9 @@ func getRemoteHead(ctx context.Context, base *url.URL, libraryID string, token [
 		return remoteHead{}, fmt.Errorf("get library Head: %w", err)
 	}
 	if status != http.StatusOK {
+		if status == http.StatusNotFound {
+			return remoteHead{}, errLibraryUnavailable
+		}
 		return remoteHead{}, remoteResponseError(fmt.Sprintf("get library Head failed: server returned %s", http.StatusText(status)), status)
 	}
 	var envelope struct{ Head remoteHead }

@@ -38,7 +38,7 @@ func TestPostgresMetadataTransferPreservesObjectsAndOpensPairedStore(t *testing.
 		t.Fatal(err)
 	}
 	token := sha256.Sum256([]byte("transfer-test-token"))
-	if err := store.CreateVerifiedSession(ctx, user, token, "device\x00tag", now, now.Add(time.Hour)); err != nil {
+	if err := store.CreateVerifiedSession(ctx, user, token, "device\x00tag", "CLI", now, now.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	base := putGCTestGraph(t, store, owner, _gcTestLibrary, []byte("base"), nil, now, false)
@@ -344,13 +344,13 @@ func TestMetadataTransferRefusesUnstableOrUnsupportedSQLite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO schema_migrations SELECT 15, applied_at FROM schema_migrations WHERE version=14`); err != nil {
+	if _, err := db.Exec(`INSERT INTO schema_migrations SELECT 16, applied_at FROM schema_migrations WHERE version=15`); err != nil {
 		t.Fatal(err)
 	}
 	closeDB(t, db)
 	before := readMetadataTransferFile(t, filepath.Join(dataDir, _databaseName))
 	for _, dryRun := range []bool{true, false} {
-		requirePostgresSchemaError(t, migrateMetadataTransferError(t, dataDir, dryRun), "requires complete SQLite schema v14")
+		requirePostgresSchemaError(t, migrateMetadataTransferError(t, dataDir, dryRun), "requires complete SQLite schema v15")
 	}
 	assertPristineMetadataTransferSource(t, dataDir, before)
 }

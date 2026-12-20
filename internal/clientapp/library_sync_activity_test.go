@@ -116,6 +116,33 @@ func TestLibrarySyncFileActivityNeedsExplicitJSONLOptIn(t *testing.T) {
 	}
 }
 
+func TestSyncProgressCountsTransferredFiles(t *testing.T) {
+	t.Setenv(syncignore.Env, "")
+	_, publisherDir, publisherTree, subscriberDir, subscriberTree, _, _ := newSyncPair(t)
+	const name, data = "进度.txt", "progress content"
+	writeLibraryIgnoreFile(t, filepath.Join(publisherTree, name), data)
+	for _, tc := range []struct{ dir, tree, stage string }{{publisherDir, publisherTree, "upload"}, {subscriberDir, subscriberTree, "download"}} {
+		out, err := runSyncFileActivityTest(t, tc.dir, tc.tree, libraryClientConfig{}, "--output=jsonl", "--progress")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var finished bool
+		dec := json.NewDecoder(strings.NewReader(out))
+		for dec.More() {
+			var p syncProgress
+			if err := dec.Decode(&p); err != nil {
+				t.Fatal(err)
+			}
+			if p.Type == "progress" && p.Stage == tc.stage && p.Completed == 1 && p.Total == 1 && p.Path == name && p.Bytes == int64(len(data)) && p.Transferred == p.Bytes {
+				finished = true
+			}
+		}
+		if !finished || strings.Contains(out, tc.tree) {
+			t.Fatalf("missing or unsafe progress: %s", out)
+		}
+	}
+}
+
 func TestSyncStreamBoundsFileActivity(t *testing.T) {
 	var out bytes.Buffer
 	stream := syncStream{writer: &out}

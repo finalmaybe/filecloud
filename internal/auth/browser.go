@@ -54,7 +54,7 @@ func (h *handler) issue(ctx context.Context, req createSessionRequest, remote, n
 			return Session{}, "", err
 		}
 	}
-	session, err := h.persistSession(ctx, user, secret, step, req.DeviceName, namespace, now)
+	session, err := h.persistSession(ctx, user, secret, step, req.DeviceName, namespace, now, staged)
 	return session, "", err
 }
 
@@ -90,7 +90,7 @@ func (h *handler) verifyLoginPassword(ctx context.Context, req createSessionRequ
 	return user, nil
 }
 
-func (h *handler) persistSession(ctx context.Context, user storage.User, secret []byte, step int64, device, namespace string, now time.Time) (Session, error) {
+func (h *handler) persistSession(ctx context.Context, user storage.User, secret []byte, step int64, device, namespace string, now time.Time, staged bool) (Session, error) {
 	var raw [_accessTokenBytes]byte
 	if _, err := io.ReadFull(h.config.Random, raw[:]); err != nil {
 		return Session{}, err
@@ -98,14 +98,20 @@ func (h *handler) persistSession(ctx context.Context, user storage.User, secret 
 	token := base64.RawURLEncoding.EncodeToString(raw[:])
 	expires := now.Add(_sessionLifetime)
 	digest := sha256.Sum256([]byte(namespace + token))
+	kind := "CLI"
+	if namespace == browserNamespace {
+		kind = "Web"
+	} else if staged {
+		kind = "Desktop"
+	}
 	var err error
 	if len(secret) != 0 {
-		err = h.store.CreateVerifiedTOTPSession(ctx, user, secret, step, digest, device, now, expires)
+		err = h.store.CreateVerifiedTOTPSession(ctx, user, secret, step, digest, device, kind, now, expires)
 		if errors.Is(err, storage.ErrTOTPState) {
 			return Session{}, ErrTOTPCode
 		}
 	} else {
-		err = h.store.CreateVerifiedSession(ctx, user, digest, device, now, expires)
+		err = h.store.CreateVerifiedSession(ctx, user, digest, device, kind, now, expires)
 		if errors.Is(err, storage.ErrSessionNotFound) {
 			return Session{}, ErrCredentials
 		}

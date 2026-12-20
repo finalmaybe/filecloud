@@ -105,14 +105,14 @@ func TestTOTPConcurrentSessionConsumesStepOnce(t *testing.T) {
 	if err := store.EnableTOTP(t.Context(), user, secret, step-1, now); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.CreateVerifiedSession(t.Context(), user, [32]byte{3}, "stale password-only login", now, now.Add(time.Hour)); !errors.Is(err, storage.ErrSessionNotFound) {
+	if err := store.CreateVerifiedSession(t.Context(), user, [32]byte{3}, "stale password-only login", "CLI", now, now.Add(time.Hour)); !errors.Is(err, storage.ErrSessionNotFound) {
 		t.Fatal("password-only session was issued after concurrent enable")
 	}
 	var group sync.WaitGroup
 	results := make(chan error, 2)
 	for i := range 2 {
 		group.Go(func() {
-			results <- store.CreateVerifiedTOTPSession(t.Context(), user, secret, step, [32]byte{byte(i)}, "device", now, now.Add(time.Hour))
+			results <- store.CreateVerifiedTOTPSession(t.Context(), user, secret, step, [32]byte{byte(i)}, "device", "CLI", now, now.Add(time.Hour))
 		})
 	}
 	group.Wait()
@@ -139,10 +139,10 @@ func TestTOTPConcurrentSessionConsumesStepOnce(t *testing.T) {
 	if err := store.CreateSession(t.Context(), user.ID, duplicate, "test", now, now.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.CreateVerifiedTOTPSession(t.Context(), user, secret, step+1, duplicate, "device", now, now.Add(time.Hour)); err == nil {
+	if err := store.CreateVerifiedTOTPSession(t.Context(), user, secret, step+1, duplicate, "device", "CLI", now, now.Add(time.Hour)); err == nil {
 		t.Fatal("expected the duplicate token hash to fail")
 	}
-	if err := store.CreateVerifiedTOTPSession(t.Context(), user, secret, step+1, [32]byte{5}, "device", now, now.Add(time.Hour)); err != nil {
+	if err := store.CreateVerifiedTOTPSession(t.Context(), user, secret, step+1, [32]byte{5}, "device", "CLI", now, now.Add(time.Hour)); err != nil {
 		t.Fatal("failure to persist a token should not consume its time step")
 	}
 }

@@ -247,25 +247,28 @@ func (s *Store) CreateSession(ctx context.Context, userID string, tokenHash [sha
 }
 
 // CreateVerifiedSession stores the token only while the password is current and TOTP is disabled.
-func (s *Store) CreateVerifiedSession(ctx context.Context, user User, tokenHash [sha256.Size]byte, device string, now, expires time.Time) error {
-	res, err := s.execMetadataWrite(ctx, `INSERT INTO access_tokens(user_id,token_hash,device_name,created_at,expires_at)
-		SELECT id,$1,$2,$3,$4 FROM users WHERE id=$5 AND password_hash=$6 AND totp_secret IS NULL`,
-		tokenHash[:], s.metadataName(device), formatTime(now), formatTime(expires), user.ID, user.PasswordHash)
+func (s *Store) CreateVerifiedSession(ctx context.Context, user User, tokenHash [sha256.Size]byte, device, client string, now, expires time.Time) error {
+	res, err := s.execMetadataWrite(ctx, `INSERT INTO access_tokens(user_id,token_hash,device_name,created_at,expires_at,client_type,last_seen)
+		SELECT id,$1,$2,$3,$4,$5,$3 FROM users WHERE id=$6 AND password_hash=$7 AND totp_secret IS NULL`,
+		tokenHash[:], s.metadataName(device), formatTime(now), formatTime(expires), client, user.ID, user.PasswordHash)
 	return requireAffectedRow(res, err, ErrSessionNotFound)
 }
 
 // FindActiveSession returns the user owning an active, unexpired token hash.
 func (s *Store) FindActiveSession(ctx context.Context, tokenHash [sha256.Size]byte, now time.Time) (string, error) {
-	var userID string
+	var userID, seen string
 	err := s.db.QueryRowContext(ctx, `
-		SELECT user_id FROM access_tokens
+		SELECT user_id,last_seen FROM access_tokens
 		WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > $2`,
-		tokenHash[:], formatTime(now)).Scan(&userID)
+		tokenHash[:], formatTime(now)).Scan(&userID, &seen)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrSessionNotFound
 	}
 	if err != nil {
 		return "", fmt.Errorf("find active session: %w", err)
+	}
+	if seen < formatTime(now.Add(-5*time.Minute)) {
+		_, _ = s.execMetadataWrite(ctx, `UPDATE access_tokens SET last_seen=$1 WHERE token_hash=$2 AND last_seen=$3`, formatTime(now), tokenHash[:], seen)
 	}
 	return userID, nil
 }

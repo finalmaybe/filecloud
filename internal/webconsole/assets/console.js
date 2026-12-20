@@ -3,6 +3,7 @@ import {fileIcon} from './file-icon.js';
 import {setLocalTime} from './local-time.js';
 import {bindTrashSelection} from './trash-selection.js';
 import {pageEnd} from './page-end.js';
+import {showLinkFeedback} from './share-links.js';
 
 function formatEntries(root) {
   for (const time of root.querySelectorAll('time[datetime]')) setLocalTime(time);
@@ -152,6 +153,13 @@ for (const image of document.querySelectorAll('.avatar-badge img')) {
 }
 
 const openMenu = '.account-menu[open], .row-actions[open]';
+document.addEventListener('toggle', event => {
+  const menu = event.target;
+  if (!menu.matches(':is(.files, .libraries, .share-list) .row-actions[open]')) return;
+  const rect = menu.querySelector('summary').getBoundingClientRect();
+  const height = menu.querySelector('.action-list').offsetHeight + 12;
+  menu.classList.toggle('above', innerHeight - rect.bottom < height && rect.top > height);
+}, true);
 const dismissOutside = event => {
   const open = document.querySelector(openMenu);
   if (open && !open.contains(event.target)) open.open = false;
@@ -159,9 +167,16 @@ const dismissOutside = event => {
 document.addEventListener('click', dismissOutside);
 document.addEventListener('focusin', dismissOutside);
 document.addEventListener('keydown', event => {
-  if (event.key !== 'Escape') return;
   const open = document.querySelector(openMenu);
-  if (open) {
+  if (!open) return;
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    const items = Array.from(open.querySelectorAll('.action-list :is(button:enabled, a[href])')).filter(item => !item.hidden);
+    if (!items.length) return;
+    event.preventDefault();
+    const index = items.indexOf(event.target);
+    const next = event.key === 'ArrowDown' ? index + 1 : (index < 0 ? 0 : index) - 1;
+    items[(next + items.length) % items.length].focus();
+  } else if (event.key === 'Escape') {
     event.preventDefault();
     open.open = false;
     open.querySelector('summary').focus();
@@ -195,6 +210,7 @@ if (listDialogs) {
       menu.querySelector('summary').focus({preventScroll: true});
     }
     dialog.querySelector('form')?.reset();
+    dialog.querySelector('[data-copy-status]')?.replaceChildren();
     dialog.showModal();
   });
 }
@@ -470,18 +486,21 @@ probe?.form.addEventListener('submit', async event => {
 });
 
 document.addEventListener('submit', event => {
-  if (!event.defaultPrevented && event.submitter) {event.submitter.disabled = true; event.submitter.textContent = t('正在提交…');}
+  if (!event.defaultPrevented && event.submitter && !event.target.hasAttribute('data-download')) {event.submitter.disabled = true; event.submitter.textContent = t('正在提交…');}
 });
 window.addEventListener('pageshow', event => {if (event.persisted) location.reload();});
 document.addEventListener('click', async (event) => {
   const button = event.target.closest('button[data-copy]');
   if (!button) return;
   const text = document.getElementById(button.dataset.copy);
+  const row = button.closest('.share-list .workspace-item');
   let message;
   try {
     await navigator.clipboard.writeText(text.textContent);
+    if (row) return showLinkFeedback(row, t('已复制'));
     message = t('已复制');
   } catch {
+    if (row) text.closest('dialog').showModal();
     const range = document.createRange();
     range.selectNodeContents(text);
     const selection = window.getSelection();
@@ -489,9 +508,10 @@ document.addEventListener('click', async (event) => {
     selection.addRange(range);
     message = t('已选中，请手动复制');
   }
-  const status = button.closest('dialog')?.querySelector('[data-copy-status]');
+  const status = text.closest('dialog')?.querySelector('[data-copy-status]');
   if (status) {
-    status.textContent = t('%s：%s', text.closest('dd').previousElementSibling.textContent, message);
+    const label = text.closest('dd')?.previousElementSibling;
+    status.textContent = label ? t('%s：%s', label.textContent, message) : message;
   } else {
     button.textContent = message;
     document.querySelector('#feedback').textContent = message;

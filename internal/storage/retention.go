@@ -136,9 +136,11 @@ type TrashEntry struct {
 	Versions             []ArchivedVersion
 }
 type HeadChange struct {
-	DAV      DAVChange
-	Removed  []TrashEntry
-	Restored []TrashEntry
+	Collection string
+	Unlinked   []string
+	DAV        DAVChange
+	Removed    []TrashEntry
+	Restored   []TrashEntry
 }
 
 func insertTrash(ctx context.Context, tx *sql.Tx, owner, lib string, t TrashEntry, now time.Time) error {
@@ -244,7 +246,7 @@ func (s *Store) DeleteTrash(ctx context.Context, owner, lib string, ids []int64,
 	defer tx.Rollback()
 	// The foreign key cascades to trash_versions in the same transaction.
 	res, err := tx.ExecContext(ctx, `DELETE FROM trash_entries
-		WHERE owner=$1 AND library=$2 AND restored=0 AND expires_at>$3 AND id IN (`+numberedPlaceholders(4, len(ids))+`)`, args...)
+		WHERE owner=$1 AND library=$2 AND restored=0 AND expires_at>$3 AND EXISTS(SELECT 1 FROM libraries WHERE owner_user_id=$1 AND id=$2 AND deleted_until=0) AND id IN (`+numberedPlaceholders(4, len(ids))+`)`, args...)
 	if err != nil {
 		return err
 	}
@@ -274,7 +276,7 @@ func trashSelectionArgs(owner, lib string, ids []int64, now time.Time) ([]any, e
 	return args, nil
 }
 
-const restoreEntrySQL = `UPDATE trash_entries SET restored=$1 WHERE owner=$2 AND library=$3 AND id=$4 AND restored=0 AND expires_at>$1`
+const restoreEntrySQL = `UPDATE trash_entries SET restored=$1 WHERE owner=$2 AND library=$3 AND id=$4 AND restored=0 AND expires_at>$1 AND EXISTS(SELECT 1 FROM libraries WHERE owner_user_id=$2 AND id=$3 AND deleted_until=0)`
 
 func consumeTrash(ctx context.Context, tx *sql.Tx, owner, lib string, items []TrashEntry, now time.Time) error {
 	for _, t := range items {

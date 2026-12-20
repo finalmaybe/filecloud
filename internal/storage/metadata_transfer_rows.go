@@ -44,7 +44,7 @@ type transferTable struct {
 	sequence  string
 }
 
-// SQLite v14 business tables in foreign-key order, with the primary keys used
+// SQLite v15 business tables in foreign-key order, with the primary keys used
 // on both sides for verification. P1 owns the views, triggers and bookkeeping.
 var transferTables = []transferTable{
 	{name: "users", key: "id", columns: []transferColumn{
@@ -56,12 +56,12 @@ var transferTables = []transferTable{
 	}},
 	{name: "access_tokens", key: "id", sequence: "access_tokens_id_seq", columns: []transferColumn{
 		{"id", transferInt64}, {"user_id", transferText}, {"token_hash", transferBlob}, {"device_name", transferName},
-		{"created_at", transferText}, {"expires_at", transferText}, {"revoked_at", transferText},
+		{"created_at", transferText}, {"expires_at", transferText}, {"revoked_at", transferText}, {"last_seen", transferText}, {"client_type", transferText},
 	}},
 	{name: "libraries", key: "owner_user_id, id", columns: []transferColumn{
 		{"id", transferText}, {"owner_user_id", transferText}, {"name", transferName}, {"name_key", transferName},
 		{"head_commit_id", transferText}, {"head_version", transferInt64}, {"created_at", transferText},
-		{"updated_at", transferText}, {"trash_days", transferInt32}, {"history_days", transferInt32},
+		{"updated_at", transferText}, {"trash_days", transferInt32}, {"history_days", transferInt32}, {"deleted_until", transferInt64},
 	}},
 	{name: "published_commits", key: "owner_user_id, library_id, commit_id", columns: []transferColumn{
 		{"owner_user_id", transferText}, {"library_id", transferText}, {"commit_id", transferText},
@@ -100,9 +100,16 @@ var transferTables = []transferTable{
 		{"id", transferInt32}, {"webdav_enabled", transferInt32},
 		{"history_global_capacity", transferInt32}, {"history_user_capacity", transferInt32},
 	}},
+	{name: "public_links", key: "id", columns: []transferColumn{
+		{"id", transferText}, {"owner", transferText}, {"library", transferText}, {"path", transferText},
+		{"snapshot", transferText}, {"kind", transferText}, {"password_hash", transferText}, {"expires", transferInt64}, {"remaining", transferInt32},
+	}},
+	{name: "file_marks", key: "owner, library, path", columns: []transferColumn{
+		{"owner", transferText}, {"library", transferText}, {"path", transferText}, {"favorite", transferInt32}, {"visited", transferInt64},
+	}},
 }
 
-// checkTransferSourceTables rejects tables or columns that the fixed v14 copy
+// checkTransferSourceTables rejects tables or columns that the fixed v15 copy
 // would otherwise omit. Run it on the same snapshot used for counting or copying.
 func checkTransferSourceTables(ctx context.Context, src *sql.Tx) error {
 	expected := map[string]bool{"schema_migrations": true}
@@ -192,14 +199,14 @@ func transferSourceCounts(ctx context.Context, src *sql.Tx) ([]transferTableCoun
 	return counts, nil
 }
 
-// copyTransferRows copies a pinned SQLite v14 snapshot into a fresh P1 schema.
+// copyTransferRows copies a pinned SQLite v15 snapshot into a fresh PostgreSQL schema.
 // The caller owns both transactions and must roll back the destination on any error.
 func copyTransferRows(ctx context.Context, src, dst *sql.Tx) ([]transferTableCount, error) {
 	var encoding string
 	if err := src.QueryRowContext(ctx, `PRAGMA main.encoding`).Scan(&encoding); err != nil {
 		return nil, transferRowsDBError("read SQLite encoding for", "main", err)
 	}
-	// The v14 BINARY indexes and P1's C collation must order text keys by the
+	// The SQLite BINARY indexes and PostgreSQL's C collation must order text keys by the
 	// same UTF-8 bytes. Reject other SQLite encodings rather than compare unlike orders.
 	if encoding != "UTF-8" {
 		return nil, errors.New("metadata transfer requires UTF-8 SQLite encoding")

@@ -231,6 +231,10 @@ LibraryId 由客户端生成 UUID，并只在当前认证用户的所有者作�
 
 `POST /archive` 使用 `application/x-www-form-urlencoded`（最多 4 MiB），同样传入 `CommitId`、`Directory`，重复 `Names`，或传 `All=1` 和可重复的 `Except`。支持仍可读取的历史快照。示例：`Directory=.&CommitId=…&Names=docs&Names=notes.txt`。成功为 `200 application/zip` 附件，相对于所选目录保留层级、空目录和文件修改时间。单选以条目名命名，多选为 `Filecloud.zip`。最多包含 100,000 个路径，路径名累计最多 32 MiB；超限返回 `413/3005`。先核对选择和目录范围，再逐块校验、流式输出 ZIP（Store，不二次压缩）。开始传输后读取或校验失败会中断连接，需重新下载。
 
+## 收藏与最近访问
+
+`GET /v1/libraries/{LibraryId}/marks` 返回当前账号的 `Marks` 列表。每项含 `Library`、`Name`（库名）、`Path`、`Favorite` 和 `Visited`（Unix 毫秒，0 表示没有访问记录）。`POST` 同一路径提交 `{"Path":"docs/a.txt","Favorite":true}` 收藏，`false` 取消；省略 `Favorite` 记录最近访问。记录访问和添加收藏只接受当前已发布路径。支持 Bearer 和同源浏览器会话。
+
 ## 文件上传
 
 以下路径均相对 `/v1/libraries/{LibraryId}`，成功返回 `200` 及通用 JSON 字段。目录为规范相对路径，根目录填 `.`。只接受已有目录；尚无 Head 的资料库可直接上传到根目录。单个文件独立发布。

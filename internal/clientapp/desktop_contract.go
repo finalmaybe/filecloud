@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/mingming-cn/filecloud/internal/cliconfig"
@@ -200,12 +201,13 @@ func runLibraryBindings(ctx context.Context, args []string, out, stderr io.Write
 }
 
 var (
-	errInvalidSyncRules  = errors.New("cannot load sync rules")
-	errSyncBusy          = errors.New("binding synchronization is already running")
-	errNonemptyWorktree  = errors.New("local worktree is non-empty; local import requires --import-local (issue #8)")
-	errSyncBeforeRestore = errors.New("worktree is not converged with Sync Base and Head; run sync first")
-	errDAVEditing        = errors.New("文档正在网络盘中编辑，本地修改已保留")
-	errCannotImport      = errors.New("local and remote libraries are both non-empty; bind requires an empty worktree or empty remote library")
+	errInvalidSyncRules   = errors.New("cannot load sync rules")
+	errLibraryUnavailable = errors.New("library is deleted or no longer available; local files retained")
+	errSyncBusy           = errors.New("binding synchronization is already running")
+	errNonemptyWorktree   = errors.New("local worktree is non-empty; local import requires --import-local (issue #8)")
+	errSyncBeforeRestore  = errors.New("worktree is not converged with Sync Base and Head; run sync first")
+	errDAVEditing         = errors.New("文档正在网络盘中编辑，本地修改已保留")
+	errCannotImport       = errors.New("local and remote libraries are both non-empty; bind requires an empty worktree or empty remote library")
 )
 
 type syncStream struct {
@@ -273,6 +275,8 @@ func syncErrorCode(err error) string {
 	var network *url.Error
 	var transient *transientRemoteError
 	switch {
+	case errors.Is(err, errLibraryUnavailable):
+		return "library_unavailable"
 	case errors.Is(err, errLibraryPageExpired):
 		return "library_page_expired"
 	case errors.Is(err, errWorktreeOverlap):
@@ -291,6 +295,8 @@ func syncErrorCode(err error) string {
 		return "undo_occupied"
 	case fscompat.IsSharingViolation(err):
 		return "file_in_use"
+	case errors.Is(err, syscall.ENOSPC):
+		return "disk_full"
 	case errors.Is(err, os.ErrPermission):
 		return "permission_denied"
 	case errors.Is(err, errHeadAdvancedDuringCheckout):

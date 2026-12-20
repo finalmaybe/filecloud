@@ -143,7 +143,7 @@ func (h *handler) completeLogin(ctx context.Context, ticket, code, namespace str
 	if h.pendingLogins.lookup(key, h.config.Now()) != entry {
 		return Session{}, ErrPendingLogin
 	}
-	session, err := h.persistSession(ctx, entry.user, secret, step, entry.device, namespace, now)
+	session, err := h.persistSession(ctx, entry.user, secret, step, entry.device, namespace, now, true)
 	if err == nil {
 		h.pendingLogins.remove(key, entry)
 	}
@@ -151,7 +151,11 @@ func (h *handler) completeLogin(ctx context.Context, ticket, code, namespace str
 }
 
 func (s *Sessions) StartBrowserLogin(ctx context.Context, name, password, remote string) (Session, string, error) {
-	return s.core.issue(ctx, createSessionRequest{Username: name, Password: password, DeviceName: "Web"}, remote, browserNamespace, true)
+	return s.StartBrowserLoginOnDevice(ctx, name, password, remote, "Web")
+}
+
+func (s *Sessions) StartBrowserLoginOnDevice(ctx context.Context, name, password, remote, device string) (Session, string, error) {
+	return s.core.issue(ctx, createSessionRequest{Username: name, Password: password, DeviceName: device}, remote, browserNamespace, true)
 }
 
 func (s *Sessions) CompleteBrowserLogin(ctx context.Context, ticket, code string) (Session, error) {

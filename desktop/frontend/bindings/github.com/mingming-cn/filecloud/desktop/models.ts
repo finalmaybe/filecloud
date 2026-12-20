@@ -49,11 +49,27 @@ export interface Directory {
     "NextOffset": number;
 }
 
+export interface FileAction {
+    "CommitId": string;
+    "Directory": string;
+    "Action": string;
+    "Name": string;
+    "Destination": string;
+    "Names": string[] | null;
+    "KeepBoth": boolean;
+}
+
 export interface FileEntry {
     "Name": string;
     "Type": string;
     "ModifiedAt": string;
     "Size": string;
+}
+
+export interface FileMark {
+    "Path": string;
+    "Favorite": boolean;
+    "Visited": number;
 }
 
 export interface FileVersion {
@@ -94,6 +110,9 @@ export interface LibraryStats {
 }
 
 export interface LibraryView {
+    "Progress": SyncProgress;
+    "RetryAt": string;
+    "ProblemPath": string;
     "ID": string;
     "Name": string;
     "Worktree": string;
@@ -151,6 +170,17 @@ export interface Review {
     "Deleted": number;
     "Tracked": number;
     "UndoStarted": boolean;
+}
+
+export interface SyncProgress {
+    "Stage": string;
+    "Path": string;
+    "Completed": number;
+    "Total": number;
+    "Bytes": number;
+    "TotalBytes": number;
+    "Transferred": number;
+    "Rate": number;
 }
 
 export interface TrashEntry {

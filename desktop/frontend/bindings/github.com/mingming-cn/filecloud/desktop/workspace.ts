@@ -29,6 +29,10 @@ export function CancelReview(): $CancellablePromise<void> {
     return $Call.ByName("main.Workspace.CancelReview");
 }
 
+export function ChangeFiles(id: string, change: $models.FileAction): $CancellablePromise<void> {
+    return $Call.ByName("main.Workspace.ChangeFiles", id, change);
+}
+
 export function CheckDirectory(id: string): $CancellablePromise<$models.BindingCheck> {
     return $Call.ByName("main.Workspace.CheckDirectory", id);
 }
@@ -65,6 +69,10 @@ export function DeletionPaths(v: $models.Review, offset: number): $CancellablePr
     return $Call.ByName("main.Workspace.DeletionPaths", v, offset);
 }
 
+export function DestinationFolders(id: string, commit: string, dir: string, offset: number): $CancellablePromise<$models.Directory> {
+    return $Call.ByName("main.Workspace.DestinationFolders", id, commit, dir, offset);
+}
+
 export function DirectorySize(id: string, commit: string, dir: string): $CancellablePromise<string> {
     return $Call.ByName("main.Workspace.DirectorySize", id, commit, dir);
 }
@@ -75,6 +83,10 @@ export function DismissConflict(id: string, pair: $models.Conflict): $Cancellabl
 
 export function DownloadFile(id: string, commit: string, file: string): $CancellablePromise<void> {
     return $Call.ByName("main.Workspace.DownloadFile", id, commit, file);
+}
+
+export function FileMarks(id: string): $CancellablePromise<$models.FileMark[] | null> {
+    return $Call.ByName("main.Workspace.FileMarks", id);
 }
 
 export function FileVersions(id: string, commit: string, file: string, cursor: string): $CancellablePromise<$models.VersionsPage> {
@@ -117,12 +129,20 @@ export function Logout(): $CancellablePromise<void> {
     return $Call.ByName("main.Workspace.Logout");
 }
 
+export function MarkFile(id: string, file: string, action: string): $CancellablePromise<void> {
+    return $Call.ByName("main.Workspace.MarkFile", id, file, action);
+}
+
 export function MergeSource(id: string, commit: string): $CancellablePromise<$models.Commit> {
     return $Call.ByName("main.Workspace.MergeSource", id, commit);
 }
 
 export function NotificationPolicy(issues: boolean, done: boolean): $CancellablePromise<void> {
     return $Call.ByName("main.Workspace.NotificationPolicy", issues, done);
+}
+
+export function OpenLinkForm(id: string, commit: string, file: string, collect: boolean): $CancellablePromise<void> {
+    return $Call.ByName("main.Workspace.OpenLinkForm", id, commit, file, collect);
 }
 
 export function OpenLocalDocument(id: string, name: string): $CancellablePromise<void> {

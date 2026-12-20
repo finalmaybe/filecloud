@@ -143,7 +143,7 @@ func (p RetentionPreview) confirmation(l Library, next, defaults Retention) stri
 // PreviewDefaultHistory summarizes only libraries which inherit the global setting.
 func (s *Store) PreviewDefaultHistory(ctx context.Context, days int, now time.Time) (RetentionPreview, error) {
 	var total RetentionPreview
-	rows, err := s.db.QueryContext(ctx, `SELECT owner_user_id,id FROM libraries WHERE history_days=0 ORDER BY owner_user_id,id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT owner_user_id,id FROM libraries WHERE history_days=0 AND deleted_until=0 ORDER BY owner_user_id,id`)
 	if err != nil {
 		return total, err
 	}
@@ -190,7 +190,7 @@ func (s *Store) SetRetention(ctx context.Context, l Library, next Retention, now
 			return err
 		}
 	}
-	r, err := tx.ExecContext(ctx, `UPDATE libraries SET history_days=$1,trash_days=$2 WHERE owner_user_id=$3 AND id=$4 AND head_version=$5 AND trash_days=$6 AND history_days=$7`, next.HistoryDays, next.TrashDays, l.OwnerUserID, l.ID, l.HeadVersion, l.TrashDays, l.HistoryDays)
+	r, err := tx.ExecContext(ctx, `UPDATE libraries SET history_days=$1,trash_days=$2 WHERE owner_user_id=$3 AND id=$4 AND head_version=$5 AND trash_days=$6 AND history_days=$7 AND deleted_until=0`, next.HistoryDays, next.TrashDays, l.OwnerUserID, l.ID, l.HeadVersion, l.TrashDays, l.HistoryDays)
 	if err != nil {
 		return err
 	}

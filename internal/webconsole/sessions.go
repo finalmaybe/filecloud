@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/mingming-cn/filecloud/internal/auth"
@@ -43,6 +45,10 @@ func (c *console) sessionPage(next privatePage, requireLogin bool) http.HandlerF
 			} else if r.Method == http.MethodPost {
 				c.httpError(w, r, "请重新登录", 401)
 			} else {
+				if r.Pattern == "GET /libraries/{library}/link" {
+					// A desktop sharing request may arrive before the independent browser login.
+					http.SetCookie(w, &http.Cookie{Name: "filecloud_link_return", Value: url.QueryEscape(r.URL.RequestURI()), Path: "/login", MaxAge: 300, Secure: c.origin.Secure(), HttpOnly: true, SameSite: http.SameSiteLaxMode})
+				}
 				http.Redirect(w, r, "/login", 303)
 			}
 			return
@@ -126,7 +132,7 @@ func (c *console) login(w http.ResponseWriter, r *http.Request) {
 	if old != "" {
 		c.Sessions.CancelBrowserLogin(old)
 	}
-	session, ticket, err := c.Sessions.StartBrowserLogin(r.Context(), r.PostForm.Get("username"), r.PostForm.Get("password"), r.RemoteAddr)
+	session, ticket, err := c.Sessions.StartBrowserLoginOnDevice(r.Context(), r.PostForm.Get("username"), r.PostForm.Get("password"), r.RemoteAddr, browserDevice(r.UserAgent()))
 	if ticket != "" {
 		c.pendingLoginCookie(w, ticket)
 		http.Redirect(w, r, loginTOTPPath, http.StatusSeeOther)
@@ -196,9 +202,37 @@ func (c *console) loginError(w http.ResponseWriter, r *http.Request, view, title
 	c.render(w, r, status, page{Title: c.locale(r).text(title), View: view, Message: msg})
 }
 
+func browserDevice(ua string) string {
+	browser, osName := "Web", ""
+	for _, name := range []string{"Edg", "Firefox", "Chrome", "Safari"} {
+		if strings.Contains(ua, name+"/") {
+			browser = name
+			break
+		}
+	}
+	if browser == "Edg" {
+		browser = "Edge"
+	}
+	for _, name := range []string{"iPhone", "iPad", "Android", "Windows", "Macintosh", "Linux"} {
+		if strings.Contains(ua, name) {
+			osName = " · " + name
+			break
+		}
+	}
+	return browser + osName
+}
+
 func (c *console) finishLogin(w http.ResponseWriter, r *http.Request, session auth.Session) {
 	http.SetCookie(w, c.cookie(session.AccessToken, session.ExpiresAt))
-	http.Redirect(w, r, "/libraries", http.StatusSeeOther)
+	destination := "/libraries"
+	if cookie, err := r.Cookie("filecloud_link_return"); err == nil {
+		http.SetCookie(w, &http.Cookie{Name: cookie.Name, Path: "/login", MaxAge: -1, Secure: c.origin.Secure(), HttpOnly: true, SameSite: http.SameSiteLaxMode})
+		raw, _ := url.QueryUnescape(cookie.Value)
+		if u, err := url.ParseRequestURI(raw); err == nil && strings.HasPrefix(u.Path, "/libraries/") && strings.HasSuffix(u.Path, "/link") && strings.Count(u.Path, "/") == 3 {
+			destination = u.RequestURI()
+		}
+	}
+	http.Redirect(w, r, destination, http.StatusSeeOther)
 }
 func (c *console) logout(w http.ResponseWriter, r *http.Request, who identity) {
 	cookie, _ := r.Cookie(auth.BrowserCookieName)

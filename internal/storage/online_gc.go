@@ -173,6 +173,9 @@ func (s *Store) collectIdleLibrary(ctx context.Context, scope gcScope, now time.
 		g.cancel = nil
 		s.gcActivity.release(scope, g)
 	}()
+	if _, err := s.execMetadataWrite(scan, `DELETE FROM libraries WHERE owner_user_id=$1 AND id=$2 AND deleted_until>0 AND deleted_until<=$3`, scope.owner, scope.library, now.Unix()); err != nil {
+		return 0, 0, err
+	}
 	collector := GarbageCollector{scope: &scope, db: s.db, objectsDir: s.objectsDir}
 	plan, _, err := collector.collectionPlan(scan, now, MinimumGarbageCollectionGracePeriod)
 	if err != nil {

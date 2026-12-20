@@ -27,6 +27,8 @@ import {
 } from "./ui.js";
 import { previewBody, showPreview, type PreviewItem } from "./preview.js";
 import { searchPages } from "./file-search.js";
+import { fileFilters } from "./file-filters.js";
+import { changeFiles, showMarks, type CloudAction } from "./cloud-actions.js";
 import { bindFileSort } from "./file-sort.js";
 import { visibleFolderSizes } from "./folder-sizes.js";
 
@@ -71,6 +73,19 @@ export function files(
     });
     lifetime.observe(parent, { childList: true });
   });
+  const filters = fileFilters(() => reloadSortedDirectory());
+  bar.append(filters.controls);
+  filter.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !event.isComposing && !filters.controls.hidden) {
+      event.preventDefault();
+      changeQuery('');
+    }
+  });
+  const favorites = new Set<string>();
+  const readMarks = api.FileMarks(l.ID).then(marks => {
+    for (const mark of marks || []) if (mark.Favorite) favorites.add(mark.Path);
+  }).catch(() => {});
+  const visit = (path: string) => void api.MarkFile(l.ID, path, "visit").catch(() => {});
   const nav = (dir: string, commit: string, term = "") => {
     pageObserver?.disconnect();
     folderSizes.reset();
@@ -78,7 +93,11 @@ export function files(
     changeQuery = query => {
       if (query !== term) nav(dir, "", query);
     };
-    if (!term) filter.querySelector("input")!.value = "";
+    filters.controls.hidden = !term;
+    if (!term) {
+      filter.querySelector("input")!.value = "";
+      filters.reset();
+    }
     const pane = box(""),
       results = box(""),
       pageEnd = box("file-page-end", box("file-page-trigger")),
@@ -159,7 +178,10 @@ export function files(
     });
     if (term) {
       location.replaceChildren(
-        btn("返回文件列表", () => nav(dir, ""), "", "back", true),
+        btn("返回文件列表", () => {
+          nav(dir, "");
+          filter.querySelector("input")!.focus();
+        }, "", "back", true),
         box("crumb file-crumb", l.Name, icon("chevron"), n("strong", "", "搜索结果")),
       );
     } else {
@@ -170,8 +192,58 @@ export function files(
         breadcrumb,
       );
     }
-    reloadSortedDirectory = () => nav(dir, anchor);
-    controls.replaceChildren(box("segments view-modes", list, tiles), info);
+    reloadSortedDirectory = () => nav(dir, anchor, term);
+    const marks = (starred: boolean) => showMarks(l.ID, starred, (path, folder, head, size) => {
+      visit(path);
+      if (folder) nav(path, head);
+      else void showPreview([{name: path, size, load: () => api.PreviewFile(l.ID, head, path)}]).catch(e => tell(errorText(e)));
+    }, path => {
+      favorites.delete(path);
+      for (const row of results.querySelectorAll<HTMLElement>(".file-row")) {
+        if (row.dataset.match === (term ? path : path.split('/').at(-1)) && (term || dir === parentPath(path)))
+          row.dispatchEvent(new Event("favorite-changed"));
+      }
+    });
+    const selected = new Set<string>();
+    const batch = box("tools selection-actions");
+    async function change(action: CloudAction, names: string[], directory = dir, file = false) {
+      if (await changeFiles(l.ID, anchor, directory, action, names, file) && isCurrentDirectory()) {
+        if (action === 'rename' || action === 'move' || action === 'delete') {
+          for (const name of names) favorites.delete(childPath(directory, name));
+        }
+        nav(dir, "", term);
+        tell(action === 'delete' ? '已移入回收站' : '已更新云端文件', 'success');
+      }
+    }
+    function updateBatch() {
+      batch.replaceChildren();
+      if (!selected.size) return;
+      const count = n('strong', '', `已选 ${selected.size} 项`);
+      count.setAttribute('role', 'status');
+      batch.append(count,
+        btn("移动", () => change("move", [...selected]), 'bare', 'move'),
+        btn("复制", () => change("copy", [...selected]), 'bare', 'copy'),
+        btn("移入回收站", () => change("delete", [...selected]), 'bare destructive', 'trash'),
+        btn("取消选择", () => {
+          selected.clear();
+          results.querySelector<HTMLInputElement>('.cloud-select:checked')?.focus({preventScroll: true});
+          for (const c of results.querySelectorAll<HTMLInputElement>(".cloud-select")) c.checked = false;
+          updateBatch();
+        }, "bare", "close", true));
+    }
+    const tools = [btn("收藏", () => marks(true), "menu-link", "star"), btn("最近访问", () => marks(false), "menu-link", "history"),
+      btn("刷新目录", () => nav(dir, "", term), "menu-link menu-group", "sync")];
+    function linkAction(path: string, collect: boolean) {
+      const label = collect ? '收集文件' : '只读分享';
+      const button = btn(label, () => api.OpenLinkForm(l.ID, anchor, path, collect), 'menu-link', collect ? 'upload' : 'share');
+      button.title = `在浏览器中打开「${label}」`;
+      button.setAttribute('aria-description', '在浏览器中打开');
+      button.append(icon('external'));
+      return button;
+    }
+    if (!term) tools.push(linkAction(dir, true));
+    controls.replaceChildren(box("segments view-modes", list, tiles), info, menu("文件工具", tools));
+    if (!term) controls.prepend(btn("新建文件夹", () => change("mkdir", []), "square", "plus", true));
     if (l.Phase === "bound")
       controls.append(
         btn(
@@ -182,10 +254,11 @@ export function files(
           true,
         ),
       );
-    content.replaceChildren(pane);
+    content.replaceChildren(batch, pane);
     side.hidden = true;
     side.replaceChildren();
     const quick = (e: ListedEntry) => {
+      visit(pathOf(e));
       const group =
         fileType(e.Name, e.Type).icon === "image"
           ? entries.filter(x => x.Type === "File" && fileType(x.Name).icon === "image")
@@ -254,6 +327,8 @@ export function files(
         const inspectorHidden = side.hidden;
 
         clearSelection();
+        selected.clear();
+        updateBatch();
         folderSizes.reset();
         anchor = first.CommitId;
         entries.length = 0;
@@ -284,7 +359,11 @@ export function files(
           path = pathOf(e),
           kind = fileType(e.Name, e.Type);
         const download = () => api.DownloadFile(l.ID, anchor, path),
-          open = () => (folder ? nav(path, anchor) : quick(e)),
+          open = () => {
+            if (!folder) return quick(e);
+            visit(path);
+            nav(path, anchor);
+          },
           local = () =>
             showPreview([
               {
@@ -298,12 +377,22 @@ export function files(
         const row = box(
           "file-cols file-row",
           box("identity", icon(kind.icon, kind.color), e.Path
-            ? box("", n("strong", "", e.Name), n("div", "sub selectable", path))
+            ? box("", n("strong", "", e.Name), n("div", "sub selectable", path.includes('/') ? path : '资料库根目录'))
             : n("strong", "", e.Name)),
           n("span", "", date(e.ModifiedAt)),
           sizeCell,
           n("span", "", kind.label),
         );
+        if (!term) {
+          const check = n("input", "cloud-select");
+          check.type = "checkbox";
+          check.setAttribute("aria-label", `选择 ${e.Name}`);
+          check.onchange = () => {
+            if (check.checked) selected.add(e.Name); else selected.delete(e.Name);
+            updateBatch();
+          };
+          row.querySelector(".identity")!.prepend(check);
+        }
         row.dataset.match = e.Path ?? e.Name;
         const inspect = (showHistory = false) => {
           chosen?.classList.remove("selected");
@@ -395,6 +484,32 @@ export function files(
             ),
           );
         }
+        const indicator = icon('star', 'favorite-indicator');
+        const star = btn("收藏", async () => {
+          await readMarks;
+          const added = !favorites.has(path);
+          await api.MarkFile(l.ID, path, added ? "favorite" : "remove");
+          if (added) favorites.add(path); else favorites.delete(path);
+          paintStar();
+          tell(added ? "已收藏" : "已取消收藏", 'success');
+        }, "menu-link menu-group", "star");
+        function paintStar() {
+          const saved = favorites.has(path);
+          const label = saved ? "取消收藏" : "收藏";
+          star.lastChild!.textContent = star.title = label;
+          star.setAttribute("aria-label", label);
+          star.setAttribute('aria-pressed', String(saved));
+          if (saved) row.querySelector('.identity')!.append(indicator);
+          else indicator.remove();
+        }
+        row.addEventListener("favorite-changed", paintStar);
+        void readMarks.then(paintStar);
+        const edit = (action: CloudAction) => change(action, [e.Name], parentPath(path), !folder);
+        options.push(star, linkAction(path, false),
+          btn("重命名", () => edit("rename"), "menu-link menu-group", "rename"),
+          btn("移动", () => edit("move"), "menu-link", "move"),
+          btn("复制", () => edit("copy"), "menu-link", "copy"),
+          btn("移入回收站", () => edit("delete"), "menu-link menu-group destructive", "trash"));
         const label = e.Path ?? e.Name;
         row.append(menu(label + "的更多操作", options));
         pickRow(row, inspect, label);
@@ -410,7 +525,7 @@ export function files(
           true,
         );
         row.ondblclick = (ev) => {
-          if (!(ev.target as Element).closest("details,button"))
+          if (!(ev.target as Element).closest("details,button,input"))
             void Promise.resolve(open()).catch((e) => tell(errorText(e)));
         };
         results.append(row);
@@ -429,12 +544,12 @@ export function files(
       }
       if (!entries.length)
         results.replaceChildren(
-          term ? empty("没有匹配的文件", "试试文件名中的其他文字。", "search")
+          term ? empty("没有匹配的项目", "请更换关键词或调整筛选条件。", "search")
             : empty("此目录为空", "此处显示已发布的资料库文件，不是本地未同步的修改。"),
         );
     }
     if (term) {
-      const next = searchPages((head, path, offset) => api.Files(l.ID, head, path, offset, "name"), term);
+      const next = searchPages((head, path, offset) => api.Files(l.ID, head, path, offset, "name"), term, Infinity, filters.type.value, filters.since());
       const searchPage = async () => {
         const page = await next(isCurrentDirectory);
         if (!page) return;
@@ -442,8 +557,8 @@ export function files(
         if (results.parentElement !== pane) pane.replaceChildren(pageStatus, header, results);
         appendEntries(page.hits, 0);
         pageStatus.replaceChildren(sub(page.more
-          ? `已找到 ${entries.length} 个匹配文件，滚动到底部继续搜索。`
-          : `搜索完成，共 ${entries.length} 个匹配文件。`));
+          ? `已找到 ${entries.length} 个匹配项，滚动到底部继续搜索。`
+          : `搜索完成，共 ${entries.length} 个匹配项。`));
         if (page.more) pane.append(nextPage(searchPage));
       };
       pane.replaceChildren(sub("正在搜索此资料库…"));

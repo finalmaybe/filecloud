@@ -3,6 +3,7 @@ import {setByteSize} from './byte-size.js';
 import {fileIcon} from './file-icon.js';
 import {visibleFolderSizes} from './folder-sizes.js';
 import {searchPages} from './file-search.js';
+import {fileFilters} from './file-filters.js';
 import {bindFileSort} from './file-sort.js';
 import {setLocalTime} from './local-time.js';
 import {bindUploads} from './uploads.js';
@@ -24,9 +25,20 @@ let directoryRequest = new AbortController();
 let directoryCommit = page.get('commit');
 const currentPath = page.get('path') ?? '.';
 const api = workspace.dataset.api.replace(/\/files$/, '');
+let toolbarReady = false;
+const favorites = new Set();
+const loadedMarks = fetch(`${api}/marks`, {redirect: 'error'}).then(async response => {
+  if (!response.ok) return;
+  for (const mark of (await response.json()).Marks) if (mark.Favorite) favorites.add(mark.Path);
+}).catch(() => {});
+function saveMark(path, favorite) {
+  return fetch(`${api}/marks`, {method: 'POST', redirect: 'error', keepalive: true,
+    headers: {'Content-Type': 'application/json'}, body: JSON.stringify({Path: path, Favorite: favorite})});
+}
 const uploads = bindUploads(`${api}/uploads`, currentPath, () => reloadDirectory(null));
 bindFileSort(table.tHead, order, next => {
   order = next;
+  for (const link of document.querySelectorAll('#directory-path a[data-path]')) link.href = directoryLink(link.dataset.path);
   reloadDirectory(directoryCommit);
 });
 
@@ -76,6 +88,53 @@ function directoryLink(path) {
   return `${directoryPath}?${query}`;
 }
 
+function enableDirectoryToolbar(path, parent) {
+  if (!page.has('commit')) {
+    document.querySelector('#collect-here').href = `${directoryPath}/link?${new URLSearchParams({path, collect: '1'})}`;
+    document.querySelector('#directory-tools').hidden = false;
+    uploads.enable();
+  }
+  const nav = document.querySelector('#directory-path');
+  const trail = document.querySelector('#directory-trail');
+  const title = document.querySelector('#directory-title');
+  const ancestors = document.querySelector('#directory-ancestors');
+  const menu = ancestors.querySelector('.action-list');
+  if (path !== '.') {
+    const parentLink = document.querySelector('#directory-parent');
+    parentLink.dataset.path = parent;
+    parentLink.href = directoryLink(parent);
+    parentLink.hidden = false;
+    const parts = path.split('/');
+    const library = title.textContent;
+    title.textContent = parts.pop();
+    for (const [index, name] of [library, ...parts].entries()) {
+      const link = document.createElement('a');
+      link.textContent = name;
+      link.dir = 'auto';
+      link.dataset.path = parts.slice(0, index).join('/') || '.';
+      link.href = directoryLink(link.dataset.path);
+      trail.append(link);
+    }
+  }
+  title.title = title.textContent;
+  // Use the same links in the compact menu, nearest parent first.
+  const links = [...trail.children];
+  const nearestFirst = [...links].reverse();
+  new ResizeObserver(() => {
+    if (!nav.clientWidth) return;
+    if (trail.hidden) {
+      ancestors.hidden = true;
+      trail.hidden = false;
+      trail.replaceChildren(...links);
+    }
+    if (nav.scrollWidth > nav.clientWidth || title.scrollWidth > title.clientWidth) {
+      menu.replaceChildren(...nearestFirst);
+      trail.hidden = true;
+      ancestors.hidden = false;
+    } else ancestors.open = false;
+  }).observe(nav);
+}
+
 function directoryURL(commit, path, offset, sort = 'name') {
   const query = new URLSearchParams({Path: path});
   if (commit) query.set('CommitId', commit);
@@ -106,17 +165,12 @@ async function loadDirectory(url) {
     if (signal.aborted) return;
     directoryCommit = CommitId;
     actions.display(CommitId, Total);
-    if (!page.has('commit')) uploads.enable();
+    if (!toolbarReady) {
+      enableDirectoryToolbar(Path, Parent);
+      toolbarReady = true;
+    }
     status.textContent = '';
     if (!CommitId) { document.querySelector('#unpublished').hidden = false; return; }
-    if (Path !== '.') {
-      const root = document.querySelector('#directory-root');
-      const parent = document.querySelector('#directory-parent');
-      root.href = directoryLink('.');
-      parent.href = directoryLink(Parent);
-      root.hidden = parent.hidden = document.querySelector('#path-separator').hidden = false;
-      document.querySelector('#directory-title').textContent = Path;
-    }
     if (!Entries.length) { document.querySelector('#empty-directory').hidden = false; return; }
     for (const entry of Entries) {
       const path = Path === '.' ? entry.Name : `${Path}/${entry.Name}`;
@@ -146,6 +200,8 @@ function enableSearch() {
   const message = document.querySelector('#search-status');
   const more = document.querySelector('#search-more');
   const clear = document.querySelector('#clear-search');
+  const filters = fileFilters(() => update(true));
+  document.querySelector('#search-filters').append(filters.controls);
   let query = '', request, timer, browseScroll;
   const searchEnd = new IntersectionObserver(entries => {
     if (entries.some(entry => entry.isIntersecting) && !more.hidden && !more.disabled) more.click();
@@ -162,9 +218,9 @@ function enableSearch() {
   search.addEventListener('compositionend', update);
   window.addEventListener('pagehide', () => { clearTimeout(timer); request?.abort(); });
 
-  function update() {
+  function update(force = false) {
     const term = search.value.trim();
-    if (query === term) return;
+    if (query === term && force !== true) return;
     if (!query) browseScroll = window.scrollY;
     query = term;
     request?.abort();
@@ -180,6 +236,7 @@ function enableSearch() {
     table.tBodies[0].replaceChildren();
     more.hidden = table.hidden = true;
     if (!term) {
+      filters.reset();
       window.scrollTo(0, browseScroll);
       if (nextPage) observer.observe(footer);
       return;
@@ -188,7 +245,7 @@ function enableSearch() {
     request = new AbortController();
     const {signal} = request;
     // A sparse match must not trigger an unbounded crawl after a single keystroke.
-    const next = searchPages((head, path, offset) => readDirectory(directoryURL(head, path, offset), signal), term, 8);
+    const next = searchPages((head, path, offset) => readDirectory(directoryURL(head, path, offset), signal), term, 8, filters.type.value, filters.since());
     message.textContent = t('正在搜索此资料库…');
     timer = setTimeout(load, 250);
     more.onclick = load;
@@ -203,9 +260,9 @@ function enableSearch() {
         for (const entry of page.hits) appendEntry(table, page.commit, entry.Path, entry, true);
         const count = table.tBodies[0].rows.length;
         table.hidden = !count;
-        if (page.more) message.textContent = t('已找到 %s 个匹配文件，还有目录项未搜索。', count);
-        else if (count) message.textContent = t('搜索完成，共 %s 个匹配文件。', count);
-        else message.textContent = t('没有匹配的文件。试试文件名中的其他文字。');
+        if (page.more) message.textContent = t('已找到 %s 个匹配项，仍有目录未搜索。', count);
+        else if (count) message.textContent = t('搜索完成，共 %s 个匹配项。', count);
+        else message.textContent = t('没有匹配的项目。请更换关键词或调整筛选条件。');
         more.textContent = t('继续搜索');
         more.hidden = !page.more;
         // Scroll for more on long lists. A short or sparse list waits for the button.
@@ -230,7 +287,7 @@ function appendEntry(table, commit, path, entry, showPath = false) {
   if (showPath) {
     const detail = row.querySelector('.entry-path');
     detail.hidden = false;
-    detail.textContent = path;
+    detail.textContent = path.includes('/') ? path : t('根目录');
   }
   const cell = row.querySelector('.entry-size');
   if (entry.Size !== '') setByteSize(cell, entry.Size);
@@ -248,6 +305,53 @@ function appendEntry(table, commit, path, entry, showPath = false) {
   }
   const query = '?' + new URLSearchParams({commit, path});
   row.querySelector('.entry-link').href = folder ? directoryLink(path) : `${directoryPath}/file-preview${query}`;
+  row.querySelector('.entry-link').addEventListener('click', event => {
+    if (!(event.ctrlKey || event.metaKey || event.shiftKey)) void saveMark(path).catch(() => {});
+  });
+  row.querySelector('.share-file').href = `${directoryPath}/link${query}`;
+  if (folder) {
+    const collect = row.querySelector('.collect-files');
+    collect.href = `${directoryPath}/link${query}&collect=1`;
+    collect.hidden = page.has('commit');
+  }
+  const star = row.querySelector('.favorite-file');
+  const indicator = star.querySelector('svg').cloneNode(true);
+  indicator.classList.add('favorite-indicator');
+  indicator.setAttribute('aria-hidden', 'true');
+  const menu = star.closest('details');
+  const toggle = menu.querySelector('summary');
+  star.dataset.path = path;
+  function paintStar() {
+    const saved = favorites.has(path);
+    star.querySelector('span').textContent = t(saved ? '取消收藏' : '收藏');
+    star.setAttribute('aria-pressed', String(saved));
+    if (saved) menu.before(indicator);
+    else indicator.remove();
+  }
+  star.addEventListener('favorite-changed', paintStar);
+  loadedMarks.then(paintStar);
+  star.onclick = async () => {
+    star.disabled = true;
+    try {
+      await loadedMarks;
+      const add = !favorites.has(path);
+      if (!(await saveMark(path, add)).ok) throw new Error();
+      if (add) favorites.add(path); else favorites.delete(path);
+      for (const other of workspace.querySelectorAll('.favorite-file')) {
+        if (other.dataset.path === path) other.dispatchEvent(new Event('favorite-changed'));
+      }
+      document.querySelector('#feedback').textContent = t(add ? '已收藏' : '已取消收藏');
+    } catch {
+      const message = document.querySelector('#file-message');
+      message.textContent = t('无法保存收藏，请重试。');
+      message.hidden = false;
+      message.scrollIntoView({block: 'nearest'});
+    } finally {
+      star.disabled = false;
+      menu.open = false;
+      toggle.focus({preventScroll: true});
+    }
+  };
   const label = showPath ? path : entry.Name;
   row.querySelector('summary').setAttribute('aria-label', t('%s 的更多操作', label));
   actions.bindRow(row, commit, path, entry, showPath);
