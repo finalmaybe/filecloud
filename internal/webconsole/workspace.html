@@ -89,6 +89,7 @@
       <dialog class="panel library-dialog" id="view-{{.ID}}" aria-labelledby="view-title-{{.ID}}">
         <h2 id="view-title-{{.ID}}">{{t "查看链接"}}</h2>
         <p><bdi>{{.LibraryName}} / {{template "share-path" .Path}}</bdi></p>
+        <p class="link-stats">{{t "访问次数"}} {{.Views}} · {{if ne .Kind "Collect"}}{{t "下载次数"}} {{.Downloads}} · {{end}}{{t "最近访问"}} {{if .LastViewed}}<time datetime="{{unixTime .LastViewed}}">{{unixTime .LastViewed}}</time>{{else}}—{{end}}</p>
         <a class="share-url" id="url-{{.ID}}" href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.URL}}</a>
         <div class="dialog-actions">
           <small role="status" data-copy-status></small>

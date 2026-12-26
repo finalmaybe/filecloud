@@ -132,6 +132,7 @@ func metadataMigrations() []migration {
 		}},
 		{version: 14, statements: totpMigration},
 		{version: 15, statements: workspaceMigration},
+		{version: 16, statements: appearanceMigration},
 	}
 }
 

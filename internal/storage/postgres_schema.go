@@ -16,7 +16,9 @@ var postgresSchemaP1 string
 func postgresMigrations() []string {
 	// The new tables use the same bytewise text ordering as the SQLite transfer source.
 	p2 := strings.ReplaceAll(strings.Join(workspaceMigration, ";\n"), " TEXT ", ` TEXT COLLATE pg_catalog."C" `)
-	return []string{postgresSchemaP1, `SET LOCAL search_path = filecloud, pg_temp; ` + p2}
+	p3 := strings.ReplaceAll(strings.Join(appearanceMigration, ";\n"), " TEXT ", ` TEXT COLLATE pg_catalog."C" `)
+	const prefix = `SET LOCAL search_path = filecloud, pg_temp; `
+	return []string{postgresSchemaP1, prefix + p2, prefix + p3}
 }
 
 // postgresSchema runs while the caller holds the database lifecycle lock.

@@ -1,4 +1,5 @@
 import {t} from './i18n.js';
+import {bindMoves} from './file-tools.js';
 
 // While all is set, names records exceptions, including across unloaded pages.
 class FileSelection {
@@ -100,11 +101,24 @@ export function bindFileActions({api, folder, pinned, refresh, readFolders}) {
     button.onclick = () => open(action, {CommitId: commit, Directory: folder, ...selection.payload()}, selection.count);
   }
 
+  if (!pinned) bindMoves(document.querySelector('#content'), name => selection.has(name), (name, destination) => {
+    const batch = selection.has(name);
+    const items = batch ? selection.payload() : {Names:[name]};
+    open('move', {CommitId:commit, Directory:folder, ...items}, batch ? selection.count : 1, null, destination);
+  });
+
   function bindRow(row, id, path, entry, search) {
     if (!search) {
       const check = addCheckbox(row.querySelector('.entry-cell'), t('选择 %s', entry.Name));
       check.value = entry.Name;
       check.checked = selection.has(entry.Name);
+      if (!pinned) {
+        const tr = check.closest('tr');
+        tr.draggable = true;
+        tr.dataset.dragName = entry.Name;
+        if (entry.Type === 'Directory') tr.dataset.dropPath = path;
+        tr.querySelector('.entry-link').draggable = false;
+      }
     }
     const menu = row.querySelector('.row-actions');
     const summary = menu.querySelector('summary');
@@ -120,7 +134,7 @@ export function bindFileActions({api, folder, pinned, refresh, readFolders}) {
     }
   }
 
-  function open(action, source, count, entry) {
+  function open(action, source, count, entry, destination) {
     if (action === 'archive') return downloadArchive(api + '/archive', source);
     if (pinned) return;
     const deleting = action === 'delete';
@@ -150,7 +164,7 @@ export function bindFileActions({api, folder, pinned, refresh, readFolders}) {
       input.closest('label').hidden = input.disabled = picking;
       input.value = action === 'rename' ? single : '';
       document.querySelector('#destination-picker').hidden = !picking;
-      if (picking) picker = bindDestination(source, action, readFolders, submit, error);
+      if (picking) picker = bindDestination(source, action, readFolders, submit, error, destination);
     }
     cancel.onclick = () => dialog.close();
     dialog.oncancel = e => { if (saving) e.preventDefault(); };
@@ -232,7 +246,7 @@ export function bindFileActions({api, folder, pinned, refresh, readFolders}) {
   }};
 }
 
-function bindDestination(source, action, readFolders, submit, error) {
+function bindDestination(source, action, readFolders, submit, error, destination) {
   const pathBar = document.querySelector('#destination-path');
   const list = document.querySelector('#destination-list');
   const status = document.querySelector('#destination-status');
@@ -296,7 +310,7 @@ function bindDestination(source, action, readFolders, submit, error) {
       more.onclick = () => load(path, offset);
     }
   }
-  load(source.Directory);
+  load(destination ?? source.Directory);
   return {get path() { return current; }, stop() { controller.abort(); }, busy(on) {
     document.querySelector('#destination-picker').inert = on;
   }};

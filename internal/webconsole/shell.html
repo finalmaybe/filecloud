@@ -3,12 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light">
+  <meta name="color-scheme" content="light dark">
   <title>{{.Title}} · Filecloud</title>
   <link rel="stylesheet" href="/assets/console.css">
   <script type="module" src="/assets/console.js"></script>
   {{if eq .View "libraries"}}<script type="module" src="/assets/libraries.js"></script>{{else if eq .View "library"}}<script type="module" src="/assets/files.js"></script>{{end}}
-  {{if or (eq .View "file-preview") (eq .View "library")}}<link rel="stylesheet" href="/assets/viewer.css"><link rel="stylesheet" href="/assets/office-preview.css"><script type="module" src="/assets/viewer.js"></script>{{end}}
+  {{if eq .View "discover"}}<script type="module" src="/assets/discover-web.js"></script>{{end}}
+  {{if eq .View "file-preview" "library" "discover"}}<link rel="stylesheet" href="/assets/viewer.css"><link rel="stylesheet" href="/assets/office-preview.css"><script type="module" src="/assets/viewer.js"></script>{{end}}
+  <link rel="stylesheet" href="/assets/experience.css">
   <link rel="icon" type="image/svg+xml" href="/assets/atlas.svg">
 </head>
 <body{{if eq .View "file-preview"}} class="viewer-page"{{else if not .SignedIn}} class="standalone"{{end}}>
@@ -56,9 +58,12 @@
       {{else}}
       <p class="rail-label">{{t "文件空间"}}</p>
       <a href="/libraries" {{if eq .View "libraries"}}aria-current="page"{{end}}>{{template "icon" "folder"}}{{t "资料库"}}</a>
+      <a href="/search" {{if eq .Title (t "全局搜索")}}aria-current="page"{{end}}>{{template "icon" "search"}}{{t "全局搜索"}}</a>
+      <a href="/photos" {{if eq .Title (t "相册")}}aria-current="page"{{end}}>{{template "icon" "image"}}{{t "相册"}}</a>
       <a href="/favorites" {{if eq .Title (t "收藏")}}aria-current="page"{{end}}>{{template "icon" "star"}}{{t "收藏"}}</a>
       <a href="/recent" {{if eq .Title (t "最近访问")}}aria-current="page"{{end}}>{{template "icon" "history"}}{{t "最近访问"}}</a>
       <a href="/links" {{if eq .View "links"}}aria-current="page"{{end}}>{{template "icon" "share"}}{{t "我的分享"}}</a>
+      <a href="/storage" {{if eq .Title (t "存储空间")}}aria-current="page"{{end}}>{{template "icon" "server"}}{{t "存储空间"}}</a>
       <a href="/deleted-libraries" {{if eq .View "deleted-libraries"}}aria-current="page"{{end}}>{{template "icon" "trash"}}{{t "最近删除"}}</a>
       {{$lib := ""}}{{if eq .View "library"}}{{$lib = .Data.ID}}{{else if or (eq .View "file-history") (eq .View "trash") (eq .View "retention") (eq .View "app-passwords")}}{{$lib = .Data.LibraryID}}{{end}}
       {{if $lib}}
@@ -98,6 +103,10 @@
     </section>
     {{else if eq .View "public-link"}}{{template "public-link" .}}
     {{else if eq .View "devices" "deleted-libraries" "links" "link-form" "marks"}}{{template "workspace-tools" .}}
+    {{else if eq .View "discover"}}
+    <section class="discover" data-discover="{{.Data}}"></section>
+    <template id="discover-icon">{{template "icon" "file"}}</template>
+    {{template "viewer-dialog"}}
     {{else if eq .View "libraries"}}{{template "libraries" .}}
     {{else if eq .View "library"}}{{template "library" .Data}}
     {{else if eq .View "file-history"}}{{if .Message}}<p role="status">{{.Message}}</p>{{end}}{{template "file-history" .Data}}

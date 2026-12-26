@@ -1,5 +1,30 @@
 import {fileIcon} from './file-icon.js';
 
+// Round-robin traversal gives each library its own pinned snapshot and cursor.
+export function searchLibraries(libraries, read, query, kind, since) {
+  const pending = libraries.map(library => ({library, next: searchPages(
+    (head, path, offset) => read(library.id, head, path, offset), query, 1, kind, since)}));
+  return async (active, budget = 12) => {
+    const hits = [], failed = [];
+    while (pending.length && budget-- > 0 && active()) {
+      const job = pending.shift();
+      try {
+        const page = await job.next(active);
+        if (!page || !active()) return;
+        for (const entry of page.hits) {
+          hits.push({...entry, library: job.library, commit: page.commit});
+        }
+        if (page.more) pending.push(job);
+        if (hits.length >= 100) break;
+      } catch {
+        if (!active()) return;
+        failed.push(job.library.name);
+      }
+    }
+    return {hits, failed, more: !!pending.length};
+  };
+}
+
 // Only directory pages are read. All paths and continuations belong to the Head
 // returned by the first root page, even if another device publishes mid-search.
 export function searchPages(read, query, pageBudget = Infinity, kind = 'file', since = '') {

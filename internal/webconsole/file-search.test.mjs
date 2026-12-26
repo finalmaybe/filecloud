@@ -1,6 +1,25 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {searchPages} from './assets/file-search.js';
+import {searchLibraries, searchPages} from './assets/file-search.js';
+
+test('global search keeps per-library versions, visits each root and reports partial failures', async () => {
+  const libraries = ['a','b','removed'].map(id => ({id, name:id}));
+  const next = searchLibraries(libraries, async (id, commit, dir) => {
+    if (id === 'removed') throw new Error('gone');
+    if (dir === '.') {
+      assert.equal(commit, '');
+      return {CommitId:id, Entries:[{Type:'Directory',Name:'sub'}]};
+    }
+    assert.equal(commit, id);
+    return {CommitId:id, Entries:[{Type:'File',Name:'same.png'}]};
+  }, 'same', 'image');
+  const first = await next(() => true, 3);
+  assert.equal(first.more, true);
+  assert.deepEqual(first.failed, ['removed']);
+  const last = await next(() => true);
+  assert.equal(last.more, false);
+  assert.deepEqual(last.hits.map(f => [f.library.id, f.commit, f.Path]), [['a','a','sub/same.png'],['b','b','sub/same.png']]);
+});
 
 test('sparse searches yield to the caller and resume at the same snapshot and offset', async () => {
   const calls = [];

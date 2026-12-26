@@ -1184,9 +1184,19 @@ func stageCheckoutFileAt(ctx context.Context, db *sql.DB, options bindOptions, v
 	file, _ := object.VerifyFile(fileData, value.id)
 	progress := progressFor(ctx)
 	progress.current(value.path)
+	// verifiedCheckoutTempID authenticated the entire prefix. Reuse its full
+	// blocks on resume; rewrite a partial tail from the last block boundary.
 	var written int64
+	largeReplacement := options.syncFileReplacement != "" && file.Size >= parallelHashSize
+	if largeReplacement {
+		written = info.Size() / object.MaxBlockSize * object.MaxBlockSize
+		if progress != nil {
+			progress.Bytes += written
+		}
+	}
 	var buf []byte
-	for index, blockID := range file.Blocks {
+	for index := int(written / object.MaxBlockSize); index < len(file.Blocks); index++ {
+		blockID := file.Blocks[index]
 		if err := ctx.Err(); err != nil {
 			return nil, errors.Join(err, temp.Close())
 		}
@@ -1207,14 +1217,16 @@ func stageCheckoutFileAt(ctx context.Context, db *sql.DB, options bindOptions, v
 		if int64(len(block)) != length {
 			return nil, errors.Join(errors.New("checkout file size mismatch"), temp.Close())
 		}
-		count, err := temp.WriteAt(block, written)
-		written += int64(count)
-		if progress != nil {
-			progress.Bytes += int64(count)
-			progress.emit(false)
+		if largeReplacement && written >= info.Size() && index+1 < len(file.Blocks) {
+			block = sparseBlockPrefix(block)
 		}
-		if err != nil || count != len(block) {
+		if count, err := temp.WriteAt(block, written); err != nil || count != len(block) {
 			return nil, errors.Join(errors.New("write checkout file failed"), err, temp.Close())
+		}
+		written += length
+		if progress != nil {
+			progress.Bytes += length
+			progress.emit(false)
 		}
 	}
 	if written != file.Size {

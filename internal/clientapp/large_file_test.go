@@ -103,6 +103,23 @@ func TestLargeReplacementReusesLocalBlocks(t *testing.T) {
 	}
 }
 
+func TestLargeReplacementPreservesZeroExtents(t *testing.T) {
+	pair, data := largeReplacementPair(t)
+	clear(data[object.MaxBlockSize : 2*object.MaxBlockSize])
+	data[3*object.MaxBlockSize-1] = 9
+	clear(data[4*object.MaxBlockSize:])
+	if err := os.WriteFile(filepath.Join(pair.publisherTree, "large"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	pair.syncPublisher(t)
+	pair.syncSubscriber(t)
+	got, err := os.ReadFile(filepath.Join(pair.subscriberTree, "large"))
+	if err != nil || !bytes.Equal(data, got) {
+		t.Fatalf("sparse replacement content or final length changed: %v", err)
+	}
+	pair.assertNoFollowupPublication(t)
+}
+
 func TestLargeReplacementDetectsSameSizeSave(t *testing.T) {
 	for _, stage := range []string{"staging", "before commit", "before unlink"} {
 		t.Run(stage, func(t *testing.T) {

@@ -1,5 +1,5 @@
 :root {
-  color-scheme: light;
+  color-scheme: light dark;
   --canvas: #f5f5f7;
   --paper: #fff;
   --side: #f3f4f6;
@@ -311,6 +311,7 @@ strong {
   overflow: hidden;
 }
 #sidebar {
+  overflow-y: auto;
   width: 220px;
   flex: none;
   background: var(--side);
@@ -796,7 +797,7 @@ main > .pane {
 .field > input,
 .field > textarea,
 select {
-  background: white;
+  background: var(--paper);
   border: 1px solid #c9cbd1;
   border-radius: 8px;
   padding: 7px 10px;
@@ -975,6 +976,8 @@ dialog > .actions > button {
   width: 36px;
   height: 36px;
 }
+.grid-photo, .file-grid .identity > .icon:has(+ .grid-photo[src]) { display: none; }
+.file-grid .identity > .grid-photo { display: block; width: 86px; height: 86px; border-radius: 6px; object-fit: cover; }
 .file-grid .file-row > span {
   font-size: 12px;
   color: var(--sub);
@@ -1113,7 +1116,7 @@ dialog {
   width: min(465px, calc(100% - 32px));
   max-height: calc(100% - 40px);
   border: 1px solid #d2d4db;
-  background: white;
+  background: var(--paper);
   color: var(--ink);
   border-radius: 16px;
   padding: 24px;
@@ -1947,7 +1950,19 @@ dialog.wizard-dialog {
 }
 .row-menu[open] summary,
 .row-menu summary:hover {
-  background: #dbe7f5;
+  background: var(--selected);
+}
+@media (prefers-color-scheme: dark) {
+  button, .search, .field > :is(input, textarea), select, .actions > .row-menu > summary { border-color: var(--control-line); }
+  button:hover, .library-row:hover, .file-row:hover, .tree-row:hover, .preview pre, .wizard-intro { background: var(--hover); }
+  button:active, .tag, .badge { background: var(--selected); }
+  button.outline, .link, .tabs button.active, .tag, .file-filters button { color: var(--accent); }
+  button.primary, .segments button.active, .nav-button[aria-current='page'], .steps .current b { background: #0665c8; border-color: #0665c8; }
+  .feedback, .session-warning, #notice:not(.success), .compare > .section + section .changed { color: var(--warning); background: var(--warning-bg); border-color: var(--line); }
+  .setting-row > .icon { color: var(--sub); }
+  .document-cover { color: var(--ink); background: var(--canvas); border-color: var(--line); }
+  .red, .trash-delete, .trash-delete > .icon:first-child, .menu-items .menu-link.destructive, button.destructive, dialog:has(.cloud-target) button.danger { color: var(--danger); }
+  dialog:has(.cloud-target) button.danger:hover { background: #54221f; }
 }
 .menu-items {
   max-height: min(50vh, 380px);
@@ -1958,7 +1973,7 @@ dialog.wizard-dialog {
   top: 100%;
   min-width: 145px;
   padding: 4px;
-  background: white;
+  background: var(--paper);
   border: 1px solid var(--line);
   border-radius: 9px;
   box-shadow: 0 6px 22px #0002;

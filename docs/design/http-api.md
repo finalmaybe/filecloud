@@ -231,9 +231,19 @@ LibraryId 由客户端生成 UUID，并只在当前认证用户的所有者作�
 
 `POST /archive` 使用 `application/x-www-form-urlencoded`（最多 4 MiB），同样传入 `CommitId`、`Directory`，重复 `Names`，或传 `All=1` 和可重复的 `Except`。支持仍可读取的历史快照。示例：`Directory=.&CommitId=…&Names=docs&Names=notes.txt`。成功为 `200 application/zip` 附件，相对于所选目录保留层级、空目录和文件修改时间。单选以条目名命名，多选为 `Filecloud.zip`。最多包含 100,000 个路径，路径名累计最多 32 MiB；超限返回 `413/3005`。先核对选择和目录范围，再逐块校验、流式输出 ZIP（Store，不二次压缩）。开始传输后读取或校验失败会中断连接，需重新下载。
 
-## 收藏与最近访问
+## 收藏、最近访问与文件夹外观
 
-`GET /v1/libraries/{LibraryId}/marks` 返回当前账号的 `Marks` 列表。每项含 `Library`、`Name`（库名）、`Path`、`Favorite` 和 `Visited`（Unix 毫秒，0 表示没有访问记录）。`POST` 同一路径提交 `{"Path":"docs/a.txt","Favorite":true}` 收藏，`false` 取消；省略 `Favorite` 记录最近访问。记录访问和添加收藏只接受当前已发布路径。支持 Bearer 和同源浏览器会话。
+`GET /v1/libraries/{LibraryId}/marks` 返回当前账号的 `Marks` 列表。每项含 `Library`、`Name`（库名）、`Path`、`Favorite`、`Appearance` 和 `Visited`（Unix 毫秒，0 表示没有访问记录）。`POST` 同一路径提交 `{"Path":"docs/a.txt","Favorite":true}` 收藏，`false` 取消；同时省略 `Favorite` 和 `Appearance` 记录最近访问。记录访问和添加收藏只接受当前已发布路径。支持 Bearer 和同源浏览器会话。
+
+- `POST .../marks` 提交 `{"Path":"docs","CommitId":"…","Appearance":"purple:work"}` 设置文件夹外观，传空字符串恢复默认。颜色可选 `blue/green/orange/red/purple/gray`，图标可选 `folder/star/image/music/work`。只允许当前 Head 的目录，提交已变更时返回 412；与 `Favorite` 互斥。外观不写入文件内容或发布新版本。
+- `GET .../marks?Path=docs` 返回 `ActiveLinks`，仅统计当前账号对该路径直接创建、尚在有效期且仍有额度的链接。
+
+## 缩略图与空间统计
+
+以下只读接口均使用当前所有者的资料库范围，接受 Bearer 或同源浏览器会话。
+
+- `GET /v1/libraries/{LibraryId}/thumbnail?CommitId=…&Path=…` 从指定已发布快照读取图片，返回长边不超过 384 像素的 JPEG。输入限 32 MiB、2400 万像素，超出字节限制返回 413，尺寸超限或格式不支持返回 415。响应禁止缓存。
+- `GET /v1/libraries/{LibraryId}/space` 返回 `CommitId`（未发布时为 null）、`ContentBytes`（当前文件、有效历史和回收站仍引用的内容块按库去重后的字节数）、`Versions`（当前版本以外的有效历史快照数）、`Reclaimable`（历史保留 1 天可释放的独占块字节数）。不计元数据、未发布对象和文件系统开销。这里只预览，不返回修改保留策略所需的确认凭据。
 
 ## 文件上传
 

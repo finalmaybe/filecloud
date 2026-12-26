@@ -22,12 +22,12 @@ function enableViewer(viewer, body) {
   const next = viewer.querySelector('.viewer-next');
   let links = [], index, opener, request;
 
-  document.querySelector('.file-workspace').addEventListener('click', event => {
+  document.querySelector('.file-workspace, .discover').addEventListener('click', event => {
     const link = event.target.closest('.open-preview');
     if (!link || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     opener = link;
-    links = [...link.closest('.files').querySelectorAll('.open-preview')];
+    links = [...link.closest('.files, .discover').querySelectorAll('.open-preview')];
     history.pushState({fileViewer: true}, '', link.href);
     show(links.indexOf(link));
   });
@@ -38,11 +38,14 @@ function enableViewer(viewer, body) {
       if (restored >= 0) show(restored);
     } else if (viewer.open) {
       request.abort();
+      viewer.classList.remove('expanded-view');
       viewer.close();
       body.replaceChildren();
       opener.focus({preventScroll: true});
     }
   });
+  const expand = viewer.querySelector('.expand-preview');
+  expand.onclick = () => expand.setAttribute('aria-pressed', String(viewer.classList.toggle('expanded-view')));
   exit.addEventListener('click', () => history.back());
   viewer.addEventListener('cancel', event => { event.preventDefault(); history.back(); });
   viewer.addEventListener('click', event => { if (event.target === viewer) history.back(); });
@@ -103,7 +106,10 @@ function enableViewer(viewer, body) {
     url.searchParams.set('mode', 'download');
     download.href = url.href;
     body.replaceChildren(message('正在打开文件…'));
-    if (!viewer.open) viewer.showModal();
+    if (!viewer.open) {
+      expand.setAttribute('aria-pressed','false');
+      viewer.showModal();
+    }
     request?.abort();
     request = new AbortController();
     const {signal} = request;

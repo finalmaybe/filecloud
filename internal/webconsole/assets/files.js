@@ -8,6 +8,7 @@ import {bindFileSort} from './file-sort.js';
 import {setLocalTime} from './local-time.js';
 import {bindUploads} from './uploads.js';
 import {bindFileActions} from './file-actions.js';
+import {customizeFolder, paintFolder} from './file-tools.js';
 
 const directoryPath = location.pathname;
 const page = new URLSearchParams(location.search);
@@ -26,11 +27,21 @@ let directoryCommit = page.get('commit');
 const currentPath = page.get('path') ?? '.';
 const api = workspace.dataset.api.replace(/\/files$/, '');
 let toolbarReady = false;
-const favorites = new Set();
-const loadedMarks = fetch(`${api}/marks`, {redirect: 'error'}).then(async response => {
-  if (!response.ok) return;
-  for (const mark of (await response.json()).Marks) if (mark.Favorite) favorites.add(mark.Path);
-}).catch(() => {});
+const favorites = new Set(), styles = new Map();
+let loadedMarks = readMarks();
+async function readMarks() {
+  try {
+    const response = await fetch(`${api}/marks`, {redirect: 'error'});
+    if (!response.ok) return;
+    const {Marks} = await response.json();
+    favorites.clear();
+    styles.clear();
+    for (const mark of Marks) {
+      if (mark.Favorite) favorites.add(mark.Path);
+      if (mark.Appearance) styles.set(mark.Path, mark.Appearance);
+    }
+  } catch { /* Listing files does not require personal marks. */ }
+}
 function saveMark(path, favorite) {
   return fetch(`${api}/marks`, {method: 'POST', redirect: 'error', keepalive: true,
     headers: {'Content-Type': 'application/json'}, body: JSON.stringify({Path: path, Favorite: favorite})});
@@ -46,6 +57,7 @@ const actions = bindFileActions({
   api, folder: currentPath, pinned: page.has('commit'),
   refresh() {
     if (browse.hidden) document.querySelector('#clear-search').click();
+    loadedMarks = readMarks();
     reloadDirectory(null);
   },
   readFolders: (id, path, offset, signal) => readDirectory(`${directoryURL(id, path, offset)}&FoldersOnly=1`, signal),
@@ -102,6 +114,7 @@ function enableDirectoryToolbar(path, parent) {
   if (path !== '.') {
     const parentLink = document.querySelector('#directory-parent');
     parentLink.dataset.path = parent;
+    parentLink.dataset.dropPath = parent;
     parentLink.href = directoryLink(parent);
     parentLink.hidden = false;
     const parts = path.split('/');
@@ -112,6 +125,7 @@ function enableDirectoryToolbar(path, parent) {
       link.textContent = name;
       link.dir = 'auto';
       link.dataset.path = parts.slice(0, index).join('/') || '.';
+      link.dataset.dropPath = link.dataset.path;
       link.href = directoryLink(link.dataset.path);
       trail.append(link);
     }
@@ -315,11 +329,44 @@ function appendEntry(table, commit, path, entry, showPath = false) {
     collect.hidden = page.has('commit');
   }
   const star = row.querySelector('.favorite-file');
+  const menu = star.closest('details');
+  const toggle = menu.querySelector('summary');
+  const inspector = row.querySelector('.show-info');
+  inspector.dataset.path = path;
+  inspector.dataset.commit = commit;
+  if (folder) {
+    const customize = row.querySelector('.customize-folder');
+    const icon = row.querySelector('.entry-link .icon');
+    customize.hidden = page.has('commit');
+    customize.dataset.path = path;
+    const paint = () => paintFolder(icon, styles.get(path));
+    customize.addEventListener('appearance-changed', paint);
+    loadedMarks.then(() => { if (styles.has(path)) paint(); });
+    customize.onclick = async () => {
+      menu.open = false;
+      toggle.focus({preventScroll:true});
+      await loadedMarks;
+      customizeFolder(entry.Name, styles.get(path), async value => {
+        const res = await fetch(`${api}/marks`, {method:'POST',redirect:'error',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({Path:path,CommitId:commit,Appearance:value})});
+        if (!res.ok) throw new Error();
+        styles.set(path,value);
+        for (const other of workspace.querySelectorAll('.customize-folder')) {
+          if (other.dataset.path === path) other.dispatchEvent(new Event('appearance-changed'));
+        }
+      });
+    };
+  } else {
+    const link = row.querySelector('.open-preview');
+    link.title = t('空格键快速预览');
+    link.setAttribute('aria-keyshortcuts','Space');
+    link.onkeydown = event => {
+      if (event.key === ' ' && !event.repeat) { event.preventDefault(); link.click(); }
+    };
+  }
   const indicator = star.querySelector('svg').cloneNode(true);
   indicator.classList.add('favorite-indicator');
   indicator.setAttribute('aria-hidden', 'true');
-  const menu = star.closest('details');
-  const toggle = menu.querySelector('summary');
   star.dataset.path = path;
   function paintStar() {
     const saved = favorites.has(path);

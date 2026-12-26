@@ -13,6 +13,10 @@ import * as syncignore$0 from "../internal/syncignore/models.js";
 // @ts-ignore: Unused imports
 import * as $models from "./models.js";
 
+export function ActiveLinks(id: string, file: string): $CancellablePromise<number> {
+    return $Call.ByName("main.Workspace.ActiveLinks", id, file);
+}
+
 export function AppPasswords(id: string): $CancellablePromise<void> {
     return $Call.ByName("main.Workspace.AppPasswords", id);
 }
@@ -99,6 +103,10 @@ export function Files(id: string, commit: string, dir: string, offset: number, o
 
 export function FinishRestore(v: $models.RestoreImpact, confirm: boolean): $CancellablePromise<void> {
     return $Call.ByName("main.Workspace.FinishRestore", v, confirm);
+}
+
+export function FolderAppearance(id: string, commit: string, folder: string, appearance: string): $CancellablePromise<void> {
+    return $Call.ByName("main.Workspace.FolderAppearance", id, commit, folder, appearance);
 }
 
 export function ForgetUnavailableSession(): $CancellablePromise<void> {
@@ -225,6 +233,10 @@ export function Snapshot(): $CancellablePromise<$models.View | null> {
     return $Call.ByName("main.Workspace.Snapshot");
 }
 
+export function Space(id: string): $CancellablePromise<$models.SpaceReport> {
+    return $Call.ByName("main.Workspace.Space", id);
+}
+
 /**
  * StartLogin returns true only if the server requires a separate authenticator code.
  */
@@ -234,6 +246,10 @@ export function StartLogin(server: string, username: string, password: string, d
 
 export function SyncSelection(id: string): $CancellablePromise<syncignore$0.Selection> {
     return $Call.ByName("main.Workspace.SyncSelection", id);
+}
+
+export function Thumbnail(id: string, commit: string, file: string): $CancellablePromise<string> {
+    return $Call.ByName("main.Workspace.Thumbnail", id, commit, file);
 }
 
 export function Trash(id: string, before: number): $CancellablePromise<$models.TrashPage> {

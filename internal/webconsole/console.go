@@ -115,7 +115,7 @@ func NewHandler(origin *auth.BrowserOrigin, config Config) (http.Handler, error)
 	mux.HandleFunc("POST /accounts/reset", c.admin(c.saveAccount))
 	mux.HandleFunc("POST /accounts/{account}/clear-totp", c.admin(c.clearAccountTOTP))
 	mux.HandleFunc("POST /accounts/{account}/delete", c.admin(c.deleteAccount))
-	for _, name := range []string{"assets/console.css", "assets/atlas.svg", "assets/console.js", "assets/share-links.js", "assets/page-end.js", "assets/trash-selection.js", "assets/i18n.js", "assets/local-time.js", "assets/byte-size.js", "assets/file-icon.js", "assets/file-search.js", "assets/file-filters.js", "assets/file-sort.js", "assets/folder-sizes.js", "assets/libraries.js", "assets/files.js", "assets/file-actions.js", "assets/uploads.js", "assets/upload-transfer.js", "assets/folder-upload.js", "assets/viewer.js", "assets/sheet-tabs.js", "assets/viewer.css", "assets/office-preview.css"} {
+	for _, name := range []string{"assets/console.css", "assets/experience.css", "assets/discover.js", "assets/discover-web.js", "assets/file-tools.js", "assets/atlas.svg", "assets/console.js", "assets/share-links.js", "assets/page-end.js", "assets/trash-selection.js", "assets/i18n.js", "assets/local-time.js", "assets/byte-size.js", "assets/file-icon.js", "assets/file-search.js", "assets/file-filters.js", "assets/file-sort.js", "assets/folder-sizes.js", "assets/libraries.js", "assets/files.js", "assets/file-actions.js", "assets/uploads.js", "assets/upload-transfer.js", "assets/folder-upload.js", "assets/viewer.js", "assets/sheet-tabs.js", "assets/viewer.css", "assets/office-preview.css"} {
 		mux.HandleFunc("GET /"+name, func(w http.ResponseWriter, r *http.Request) {
 			http.ServeFileFS(w, r, files, name)
 		})
@@ -146,7 +146,7 @@ func NewHandler(origin *auth.BrowserOrigin, config Config) (http.Handler, error)
 }
 
 func (c *console) render(w http.ResponseWriter, r *http.Request, status int, p page) {
-	if p.View == "library" {
+	if p.View == "library" || p.View == "discover" {
 		// The directory viewer needs a frame for the browser's native PDF reader.
 		w.Header().Set("Content-Security-Policy", w.Header().Get("Content-Security-Policy")+"; frame-src 'self'")
 	}

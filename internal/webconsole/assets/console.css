@@ -1,5 +1,5 @@
 :root {
-  color-scheme: light;
+  color-scheme: light dark;
   --canvas: #f5f5f7; --paper: #fff; --side: #f3f4f6;
   --ink: #1d1d1f; --quiet: #6b6b70; --line: #e5e5ea;
   --blue: #007aff; --selected: #e3efff;

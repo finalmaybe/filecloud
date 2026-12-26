@@ -27,6 +27,10 @@ func TestRetentionPreviewAndSweepExpiredPublishedBlocks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	usage, err := s.LibrarySpace(ctx, l, now)
+	if err != nil || usage.Versions != 2 || usage.ContentBytes != int64(len("basebranchcurrent")) || usage.Reclaimable != int64(len("basebranch")) {
+		t.Fatalf("retained content or reclaimable space: %+v %v", usage, err)
+	}
 	next := Retention{HistoryDays: 10}
 	preview, err := s.PreviewRetention(ctx, l, next, now)
 	if err != nil || preview.Count != 2 || preview.Bytes != int64(len("basebranch")) || preview.Token == "" || preview.First != "2026-08-18" {

@@ -264,6 +264,8 @@
         <div class="action-list">
           {{if eq . "Directory"}}<button type="button" data-file-action="archive">{{template "icon" "download"}}{{t "打包下载"}}</button>{{else}}<a class="download-file">{{template "icon" "download"}}{{t "下载"}}</a>
           <a class="open-versions" aria-controls="version-sidebar">{{template "icon" "history"}}{{t "版本历史"}}</a>{{end}}
+          <button type="button" class="show-info" aria-controls="version-sidebar">{{template "icon" "info"}}{{t "显示简介"}}</button>
+          {{if eq . "Directory"}}<button type="button" class="customize-folder" aria-haspopup="dialog">{{template "icon" "folder"}}{{t "自定义文件夹"}}</button>{{end}}
           <button type="button" class="favorite-file">{{template "icon" "star"}}<span>{{t "收藏"}}</span></button>
           <a class="share-file" aria-haspopup="dialog">{{template "icon" "share"}}{{t "只读分享"}}</a>
           {{if eq . "Directory"}}<a class="collect-files" aria-haspopup="dialog">{{template "icon" "upload"}}{{t "收集文件"}}</a>{{end}}

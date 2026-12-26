@@ -181,6 +181,8 @@ func NewHandler(store *storage.Store, logger *log.Logger, config Config) (*Catal
 		"POST /v1/libraries/{LibraryId}/uploads/blocks":            h.uploadBlock,
 		"POST /v1/libraries/{LibraryId}/uploads":                   catalog.publishUpload,
 		"GET /v1/libraries/{LibraryId}/size":                       catalog.getLibrarySize,
+		"GET /v1/libraries/{LibraryId}/thumbnail":                  catalog.thumbnail,
+		"GET /v1/libraries/{LibraryId}/space":                      catalog.space,
 	} {
 		mux.HandleFunc(pattern, handle)
 		if config.BrowserOrigin != nil {

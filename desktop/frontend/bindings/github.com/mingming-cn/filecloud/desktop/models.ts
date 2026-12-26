@@ -68,6 +68,7 @@ export interface FileEntry {
 
 export interface FileMark {
     "Path": string;
+    "Appearance": string;
     "Favorite": boolean;
     "Visited": number;
 }
@@ -170,6 +171,13 @@ export interface Review {
     "Deleted": number;
     "Tracked": number;
     "UndoStarted": boolean;
+}
+
+export interface SpaceReport {
+    "Versions": number;
+    "ContentBytes": number;
+    "Reclaimable": number;
+    "CommitId": string;
 }
 
 export interface SyncProgress {

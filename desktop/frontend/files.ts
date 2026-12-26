@@ -30,7 +30,8 @@ import { searchPages } from "./file-search.js";
 import { fileFilters } from "./file-filters.js";
 import { changeFiles, showMarks, type CloudAction } from "./cloud-actions.js";
 import { bindFileSort } from "./file-sort.js";
-import { visibleFolderSizes } from "./folder-sizes.js";
+import { visibleFolderSizes, visibleItems } from "./folder-sizes.js";
+import { bindMoves, customizeFolder, paintFolder } from './file-tools.js';
 
 type ListedEntry = FileEntry & { Path?: string };
 
@@ -42,10 +43,12 @@ export function files(
   side: HTMLElement,
   bar: HTMLElement,
   back: () => void,
+  initial?: {path:string; commit:string},
 ) {
   const listPane = host.closest<HTMLElement>(".pane")!,
     detail = listPane.closest(".detail-host")!;
   const folderSizes = visibleFolderSizes();
+  const thumbnails = visibleItems();
   const directoryHeader = fileHeader(), content = box("");
   host.replaceChildren(directoryHeader, content);
   let order = "name", grid = false;
@@ -69,6 +72,7 @@ export function files(
       if (detail.parentElement === parent) return;
       pageObserver?.disconnect();
       folderSizes.reset();
+      thumbnails.reset();
       lifetime.disconnect();
     });
     lifetime.observe(parent, { childList: true });
@@ -82,13 +86,18 @@ export function files(
     }
   });
   const favorites = new Set<string>();
+  const styles = new Map<string,string>();
   const readMarks = api.FileMarks(l.ID).then(marks => {
-    for (const mark of marks || []) if (mark.Favorite) favorites.add(mark.Path);
+    for (const mark of marks || []) {
+      if (mark.Favorite) favorites.add(mark.Path);
+      if (mark.Appearance) styles.set(mark.Path, mark.Appearance);
+    }
   }).catch(() => {});
   const visit = (path: string) => void api.MarkFile(l.ID, path, "visit").catch(() => {});
   const nav = (dir: string, commit: string, term = "") => {
     pageObserver?.disconnect();
     folderSizes.reset();
+    thumbnails.reset();
     window.clearTimeout(searchTimer);
     changeQuery = query => {
       if (query !== term) nav(dir, "", query);
@@ -173,7 +182,9 @@ export function files(
         breadcrumb.append(current);
       } else {
         const target = parts.slice(0, index).join("/") || ".";
-        breadcrumb.append(btn(name, () => nav(target, anchor), "bare link"));
+        const part = btn(name, () => nav(target, anchor), 'bare link');
+        part.dataset.dropPath = target;
+        breadcrumb.append(part);
       }
     });
     if (term) {
@@ -206,10 +217,18 @@ export function files(
     });
     const selected = new Set<string>();
     const batch = box("tools selection-actions");
-    async function change(action: CloudAction, names: string[], directory = dir, file = false) {
-      if (await changeFiles(l.ID, anchor, directory, action, names, file) && isCurrentDirectory()) {
+    if (dir !== '.' && !term) location.querySelector('button')!.dataset.dropPath = parentPath(dir);
+    bindMoves(listPane, name => selected.has(name), (name, destination) => {
+      void change('move', selected.has(name) ? [...selected] : [name], dir, false, destination).catch(e => tell(errorText(e)));
+    });
+    async function change(action: CloudAction, names: string[], directory = dir, file = false, destination?: string) {
+      if (await changeFiles(l.ID, anchor, directory, action, names, file, destination) && isCurrentDirectory()) {
         if (action === 'rename' || action === 'move' || action === 'delete') {
-          for (const name of names) favorites.delete(childPath(directory, name));
+          for (const name of names) {
+            const removed = childPath(directory, name);
+            favorites.delete(removed);
+            for (const path of styles.keys()) if (path === removed || path.startsWith(removed + '/')) styles.delete(path);
+          }
         }
         nav(dir, "", term);
         tell(action === 'delete' ? '已移入回收站' : '已更新云端文件', 'success');
@@ -330,6 +349,7 @@ export function files(
         selected.clear();
         updateBatch();
         folderSizes.reset();
+        thumbnails.reset();
         anchor = first.CommitId;
         entries.length = 0;
         results.replaceChildren();
@@ -383,7 +403,25 @@ export function files(
           sizeCell,
           n("span", "", kind.label),
         );
+        const glyph = row.querySelector<SVGElement>('.identity > .icon')!;
+        if (folder) {
+          void readMarks.then(() => { if (styles.has(path)) paintFolder(glyph, styles.get(path)); });
+        } else if (kind.icon === 'image' && /\.(png|jpe?g|gif|webp)$/i.test(e.Name)) {
+          const photo = n('img', 'grid-photo');
+          photo.alt = '';
+          photo.draggable = false;
+          photo.onerror = () => photo.remove();
+          glyph.after(photo);
+          const snapshot = anchor;
+          thumbnails.watch(photo, () => api.Thumbnail(l.ID, snapshot, path), url => {
+            if (url) photo.src = url;
+            else photo.remove();
+          });
+        }
         if (!term) {
+          row.draggable = true;
+          row.dataset.dragName = e.Name;
+          if (folder) row.dataset.dropPath = path;
           const check = n("input", "cloud-select");
           check.type = "checkbox";
           check.setAttribute("aria-label", `选择 ${e.Name}`);
@@ -416,7 +454,13 @@ export function files(
             box("metadata", icon("folder"), n("span", "selectable", path)),
             box("metadata", icon("history"), "修改于 " + date(e.ModifiedAt)),
           );
+          const share = n('span', '', '正在读取分享状态…');
+          details.append(box('metadata', icon('info'), '版本 ' + anchor.slice(0, 12)), box('metadata', icon('share'), share));
+          void api.ActiveLinks(l.ID, path).then(count => {
+            share.textContent = count ? `${count} 个当前有效链接` : '没有有效链接';
+          }).catch(() => { share.textContent = '分享状态暂不可用'; });
           if (folder) {
+            if (styles.has(path)) paintFolder(cover.querySelector('svg')!, styles.get(path));
             details.append(btn("打开文件夹", open, "", "folder"));
             return;
           }
@@ -484,6 +528,16 @@ export function files(
             ),
           );
         }
+        if (folder) options.push(btn('自定义文件夹', async () => {
+          await readMarks;
+          const snapshot = anchor;
+          customizeFolder(e.Name, styles.get(path), async value => {
+            await api.FolderAppearance(l.ID, snapshot, path, value);
+            styles.set(path,value);
+            paintFolder(glyph,value);
+            if (chosen === row) inspect();
+          });
+        }, 'menu-link', 'folder'));
         const indicator = icon('star', 'favorite-indicator');
         const star = btn("收藏", async () => {
           await readMarks;
@@ -591,7 +645,7 @@ export function files(
       }
     };
   };
-  nav(".", "");
+  nav(initial?.path ?? '.', initial?.commit ?? '');
   return () => refreshCurrent();
 }
 

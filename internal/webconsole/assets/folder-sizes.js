@@ -1,6 +1,12 @@
-// Only visible, unknown folder rows compete for a traversal slot. A row owns
-// its result: switching pages never reuses a callback for another snapshot.
 export function visibleFolderSizes() {
+  const queue = visibleItems();
+  return {reset: queue.reset, watch(row, read, show) {
+    queue.watch(row, read, size => show(typeof size === 'string' && /^\d+$/.test(size) ? size : undefined));
+  }};
+}
+
+// Only visible rows compete for a traversal slot. Each owns its result.
+export function visibleItems() {
   const jobs = new WeakMap(), visible = new Set();
   let busy = false;
   const observer = new IntersectionObserver(entries => {
@@ -21,9 +27,9 @@ export function visibleFolderSizes() {
         const {read, show} = jobs.get(row);
         jobs.delete(row);
         if (!row.isConnected) continue;
-        let size;
-        try { size = await read(); } catch { /* Show unavailable, never zero. */ }
-        if (row.isConnected) show(typeof size === 'string' && /^\d+$/.test(size) ? size : undefined);
+        let value;
+        try { value = await read(); } catch { /* Show the row's fallback. */ }
+        if (row.isConnected) show(value);
       }
     } finally {
       busy = false;

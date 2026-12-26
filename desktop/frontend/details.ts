@@ -35,6 +35,7 @@ export function libraryDetail(
   remember: (tab: string) => void,
   back: () => void,
   changed: () => Promise<void>,
+  location?: {path:string; commit:string},
 ) {
   const root = box("detail-host");
   let filePage: HTMLElement | undefined;
@@ -96,7 +97,8 @@ export function libraryDetail(
     if (tab === "文件") {
       filePage = page;
       filesStale = false;
-      refreshFiles = files(l, inside, side, bar, back);
+      refreshFiles = files(l, inside, side, bar, back, location);
+      location = undefined;
     } else if (tab === "版本历史")
       history(l, inside, view.DeviceName, () => {
         filePage = undefined;

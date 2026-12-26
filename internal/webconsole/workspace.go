@@ -19,6 +19,11 @@ import (
 )
 
 func (c *console) workspaceRoutes(mux *http.ServeMux) {
+	for route, title := range map[string]string{"search": "全局搜索", "photos": "相册", "storage": "存储空间"} {
+		mux.HandleFunc("GET /"+route, c.private(func(w http.ResponseWriter, r *http.Request, who identity) {
+			c.show(w, r, who, 200, c.locale(r).text(title), "discover", route, "")
+		}))
+	}
 	mux.HandleFunc("GET /user-settings/devices", c.private(c.devices))
 	mux.HandleFunc("POST /user-settings/devices", c.private(c.devices))
 	mux.HandleFunc("GET /deleted-libraries", c.private(c.deletedLibraries))
@@ -249,6 +254,9 @@ func (c *console) publicLink(w http.ResponseWriter, r *http.Request) {
 		c.render(w, r, status, page{View: "public-link", Title: "Filecloud", Data: data, Message: msg})
 	}
 	if r.Method != "POST" {
+		if r.Method == http.MethodGet {
+			_ = c.Store.RecordLinkAccess(ctx, id, false, time.Now())
+		}
 		render(200, "")
 		return
 	}
@@ -326,9 +334,25 @@ func (c *console) publicLink(w http.ResponseWriter, r *http.Request) {
 		unavailable()
 		return
 	}
-	if err := c.Catalog.DownloadLink(w, r, l); err != nil {
+	response := &linkResponse{ResponseWriter: w}
+	if err := c.Catalog.DownloadLink(response, r, l); err != nil {
 		unavailable()
+		return
 	}
+	if response.status == 0 || response.status == http.StatusOK || response.status == http.StatusPartialContent {
+		_ = c.Store.RecordLinkAccess(ctx, id, true, time.Now())
+	}
+}
+
+// ServeContent can respond with a precondition error without returning an error.
+type linkResponse struct {
+	http.ResponseWriter
+	status int
+}
+
+func (r *linkResponse) WriteHeader(status int) {
+	r.status = status
+	r.ResponseWriter.WriteHeader(status)
 }
 
 func (c *console) openMarked(w http.ResponseWriter, r *http.Request, who identity) {

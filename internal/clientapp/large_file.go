@@ -1,6 +1,7 @@
 package clientapp
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -62,6 +63,17 @@ func replacementBlock(source *os.File, offset int64, buf []byte, id string) []by
 		return nil
 	}
 	return buf
+}
+
+var zeroExtent [64 << 10]byte
+
+// A later WriteAt extends a fresh file through a zero-filled gap. Only omit
+// complete extents at the end of a verified block, never the file's last block.
+func sparseBlockPrefix(block []byte) []byte {
+	for len(block) >= len(zeroExtent) && bytes.Equal(block[len(block)-len(zeroExtent):], zeroExtent[:]) {
+		block = block[:len(block)-len(zeroExtent)]
+	}
+	return block
 }
 
 // Each reader hashes a contiguous range into its own part of the manifest.

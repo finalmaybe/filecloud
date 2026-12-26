@@ -712,15 +712,19 @@ func TestDesktopTwoDevices(t *testing.T) {
 		must(t, s.ChangeFiles(lib, FileAction{Action: "mkdir", Directory: ".", Name: "收件"}))
 		root, err := s.Files(lib, "", ".", 0, "name")
 		must(t, err)
+		must(t, s.FolderAppearance(lib, root.CommitId, "收件", "green:work"))
 		must(t, s.MarkFile(lib, "收件", "favorite"))
 		must(t, s.MarkFile(lib, "收件", "visit"))
 		marks, err := s.FileMarks(lib)
 		must(t, err)
-		if len(marks) != 1 || !marks[0].Favorite || marks[0].Visited == 0 {
+		if len(marks) != 1 || !marks[0].Favorite || marks[0].Visited == 0 || marks[0].Appearance != "green:work" {
 			t.Fatal("missing mark")
 		}
 		copy := FileAction{Action: "copy", Directory: ".", Names: []string{"收件"}, Destination: ".", KeepBoth: true, CommitId: root.CommitId}
 		must(t, s.ChangeFiles(lib, copy))
+		if err := s.FolderAppearance(lib, root.CommitId, "收件", ""); err == nil {
+			t.Fatal("changed folder appearance at stale snapshot")
+		}
 		if err := s.ChangeFiles(lib, copy); err == nil {
 			t.Fatal("stale snapshot accepted")
 		}

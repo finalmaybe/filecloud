@@ -6,6 +6,9 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"image"
+	"image/jpeg"
+	"image/png"
 	"io"
 	"mime/multipart"
 	"net/http/httptest"
@@ -91,6 +94,9 @@ func TestWorkspacePublicSnapshotAndRevocation(t *testing.T) {
 		t.Fatal("missing links", err)
 	}
 	for _, link := range links {
+		if link.Downloads != 1 || link.LastViewed == 0 || (link.Kind == "File" && link.Views != 1) {
+			t.Fatalf("unexpected %s counters: %d downloads, %d views", link.Kind, link.Downloads, link.Views)
+		}
 		if _, err := d.db.LookupLink(t.Context(), link.ID, time.Unix(link.Expires, 0)); !errors.Is(err, storage.ErrLibraryNotFound) {
 			t.Fatal("expired link accepted")
 		}
@@ -106,6 +112,68 @@ func TestWorkspacePublicSnapshotAndRevocation(t *testing.T) {
 	}
 	if w := d.req("POST", file, url.Values{"password": {"pass123"}}); w.Code != 404 {
 		t.Fatal("revoked link still active")
+	}
+}
+
+func TestWorkspaceDiscovery(t *testing.T) {
+	d := newDrive(t)
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 768, 384))); err != nil {
+		t.Fatal(err)
+	}
+	d.call(201, "MKCOL", "photos/", "")
+	d.call(201, "PUT", "photos/a.png", buf.String())
+	base := "/" + d.lib
+	lib, err := d.db.GetLibrary(t.Context(), d.owner, d.lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commit := *lib.HeadCommitID
+	set := func(target, appearance string) int {
+		return d.libraryAPI("POST", base+"/marks", fmt.Sprintf(`{"Path":%q,"Appearance":%q,"CommitId":%q}`, target, appearance, commit)).Code
+	}
+	if set("photos/a.png", "green:work") != 404 || set("photos", "bogus") != 400 || set("photos", "purple:star") != 200 {
+		t.Fatal("folder appearance validation")
+	}
+	d.call(201, "PUT", "photos/b.png", "not a photo")
+	if set("photos", "") != 412 {
+		t.Fatal("changed stale appearance")
+	}
+	thumb := base + "/thumbnail?Path=photos/a.png&CommitId=" + commit
+	w := d.libraryAPI("GET", thumb, "")
+	cfg, err := jpeg.DecodeConfig(w.Body)
+	if w.Code != 200 || err != nil || cfg.Width != 384 || cfg.Height != 192 {
+		t.Fatalf("thumbnail %d: %+v %v", w.Code, cfg, err)
+	}
+	if got := d.libraryAPI("GET", strings.Replace(thumb, "a.png", "b.png", 1), "").Code; got != 404 {
+		t.Fatalf("snapshot isolation: %d", got)
+	}
+	w = d.libraryAPI("GET", base+"/space", "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"Versions":2`) {
+		t.Fatalf("space %d: %s", w.Code, w.Body)
+	}
+	latest, err := d.db.GetLibrary(t.Context(), d.owner, d.lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := d.libraryAPI("POST", base+"/file-actions", fmt.Sprintf(`{"Action":"delete","Directory":".","Names":["photos"],"CommitId":%q}`, *latest.HeadCommitID)); w.Code != 200 {
+		t.Fatal("delete folder", w.Code)
+	}
+	d.call(201, "MKCOL", "photos/", "")
+	if w := d.libraryAPI("GET", base+"/marks", ""); w.Code != 200 || strings.Contains(w.Body.String(), "purple:star") {
+		t.Fatal("recreated folder inherited old appearance")
+	}
+	d.config.AdminUsers = []string{"observer"}
+	d.mount()
+	other := url.Values{"username": {"second"}, "password": {d.pass}}
+	if d.req("POST", "/accounts/create", other).Code != 303 {
+		t.Fatal("create second account")
+	}
+	d.cookie = d.req("POST", "/login", other).Result().Cookies()[0]
+	for _, endpoint := range []string{thumb, base + "/space", base + "/marks?Path=photos"} {
+		if w := d.libraryAPI("GET", endpoint, ""); w.Code != 404 {
+			t.Fatalf("foreign library discovery status %d", w.Code)
+		}
 	}
 }
 

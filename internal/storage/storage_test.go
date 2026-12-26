@@ -109,8 +109,8 @@ func TestInitCreatesLayoutAndSchemaIdempotently(t *testing.T) {
 	if err := db.QueryRow("SELECT COUNT(*), MAX(version) FROM schema_migrations").Scan(&count, &version); err != nil {
 		t.Fatalf("query schema version: %v", err)
 	}
-	if count != 15 || version != 15 {
-		t.Fatalf("migration rows = %d, version = %d; want 15, 15", count, version)
+	if count != 16 || version != 16 {
+		t.Fatalf("migration rows = %d, version = %d; want 16, 16", count, version)
 	}
 }
 

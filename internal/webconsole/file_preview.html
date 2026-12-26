@@ -16,6 +16,7 @@
     <p class="viewer-location">{{t "文件预览"}}{{if and . (ne .Parent ".")}} / {{.Parent}}{{end}}</p>
     <h1 id="viewer-name">{{with .}}{{.Name}}{{end}}</h1>
   </div></div>
+  {{if not .}}<button type="button" class="expand-preview" title="{{t "全屏预览"}}" aria-label="{{t "全屏预览"}}" aria-pressed="false">{{template "icon" "expand"}}</button>{{end}}
   <a class="viewer-download" aria-label="{{t "下载原文件"}}" title="{{t "下载原文件"}}" {{with .}}href="/libraries/{{.LibraryID}}/file-preview?commit={{.CommitID}}&amp;path={{.Path}}&amp;mode=download"{{end}} download>{{template "icon" "download"}}<span>{{t "下载"}}</span></a>
   {{if .}}<a class="viewer-exit" href="/libraries/{{.LibraryID}}?commit={{.CommitID}}&amp;path={{.Parent}}" aria-label="{{t "返回文件列表"}}" title="{{t "返回文件列表"}}">{{template "icon" "close"}}</a>
   {{else}}<button type="button" class="viewer-exit" aria-label="{{t "关闭预览"}}" title="{{t "关闭预览（Esc）"}}" autofocus>{{template "icon" "close"}}</button>{{end}}

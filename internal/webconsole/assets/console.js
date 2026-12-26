@@ -1,6 +1,7 @@
 import {t} from './i18n.js';
 import {fileIcon} from './file-icon.js';
 import {setLocalTime} from './local-time.js';
+import {setByteSize} from './byte-size.js';
 import {bindTrashSelection} from './trash-selection.js';
 import {pageEnd} from './page-end.js';
 import {showLinkFeedback} from './share-links.js';
@@ -227,7 +228,7 @@ function enableVersionSidebar(sidebar) {
   let selectedRow, opener, request;
 
   workspace.addEventListener('click', async event => {
-    const link = event.target.closest('.open-versions');
+    const link = event.target.closest('.open-versions, .show-info');
     if (!link || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     selectedRow?.classList.remove('viewing-versions');
@@ -245,6 +246,17 @@ function enableVersionSidebar(sidebar) {
     request?.abort();
     request = new AbortController();
     const {signal} = request;
+    const inspect = link.matches('.show-info');
+    const heading = t(inspect ? '显示简介' : '文件历史版本');
+    sidebar.querySelector('.version-heading p').textContent = heading;
+    sidebar.setAttribute('aria-label', heading);
+    fallback.hidden = true;
+    if (inspect) {
+      status.textContent = '';
+      content.removeAttribute('aria-busy');
+      await showInfo(content, link, selectedRow, workspace.dataset.api.replace(/\/files$/, ''), signal);
+      return;
+    }
     const pageURL = new URL(link.href);
     const query = new URLSearchParams({CommitId: pageURL.searchParams.get('commit'), Path: pageURL.searchParams.get('path')});
     async function appendPage(cursor) {
@@ -284,6 +296,54 @@ function enableVersionSidebar(sidebar) {
   sidebar.addEventListener('keydown', event => {
     if (event.key === 'Escape' && !sidebar.querySelector(':popover-open')) close.click();
   });
+}
+
+async function showInfo(content, link, row, api, signal) {
+  const {path,commit} = link.dataset;
+  const list = document.createElement('dl');
+  list.className = 'file-info';
+  function item(label, value) {
+    const dt = document.createElement('dt'), dd = document.createElement('dd');
+    dt.textContent = t(label);
+    dd.textContent = value;
+    list.append(dt,dd);
+    return dd;
+  }
+  const preview = row.querySelector('.open-preview');
+  const query = new URLSearchParams({Path:path,CommitId:commit});
+  if (preview && /\.(png|jpe?g|gif|webp)$/i.test(path)) {
+    const img = new Image();
+    img.alt = '';
+    img.className = 'info-photo';
+    img.onerror = () => img.remove();
+    img.src = `${api}/thumbnail?${query}`;
+    content.append(img);
+  }
+  item('位置', path);
+  const size = item('大小',row.querySelector('.entry-size').textContent);
+  item('修改时间',row.querySelector('time').textContent);
+  const version = item('版本',commit.slice(0,12));
+  version.title = commit;
+  const count = item('当前有效链接','…');
+  content.append(list);
+  if (preview) {
+    const history = document.createElement('button');
+    history.textContent = t('版本历史');
+    history.onclick = () => row.querySelector('.open-versions').click();
+    content.append(history);
+  }
+  try {
+    const response = await fetch(`${api}/marks?${new URLSearchParams({Path:path})}`, {signal,redirect:'error'});
+    if (!response.ok) throw new Error();
+    count.textContent = (await response.json()).ActiveLinks;
+  } catch { count.textContent = t('暂不可用'); }
+  if (!preview && !signal.aborted && !row.querySelector('.entry-size').title) {
+    try {
+      const response = await fetch(`${api}/size?${query}`, {signal,redirect:'error'});
+      if (!response.ok) throw new Error();
+      setByteSize(size, (await response.json()).Size);
+    } catch { size.textContent = t('大小暂不可用'); }
+  } else size.textContent = row.querySelector('.entry-size').textContent;
 }
 
 function renderVersionPage(history, pageURL) {

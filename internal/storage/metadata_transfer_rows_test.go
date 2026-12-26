@@ -93,8 +93,8 @@ const metadataTransferFixture = `
 		('dav-revoked', 'é-owner', 'shared-lib', '', X'', 1, 2, 1);
 	INSERT INTO dav_locks (token, credential, path, deep, expires) VALUES ('dav-lock', 'dav-current', '/目录', 1, 5000000014);
 	UPDATE server_settings SET webdav_enabled=1, history_global_capacity=59, history_user_capacity=19 WHERE id=1;
-	INSERT INTO file_marks VALUES ('z-owner','shared-lib','notes',1,5000000000);
-	INSERT INTO public_links VALUES ('key','z-owner','shared-lib','notes','head','File','',5000000001,1);
+	INSERT INTO file_marks VALUES ('z-owner','shared-lib','notes',1,5000000000,'green:folder');
+	INSERT INTO public_links VALUES ('key','z-owner','shared-lib','notes','head','File','',5000000001,1,7,3,5000000000);
 `
 
 func TestPostgresMetadataTransferRows(t *testing.T) {
@@ -162,7 +162,9 @@ func TestPostgresMetadataTransferRows(t *testing.T) {
 		"dav_locks":           `SELECT (token, credential, path, deep, expires) = ('dav-lock', 'dav-current', '/目录', 1, 5000000014) FROM filecloud.dav_locks`,
 		"server_settings":     `SELECT (id, webdav_enabled, history_global_capacity, history_user_capacity) = (1, 1, 59, 19) FROM filecloud.server_settings`,
 		"P1 store identity":   `SELECT store_id='target-store-id' FROM filecloud.store_identity WHERE id = 1`,
-		"P1 history":          `SELECT COUNT(*)=2 AND bool_and(version IN (1,2) AND applied_at='target-p1') FROM filecloud.schema_migrations`,
+		"migration history":   `SELECT COUNT(*)=3 AND bool_and(version IN (1,2,3) AND applied_at='target-p1') FROM filecloud.schema_migrations`,
+		"folder appearance":   `SELECT appearance='green:folder' FROM filecloud.file_marks WHERE owner='z-owner'`,
+		"link counters":       `SELECT (views,downloads,last_viewed)=(7,3,5000000000) FROM filecloud.public_links WHERE id='key'`,
 		"P1 views": `SELECT COUNT(*)=2 AND bool_and(expires_at=253402300799 AND bin_deadline=5000000010 AND restored=5000000011)
 			FROM filecloud.trash_content WHERE library='shared-lib'`,
 	}

@@ -6,11 +6,31 @@ import (
 	"mime"
 	"net/http"
 	"path"
+	"regexp"
 	"time"
 
 	"github.com/mingming-cn/filecloud/internal/object"
 	"github.com/mingming-cn/filecloud/internal/storage"
 )
+
+var folderAppearance = regexp.MustCompile(`^(blue|green|orange|red|purple|gray):(folder|star|image|music|work)$`)
+
+type markRequest struct {
+	Path       string
+	Favorite   *bool
+	Appearance *string
+	CommitID   string `json:"CommitId"`
+}
+
+func (q markRequest) valid() bool {
+	if !object.ValidPath(q.Path) || q.Path == "." {
+		return false
+	}
+	if q.Appearance == nil {
+		return q.CommitID == ""
+	}
+	return q.Favorite == nil && object.ValidID(q.CommitID) && (*q.Appearance == "" || folderAppearance.MatchString(*q.Appearance))
+}
 
 func (c *Catalog) fileMarks(w http.ResponseWriter, r *http.Request) {
 	h := c.core
@@ -20,34 +40,32 @@ func (c *Catalog) fileMarks(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	if r.Method == http.MethodPost {
-		var q struct {
-			Path     string
-			Favorite *bool
-		}
+		var q markRequest
 		if !h.uploadJSON(w, r, 16<<10, &q) {
 			return
 		}
-		if !object.ValidPath(q.Path) || q.Path == "." {
+		if !q.valid() {
 			h.invalid(w)
 			return
 		}
-		if q.Favorite == nil || *q.Favorite {
-			tree, err := c.DAVTree(ctx, owner, lib)
-			if err != nil {
-				h.writeBrowseError(w, err)
-				return
-			}
-			e, err := tree.Entry(ctx, q.Path)
-			if err != nil || e.Type == "" {
-				h.writeBrowseError(w, storage.ErrLibraryNotFound)
-				return
-			}
-		}
-		if err := h.store.MarkFile(ctx, owner, lib, q.Path, q.Favorite, h.now()); err != nil {
-			h.internal(w, "save file mark", err)
+		if err := c.saveMark(ctx, owner, lib, q); err != nil {
+			c.changeError(w, err)
 			return
 		}
 		h.writeJSON(w, 200, struct{ RetCode int }{0})
+		return
+	}
+	if target := r.URL.Query().Get("Path"); target != "" {
+		if !object.ValidPath(target) {
+			h.invalid(w)
+			return
+		}
+		count, err := h.store.ActiveLinks(ctx, owner, lib, target, h.now())
+		if err != nil {
+			h.internal(w, "read sharing status", err)
+			return
+		}
+		h.writeJSON(w, 200, struct{ RetCode, ActiveLinks int }{0, count})
 		return
 	}
 	marks, err := h.store.FileMarks(ctx, owner, lib)
@@ -59,6 +77,32 @@ func (c *Catalog) fileMarks(w http.ResponseWriter, r *http.Request) {
 		RetCode int
 		Marks   []storage.FileMark
 	}{0, marks})
+}
+
+func (c *Catalog) saveMark(ctx context.Context, owner, lib string, q markRequest) error {
+	h := c.core
+	// Removing a favorite is allowed even when the target has disappeared.
+	if q.Favorite != nil && !*q.Favorite {
+		return h.store.MarkFile(ctx, owner, lib, q.Path, q.Favorite, h.now())
+	}
+	tree, err := c.DAVTree(ctx, owner, lib)
+	if err != nil {
+		return err
+	}
+	e, err := tree.Entry(ctx, q.Path)
+	if err != nil {
+		return err
+	}
+	if e.Type == "" || (q.Appearance != nil && e.Type != "Directory") {
+		return storage.ErrLibraryNotFound
+	}
+	if q.Appearance == nil {
+		return h.store.MarkFile(ctx, owner, lib, q.Path, q.Favorite, h.now())
+	}
+	if tree.Library.HeadCommitID == nil || *tree.Library.HeadCommitID != q.CommitID {
+		return storage.ErrHeadConflict
+	}
+	return h.store.SetFolderAppearance(ctx, tree.Library, q.Path, *q.Appearance)
 }
 
 // LinkTarget returns the Head version that validated the path. Issuing the

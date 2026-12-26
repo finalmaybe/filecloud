@@ -215,9 +215,9 @@ func (s *Workspace) DestinationFolders(id, commit, dir string, offset int) (Dire
 }
 
 type FileMark struct {
-	Path     string
-	Favorite bool
-	Visited  int64
+	Path, Appearance string
+	Favorite         bool
+	Visited          int64
 }
 
 func (s *Workspace) FileMarks(id string) ([]FileMark, error) {
@@ -236,6 +236,41 @@ func (s *Workspace) MarkFile(id, file, action string) error {
 	}
 	return s.catalogJSON(id, "marks", nil, q, nil)
 }
+func (s *Workspace) FolderAppearance(id, commit, folder, appearance string) error {
+	return s.catalogJSON(id, "marks", nil, struct{ Path, CommitId, Appearance string }{folder, commit, appearance}, nil)
+}
+
+func (s *Workspace) ActiveLinks(id, file string) (int, error) {
+	var result struct{ ActiveLinks int }
+	err := s.catalogJSON(id, "marks", url.Values{"Path": {file}}, nil, &result)
+	return result.ActiveLinks, err
+}
+
+type SpaceReport struct {
+	Versions                  int
+	ContentBytes, Reclaimable int64
+	CommitId                  string
+}
+
+func (s *Workspace) Space(id string) (SpaceReport, error) {
+	var result SpaceReport
+	err := s.catalogJSON(id, "space", nil, nil, &result)
+	return result, err
+}
+
+func (s *Workspace) Thumbnail(id, commit, file string) (string, error) {
+	res, err := s.catalogRequest(id, "thumbnail", url.Values{"CommitId": {commit}, "Path": {file}}, nil)
+	if err != nil {
+		return "", err
+	}
+	defer res.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(res.Body, 512<<10))
+	if err != nil {
+		return "", err
+	}
+	return "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(data), nil
+}
+
 func (s *Workspace) OpenLinkForm(id, commit, file string, collect bool) error {
 	p := s.readSnapshot()
 	if _, ok := p.known[id]; !ok || p.token == "" {

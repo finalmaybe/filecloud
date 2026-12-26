@@ -1,6 +1,6 @@
 import {t} from './i18n.js';
 
-export function fileFilters(refresh) {
+export function fileFilters(refresh, defaultKind = 'file') {
   const type = document.createElement('select');
   type.setAttribute('aria-label', t('搜索类型'));
   for (const [value, label] of [['file', '文件'], ['all', '文件和文件夹'], ['directory', '文件夹'], ['image', '图片'], ['pdf', 'PDF'], ['document', '文档'], ['spreadsheet', '表格'], ['video', '视频'], ['archive', '压缩包']]) {
@@ -17,7 +17,7 @@ export function fileFilters(refresh) {
   controls.className = 'file-filters';
   controls.append(type, since, clear);
   function reset() {
-    type.value = 'file';
+    type.value = defaultKind;
     date.value = '';
     clear.disabled = true;
   }
@@ -28,7 +28,7 @@ export function fileFilters(refresh) {
     refresh();
   };
   type.onchange = date.onchange = () => {
-    clear.disabled = type.value === 'file' && !date.value;
+    clear.disabled = type.value === defaultKind && !date.value;
     refresh();
   };
   return {controls, type, reset, since: () => date.value ? new Date(date.value + 'T00:00:00').toISOString() : ''};

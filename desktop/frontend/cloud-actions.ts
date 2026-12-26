@@ -3,7 +3,7 @@ import { api, box, btn, childPath, date, dialog, field, icon, load, n, nextPage,
 const actions = {mkdir: '新建文件夹', rename: '重命名', move: '移动', copy: '复制', delete: '移入回收站'};
 export type CloudAction = keyof typeof actions;
 
-export function changeFiles(id: string, commit: string, directory: string, action: CloudAction, names: string[], file: boolean) {
+export function changeFiles(id: string, commit: string, directory: string, action: CloudAction, names: string[], file: boolean, targetFolder?: string) {
   const editing = action === 'mkdir' || action === 'rename';
   const picking = action === 'move' || action === 'copy';
   const name = field(action === 'mkdir' ? '文件夹名称' : '新名称', 'text', names[0] || '');
@@ -61,7 +61,7 @@ export function changeFiles(id: string, commit: string, directory: string, actio
       }
       load(list, () => page(0));
     }
-    browse(directory);
+    browse(targetFolder ?? directory);
     body.push(target, hint, keep.label);
     accept = `${label}到此处`;
   }

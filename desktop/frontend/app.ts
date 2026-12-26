@@ -6,6 +6,7 @@ import {
   box,
   btn,
   icon,
+  fileType,
   heading,
   line,
   section,
@@ -47,6 +48,8 @@ import {
   compare,
 } from "./flows.js";
 import { libraryDetail } from "./details.js";
+import { discover } from './discover.js';
+import { showPreview } from './preview.js';
 const sidebar = document.getElementById("sidebar")!,
   main = document.getElementById("main")!;
 let view: View,
@@ -57,6 +60,7 @@ let view: View,
   activityTab = "进行中",
   prefTab = "通用",
   detailTab = "文件",
+  detailLocation: {path: string; commit: string} | undefined,
   conflictTarget = "";
 const libraries = () => view.Libraries || [];
 function nameOf(l: LibraryView) {
@@ -69,7 +73,8 @@ function go(p: string) {
   tell("");
   render();
 }
-function openDetail(l: LibraryView, t: string) {
+function openDetail(l: LibraryView, t: string, path = '.', commit = '') {
+  detailLocation = {path, commit};
   selected = l.ID;
   detailTab = t;
   go("detail");
@@ -129,6 +134,9 @@ function drawSidebar() {
   if (count) issues.append(n("span", "badge", String(count)));
   nav.append(
     navBtn("libraries", "资料库", "folder"),
+    navBtn('search', '全局搜索', 'search'),
+    navBtn('photos', '相册', 'image'),
+    navBtn('storage', '存储空间', 'storage'),
     navBtn("activity", "同步活动", "sync"),
     issues,
   );
@@ -1088,6 +1096,49 @@ function choose() {
   void fillSummaries(list, true);
 }
 let compactWindow: boolean | undefined;
+function discoveryPage() {
+  const pane = n('section', 'pane');
+  main.replaceChildren(pane);
+  function show(id: string, tab: string, path = '.', commit = '') {
+    const library = libraries().find(l => l.ID === id);
+    if (library) openDetail(library, tab, path, commit);
+    else tell('资料库已更新，请刷新后重试。');
+  }
+  discover(pane, page, {
+    async libraries() {
+      let more = false;
+      do {
+        await api.Refresh(more);
+        const snapshot = await api.Snapshot();
+        if (!snapshot || !pane.isConnected) return [];
+        view = snapshot;
+        more = view.More;
+      } while (more);
+      return libraries().filter(l => l.Problem !== 'library_unavailable').map(l => ({id: l.ID, name: nameOf(l)}));
+    },
+    read: (id, commit, dir, offset) => api.Files(id, commit, dir, offset, 'name'),
+    icon: file => icon(fileType(file.Name, file.Type).icon, 'blue'),
+    thumbnail: file => api.Thumbnail(file.library.id, file.commit, file.Path),
+    folder: file => {
+      if (file.Path !== '.') void api.MarkFile(file.library.id, file.Path, 'visit').catch(() => {});
+      show(file.library.id, '文件', file.Path, file.commit);
+    },
+    preview(file, items) {
+      void showPreview(items.map(item => ({
+        name: item.library.name + ' / ' + item.Path,
+        size: item.Size,
+        load() {
+          void api.MarkFile(item.library.id, item.Path, 'visit').catch(() => {});
+          return api.PreviewFile(item.library.id, item.commit, item.Path);
+        },
+      })), items.indexOf(file));
+    },
+    size: (id, commit) => api.DirectorySize(id, commit, '.'),
+    space: api.Space,
+    manage: lib => show(lib.id, '设置'),
+  });
+}
+
 function render() {
   if (!view) return;
   document.querySelector(".session-warning")?.remove();
@@ -1188,7 +1239,8 @@ function render() {
         }),
       );
     else go("attention");
-  } else if (page === "libraries") libraryPage();
+  } else if (['search','photos','storage'].includes(page)) discoveryPage();
+  else if (page === "libraries") libraryPage();
   else if (page === "settings") settings();
   else if (page === "detail") {
     const l = libsSelected();
@@ -1206,9 +1258,11 @@ function render() {
             page = "libraries";
             await update(true);
           },
+          detailLocation,
         ),
       );
     else go("libraries");
+    detailLocation = undefined;
   } else activities();
 }
 async function update(force = false, onSnapshot?: (next: View) => void) {
@@ -1244,7 +1298,7 @@ async function update(force = false, onSnapshot?: (next: View) => void) {
   if (
     force ||
     sessionChanged ||
-    !["detail", "conflicts", "settings", "login", "choose"].includes(page)
+    !["detail", "conflicts", "settings", "login", "choose", "search", "photos", "storage"].includes(page)
   ) {
     const focus = document.activeElement;
     const label = focus?.getAttribute("aria-label"),

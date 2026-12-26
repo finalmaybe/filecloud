@@ -93,13 +93,13 @@ func TestPostgresSchemaLifecycle(t *testing.T) {
 	}
 	postgresSchemaTestExec(t, db, `SET default_transaction_read_only = off`)
 
-	postgresSchemaTestExec(t, db, `DELETE FROM filecloud.schema_migrations WHERE version=2`)
+	postgresSchemaTestExec(t, db, `DELETE FROM filecloud.schema_migrations WHERE version>1`)
 	const p2 = `CREATE TABLE filecloud.p2 (id integer)`
 	p3 := `CREATE TABLE filecloud.p3 (id integer); SELECT no_such_column;`
 	migrations := []string{postgresSchemaP1, p2, p3}
 	postgresSchemaTestExec(t, db, `INSERT INTO filecloud.schema_migrations VALUES (3, 'future or gap')`)
-	requirePostgresSchemaError(t, postgresSchema(ctx, db, storeID, false, true), "newer than supported")
-	requirePostgresSchemaError(t, postgresSchema(ctx, db, storeID, false, false), "newer than supported")
+	requirePostgresSchemaError(t, migratePostgresSchema(ctx, db, storeID, false, true, migrations[:2]), "newer than supported")
+	requirePostgresSchemaError(t, migratePostgresSchema(ctx, db, storeID, false, false, migrations[:2]), "newer than supported")
 	requirePostgresSchemaError(t, migratePostgresSchema(ctx, db, storeID, false, true, migrations), "unexpected version 3 (expected 2)")
 	postgresSchemaTestExec(t, db, `DELETE FROM filecloud.schema_migrations`)
 	requirePostgresSchemaError(t, postgresSchema(ctx, db, storeID, true, true), "history is empty")

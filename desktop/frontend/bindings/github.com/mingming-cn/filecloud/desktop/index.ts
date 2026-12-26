@@ -30,6 +30,7 @@ export type {
     Preview,
     RestoreImpact,
     Review,
+    SpaceReport,
     SyncProgress,
     TrashEntry,
     TrashPage,

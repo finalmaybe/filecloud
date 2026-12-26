@@ -80,6 +80,8 @@ const paths = {
   power: "M12 2v10M7 4a9 9 0 1 0 10 0",
   device: "M4 4h16v13H4V4Zm-3 16h22",
   grid: "M3 3h7v7H3Zm11 0h7v7h-7ZM3 14h7v7H3Zm11 0h7v7h-7Z",
+  expand: "M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6",
+  storage: "M3 4h18v7H3zM3 14h18v7H3zM6 7.5h1M6 17.5h1",
   list: "M3 5h18M3 12h18M3 19h18",
   external: "M14 3h7v7m0-7L11 13M10 4H3v17h17v-7",
   close: "m5 5 14 14M19 5 5 19",

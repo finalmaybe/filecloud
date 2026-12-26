@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/mingming-cn/filecloud/internal/object"
@@ -17,8 +16,28 @@ type RetentionPreview struct {
 	Token                  string
 }
 
+type SpaceUsage struct {
+	Versions                  int
+	ContentBytes, Reclaimable int64
+}
+
+// LibrarySpace counts each retained block once, including trash and history.
+// It never returns a confirmation token for changing the retention policy.
+func (s *Store) LibrarySpace(ctx context.Context, l Library, now time.Time) (SpaceUsage, error) {
+	var usage SpaceUsage
+	next := l.Retention
+	next.HistoryDays = 1
+	impact, err := s.compareRetention(ctx, l, next, now, &usage)
+	usage.Reclaimable = impact.Bytes
+	return usage, err
+}
+
 // PreviewRetention compares content blocks, not file sizes: shared blocks cannot be freed twice.
 func (s *Store) PreviewRetention(ctx context.Context, l Library, next Retention, now time.Time) (RetentionPreview, error) {
+	return s.compareRetention(ctx, l, next, now, nil)
+}
+
+func (s *Store) compareRetention(ctx context.Context, l Library, next Retention, now time.Time, usage *SpaceUsage) (RetentionPreview, error) {
 	var out RetentionPreview
 	defaults, err := s.Defaults(ctx)
 	if err != nil {
@@ -32,7 +51,7 @@ func (s *Store) PreviewRetention(ctx context.Context, l Library, next Retention,
 	if previous == 0 {
 		previous = defaults.HistoryDays
 	}
-	if days < 0 || (previous >= 0 && days >= previous) {
+	if usage == nil && (days < 0 || (previous >= 0 && days >= previous)) {
 		return out, nil
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT p.commit_id,p.published_at,p.commit_id<>l.head_commit_id AND p.published_at+86400*CAST($2 AS BIGINT)<=$1 `+expiryFrom+` WHERE p.owner_user_id=$3 AND p.library_id=$4 AND NOT (`+expiredPredicate+`) ORDER BY p.published_at,p.commit_id`, now.Unix(), days, l.OwnerUserID, l.ID)
@@ -52,6 +71,9 @@ func (s *Store) PreviewRetention(ctx context.Context, l Library, next Retention,
 			return out, err
 		}
 		snapshots = append(snapshots, r)
+		if usage != nil && l.HeadCommitID != nil && r.id != *l.HeadCommitID {
+			usage.Versions++
+		}
 		if r.expires {
 			day := time.Unix(at, 0).UTC().Format(time.DateOnly)
 			if out.Count == 0 {
@@ -68,7 +90,7 @@ func (s *Store) PreviewRetention(ctx context.Context, l Library, next Retention,
 	if err != nil {
 		return out, err
 	}
-	if out.Count == 0 && out.RestoredRecords == 0 {
+	if usage == nil && out.Count == 0 && out.RestoredRecords == 0 {
 		out.Token = out.confirmation(l, next, defaults)
 		return out, nil
 	}
@@ -119,21 +141,41 @@ func (s *Store) PreviewRetention(ctx context.Context, l Library, next Retention,
 	if err := pins.Err(); err != nil {
 		return out, err
 	}
-	for k := range old {
-		if k.kind != "blocks" {
-			continue
-		}
-		if _, kept := live[k]; kept {
-			continue
-		}
-		info, err := os.Stat(filepath.Join(s.objectsDir, k.owner, k.library, k.kind, k.id[:2], k.id[2:]))
+	out.Bytes, err = s.blockBytes(ctx, old, live)
+	if err != nil {
+		return out, err
+	}
+	if usage != nil {
+		kept, err := s.blockBytes(ctx, live, nil)
 		if err != nil {
 			return out, err
 		}
-		out.Bytes += info.Size()
+		usage.ContentBytes = kept + out.Bytes
+	} else {
+		out.Token = out.confirmation(l, next, defaults)
 	}
-	out.Token = out.confirmation(l, next, defaults)
 	return out, nil
+}
+
+func (s *Store) blockBytes(ctx context.Context, blocks, exclude map[gcObjectKey]struct{}) (int64, error) {
+	var size int64
+	for k := range blocks {
+		if k.kind != "blocks" {
+			continue
+		}
+		if _, kept := exclude[k]; kept {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		info, err := os.Stat(s.objectPath(k.owner, k.library, k.kind, k.id))
+		if err != nil {
+			return 0, err
+		}
+		size += info.Size()
+	}
+	return size, nil
 }
 
 func (p RetentionPreview) confirmation(l Library, next, defaults Retention) string {

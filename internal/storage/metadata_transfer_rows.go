@@ -44,7 +44,7 @@ type transferTable struct {
 	sequence  string
 }
 
-// SQLite v15 business tables in foreign-key order, with the primary keys used
+// SQLite v16 business tables in foreign-key order, with the primary keys used
 // on both sides for verification. P1 owns the views, triggers and bookkeeping.
 var transferTables = []transferTable{
 	{name: "users", key: "id", columns: []transferColumn{
@@ -103,13 +103,14 @@ var transferTables = []transferTable{
 	{name: "public_links", key: "id", columns: []transferColumn{
 		{"id", transferText}, {"owner", transferText}, {"library", transferText}, {"path", transferText},
 		{"snapshot", transferText}, {"kind", transferText}, {"password_hash", transferText}, {"expires", transferInt64}, {"remaining", transferInt32},
+		{"views", transferInt64}, {"downloads", transferInt64}, {"last_viewed", transferInt64},
 	}},
 	{name: "file_marks", key: "owner, library, path", columns: []transferColumn{
-		{"owner", transferText}, {"library", transferText}, {"path", transferText}, {"favorite", transferInt32}, {"visited", transferInt64},
+		{"owner", transferText}, {"library", transferText}, {"path", transferText}, {"favorite", transferInt32}, {"visited", transferInt64}, {"appearance", transferText},
 	}},
 }
 
-// checkTransferSourceTables rejects tables or columns that the fixed v15 copy
+// checkTransferSourceTables rejects tables or columns that the fixed v16 copy
 // would otherwise omit. Run it on the same snapshot used for counting or copying.
 func checkTransferSourceTables(ctx context.Context, src *sql.Tx) error {
 	expected := map[string]bool{"schema_migrations": true}
@@ -199,7 +200,7 @@ func transferSourceCounts(ctx context.Context, src *sql.Tx) ([]transferTableCoun
 	return counts, nil
 }
 
-// copyTransferRows copies a pinned SQLite v15 snapshot into a fresh PostgreSQL schema.
+// copyTransferRows copies a pinned SQLite v16 snapshot into a fresh PostgreSQL schema.
 // The caller owns both transactions and must roll back the destination on any error.
 func copyTransferRows(ctx context.Context, src, dst *sql.Tx) ([]transferTableCount, error) {
 	var encoding string

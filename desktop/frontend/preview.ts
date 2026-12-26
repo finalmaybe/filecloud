@@ -147,7 +147,11 @@ export function showPreview(items: PreviewItem[], start = 0) {
         stage.replaceChildren(n("p", "sub selectable", errorText(e)));
     }
   };
-  d.append(box("viewer-bar", close, title, tools), stage, footer);
+  const expand = btn('全屏预览', () => {
+    expand.setAttribute('aria-pressed', String(d.classList.toggle('expanded-view')));
+  }, 'bare', 'expand', true);
+  expand.setAttribute('aria-pressed', 'false');
+  d.append(box("viewer-bar", close, title, tools, expand), stage, footer);
   d.onkeydown = (e) => {
     if (items.length < 2 || (e.target as Element).closest(".office-book")) return;
     if (e.key === "ArrowLeft" && index > 0) {

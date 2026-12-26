@@ -344,13 +344,13 @@ func TestMetadataTransferRefusesUnstableOrUnsupportedSQLite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO schema_migrations SELECT 16, applied_at FROM schema_migrations WHERE version=15`); err != nil {
+	if _, err := db.Exec(`INSERT INTO schema_migrations SELECT 17, applied_at FROM schema_migrations WHERE version=16`); err != nil {
 		t.Fatal(err)
 	}
 	closeDB(t, db)
 	before := readMetadataTransferFile(t, filepath.Join(dataDir, _databaseName))
 	for _, dryRun := range []bool{true, false} {
-		requirePostgresSchemaError(t, migrateMetadataTransferError(t, dataDir, dryRun), "requires complete SQLite schema v15")
+		requirePostgresSchemaError(t, migrateMetadataTransferError(t, dataDir, dryRun), "requires complete SQLite schema v16")
 	}
 	assertPristineMetadataTransferSource(t, dataDir, before)
 }
