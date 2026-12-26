@@ -118,7 +118,11 @@ func (s *Store) TrashLibrary(ctx context.Context, owner, id, name string, versio
 }
 func (s *Store) RestoreLibrary(ctx context.Context, owner, id string, now time.Time) error {
 	res, err := s.execMetadataWrite(ctx, `UPDATE libraries SET deleted_until=0,updated_at=$1 WHERE owner_user_id=$2 AND id=$3 AND deleted_until>$4`, formatTime(now), owner, id, now.Unix())
-	return requireAffectedRow(res, err, ErrLibraryNotFound)
+	if err := requireAffectedRow(res, err, ErrLibraryNotFound); err != nil {
+		return err
+	}
+	s.wakeIndex()
+	return nil
 }
 
 type PublicLink struct {

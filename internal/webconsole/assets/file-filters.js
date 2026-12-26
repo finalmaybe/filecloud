@@ -1,9 +1,11 @@
 import {t} from './i18n.js';
 
-export function fileFilters(refresh, defaultKind = 'file') {
+const browserKinds = [['image', '图片'], ['pdf', 'PDF'], ['document', '文档'], ['spreadsheet', '表格'], ['video', '视频'], ['archive', '压缩包']];
+
+export function fileFilters(refresh, defaultKind = 'file', kinds = browserKinds) {
   const type = document.createElement('select');
   type.setAttribute('aria-label', t('搜索类型'));
-  for (const [value, label] of [['file', '文件'], ['all', '文件和文件夹'], ['directory', '文件夹'], ['image', '图片'], ['pdf', 'PDF'], ['document', '文档'], ['spreadsheet', '表格'], ['video', '视频'], ['archive', '压缩包']]) {
+  for (const [value, label] of [['file', '文件'], ['all', '文件和文件夹'], ['directory', '文件夹'], ...kinds]) {
     type.add(new Option(t(label), value));
   }
   const date = document.createElement('input');

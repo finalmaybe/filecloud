@@ -10,11 +10,11 @@ import (
 )
 
 const (
-	_sqliteTransferVersion    = 16
+	_sqliteTransferVersion    = 18
 	_sqliteTransferBackupName = "metadata.sqlite-backup.db"
 )
 
-// MigrateSQLiteToPostgres imports an offline SQLite v16 instance into an empty
+// MigrateSQLiteToPostgres imports an offline SQLite v18 instance into an empty
 // PostgreSQL database, retaining its SQLite file and reusing its content objects.
 // A dry run returns per-table counts without changing either backend or layout.
 func MigrateSQLiteToPostgres(ctx context.Context, dataDir string, dryRun bool) (map[string]int64, error) {
@@ -67,7 +67,7 @@ func migrateSQLiteToPostgres(ctx context.Context, dataDir string, dryRun bool, o
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, errors.New("metadata migration requires complete SQLite schema v16; run init first only for an older supported schema")
+		return nil, errors.New("metadata migration requires complete SQLite schema v18; run init first only for an older supported schema")
 	}
 	var encoding string
 	if err := src.QueryRowContext(ctx, `PRAGMA main.encoding`).Scan(&encoding); err != nil {

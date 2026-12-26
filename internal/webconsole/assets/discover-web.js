@@ -4,11 +4,19 @@ import {fileIcon} from './file-icon.js';
 const host = document.querySelector('[data-discover]');
 const base = id => `/v1/libraries/${id}`;
 const web = lib => `/libraries/${lib.id}`;
-async function get(url) {
-  const response = await fetch(url, {redirect:'error',headers:{'Filecloud-Directory-Sizes':'deferred'}});
+async function get(url, signal, cursor) {
+  const response = await fetch(url, {signal, redirect:'error'});
   if (response.status === 401) location.replace('/login');
+  if (cursor && [400, 410].includes(response.status)) return {Expired: true};
   if (!response.ok) throw new Error();
   return response.json();
+}
+function indexPage(endpoint, params, signal) {
+  const q = new URLSearchParams();
+  for (const [name, value] of Object.entries(params)) {
+    if (value) q.set(name, value);
+  }
+  return get(`/v1/${endpoint}?${q}`, signal, params.PageToken);
 }
 function visit(file) {
   if (file.Path === '.') return;
@@ -29,10 +37,17 @@ discover(host, host.dataset.discover, {
     } while (next);
     return libs;
   },
-  async read(id, commit, path, offset) {
-    const q = new URLSearchParams({Path:path,Offset:offset});
-    if (commit) q.set('CommitId',commit);
-    return (await get(`${base(id)}/files?${q}`)).Directory;
+  discover: (params, signal) => indexPage('discover', params, signal),
+  photos: (LibraryId, Query, PageToken, signal) => indexPage('photos', {LibraryId, Query, PageToken}, signal),
+  async trashFiles(id, commit, paths) {
+    const response = await fetch(`${base(id)}/trash-files`, {
+      method:'POST', redirect:'error', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({CommitId:commit, Paths:paths}),
+    });
+    if (response.status === 401) location.replace('/login');
+    if (response.status === 412) return 'stale';
+    if (!response.ok) throw new Error();
+    return 'ok';
   },
   thumbnail: file => `${base(file.library.id)}/thumbnail?${new URLSearchParams({CommitId:file.commit,Path:file.Path})}`,
   href(file, folder) {
@@ -47,6 +62,5 @@ discover(host, host.dataset.discover, {
     return icon;
   },
   space: id => get(`${base(id)}/space`),
-  size: async (id,commit) => (await get(`${base(id)}/size?CommitId=${commit}`)).Size,
   manageURL: lib => `${web(lib)}/retention`,
 });

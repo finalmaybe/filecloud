@@ -80,6 +80,10 @@ func (c *Catalog) changeFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	commit, err := c.editFiles(r.Context(), owner, lib, q)
+	h.writeFileActionResult(w, commit, err)
+}
+
+func (h *handler) writeFileActionResult(w http.ResponseWriter, commit string, err error) {
 	if err != nil {
 		h.writeFileActionError(w, err)
 		return
@@ -135,19 +139,27 @@ func (h *handler) writeFileActionError(w http.ResponseWriter, err error) {
 	}
 }
 
+func (c *Catalog) fileEditTree(ctx context.Context, owner, lib, commit string) (DAVTree, error) {
+	tree, err := c.DAVTree(ctx, owner, lib)
+	if err != nil {
+		return DAVTree{}, err
+	}
+	head := tree.Library.HeadCommitID
+	if head == nil && commit != "" || head != nil && *head != commit {
+		return DAVTree{}, storage.ErrHeadConflict
+	}
+	return tree, nil
+}
+
 func (c *Catalog) editFiles(ctx context.Context, owner, lib string, q fileAction) (string, error) {
 	ctx, done, err := c.admitWebChange(ctx, owner, lib)
 	if err != nil {
 		return "", err
 	}
 	defer done()
-	tree, err := c.DAVTree(ctx, owner, lib)
+	tree, err := c.fileEditTree(ctx, owner, lib, q.CommitID)
 	if err != nil {
 		return "", err
-	}
-	head := tree.Library.HeadCommitID
-	if head == nil && q.CommitID != "" || head != nil && *head != q.CommitID {
-		return "", storage.ErrHeadConflict
 	}
 	parent, dir, err := tree.listDirectory(ctx, q.Directory)
 	if err != nil {
@@ -176,14 +188,16 @@ func (c *Catalog) editFiles(ctx context.Context, owner, lib string, q fileAction
 		selected[0].Name = q.Name
 		dir.Entries = append(rest, selected[0])
 	case "delete":
-		message = "移入回收站"
+		removed := make([]storage.TrashEntry, 0, len(selected))
 		for _, e := range selected {
-			change.Removed = append(change.Removed, storage.TrashEntry{Path: path.Join(q.Directory, e.Name), Source: q.CommitID, Kind: e.Type, Entry: e})
-		}
-		if err := c.archiveRemovedHistory(ctx, owner, lib, q.CommitID, change.Removed); err != nil {
-			return "", err
+			removed = append(removed, storage.TrashEntry{Path: path.Join(q.Directory, e.Name), Source: q.CommitID, Kind: e.Type, Entry: e})
 		}
 		dir.Entries = rest
+		root, err := tree.writeDirectory(ctx, q.Directory, parent, dir)
+		if err != nil {
+			return "", err
+		}
+		return c.publishFileDeletion(ctx, tree, root, removed)
 	case "move", "copy":
 		message = "复制"
 		for _, e := range selected {
@@ -226,6 +240,14 @@ func (c *Catalog) editFiles(ctx context.Context, owner, lib string, q fileAction
 		return "", err
 	}
 	return c.publishWebRoot(ctx, owner, tree.Library, root, message, change)
+}
+
+func (c *Catalog) publishFileDeletion(ctx context.Context, tree DAVTree, root string, removed []storage.TrashEntry) (string, error) {
+	owner, lib := tree.Library.OwnerUserID, tree.Library.ID
+	if err := c.archiveRemovedHistory(ctx, owner, lib, *tree.Library.HeadCommitID, removed); err != nil {
+		return "", err
+	}
+	return c.publishWebRoot(ctx, owner, tree.Library, root, "移入回收站", storage.HeadChange{Removed: removed})
 }
 
 func (t DAVTree) listDirectory(ctx context.Context, p string) (object.DirectoryEntry, object.Directory, error) {

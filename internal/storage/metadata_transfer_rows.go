@@ -44,7 +44,7 @@ type transferTable struct {
 	sequence  string
 }
 
-// SQLite v16 business tables in foreign-key order, with the primary keys used
+// SQLite v18 business tables in foreign-key order, with the primary keys used
 // on both sides for verification. P1 owns the views, triggers and bookkeeping.
 var transferTables = []transferTable{
 	{name: "users", key: "id", columns: []transferColumn{
@@ -52,7 +52,7 @@ var transferTables = []transferTable{
 		{"is_admin", transferInt32}, {"created_at", transferText}, {"updated_at", transferText},
 		{"web_language_preference", transferText}, {"web_avatar_png", transferBlob},
 		{"totp_secret", transferBlob}, {"totp_last_step", transferInt64}, {"totp_pending", transferBlob},
-		{"totp_pending_until", transferInt64}, {"totp_attempt_start", transferInt64}, {"totp_attempt_count", transferInt32},
+		{"totp_pending_until", transferInt64}, {"totp_attempt_start", transferInt64}, {"totp_attempt_count", transferInt32}, {"index_generation", transferInt64},
 	}},
 	{name: "access_tokens", key: "id", sequence: "access_tokens_id_seq", columns: []transferColumn{
 		{"id", transferInt64}, {"user_id", transferText}, {"token_hash", transferBlob}, {"device_name", transferName},
@@ -108,9 +108,17 @@ var transferTables = []transferTable{
 	{name: "file_marks", key: "owner, library, path", columns: []transferColumn{
 		{"owner", transferText}, {"library", transferText}, {"path", transferText}, {"favorite", transferInt32}, {"visited", transferInt64}, {"appearance", transferText},
 	}},
+	{name: "index_heads", key: "owner, library, first_gen", columns: []transferColumn{
+		{"owner", transferText}, {"library", transferText}, {"first_gen", transferInt64}, {"last_gen", transferInt64},
+		{"commit_id", transferText}, {"root_id", transferText},
+	}},
+	{name: "index_items", key: "owner, library, path, first_gen", columns: []transferColumn{
+		{"owner", transferText}, {"library", transferText}, {"path", transferText}, {"first_gen", transferInt64}, {"last_gen", transferInt64},
+		{"modified", transferText}, {"name_key", transferText}, {"kind", transferText}, {"size", transferInt64},
+	}},
 }
 
-// checkTransferSourceTables rejects tables or columns that the fixed v16 copy
+// checkTransferSourceTables rejects tables or columns that the fixed v18 copy
 // would otherwise omit. Run it on the same snapshot used for counting or copying.
 func checkTransferSourceTables(ctx context.Context, src *sql.Tx) error {
 	expected := map[string]bool{"schema_migrations": true}
@@ -200,7 +208,7 @@ func transferSourceCounts(ctx context.Context, src *sql.Tx) ([]transferTableCoun
 	return counts, nil
 }
 
-// copyTransferRows copies a pinned SQLite v16 snapshot into a fresh PostgreSQL schema.
+// copyTransferRows copies a pinned SQLite v18 snapshot into a fresh PostgreSQL schema.
 // The caller owns both transactions and must roll back the destination on any error.
 func copyTransferRows(ctx context.Context, src, dst *sql.Tx) ([]transferTableCount, error) {
 	var encoding string

@@ -81,6 +81,10 @@ export function DirectorySize(id: string, commit: string, dir: string): $Cancell
     return $Call.ByName("main.Workspace.DirectorySize", id, commit, dir);
 }
 
+export function Discover(params: { [_ in string]?: string } | null): $CancellablePromise<$models.DiscoveryPage> {
+    return $Call.ByName("main.Workspace.Discover", params);
+}
+
 export function DismissConflict(id: string, pair: $models.Conflict): $CancellablePromise<void> {
     return $Call.ByName("main.Workspace.DismissConflict", id, pair);
 }
@@ -163,6 +167,10 @@ export function OpenWorktree(id: string): $CancellablePromise<void> {
 
 export function PauseAll(on: boolean): $CancellablePromise<void> {
     return $Call.ByName("main.Workspace.PauseAll", on);
+}
+
+export function Photos(library: string, query: string, cursor: string): $CancellablePromise<$models.PhotoPage> {
+    return $Call.ByName("main.Workspace.Photos", library, query, cursor);
 }
 
 export function PickDirectory(id: string): $CancellablePromise<string> {
@@ -254,6 +262,10 @@ export function Thumbnail(id: string, commit: string, file: string): $Cancellabl
 
 export function Trash(id: string, before: number): $CancellablePromise<$models.TrashPage> {
     return $Call.ByName("main.Workspace.Trash", id, before);
+}
+
+export function TrashFiles(id: string, commit: string, paths: string[] | null): $CancellablePromise<string> {
+    return $Call.ByName("main.Workspace.TrashFiles", id, commit, paths);
 }
 
 export function Unbind(id: string): $CancellablePromise<void> {

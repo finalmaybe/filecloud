@@ -126,7 +126,7 @@ export function showPreview(items: PreviewItem[], start = 0) {
     try {
       const v = await item.load();
       if (!d.open || request !== current) return;
-      const size = item.size ?? (v.ModifiedAt ? String(v.Size) : "");
+      const size = item.size ?? (v.ModifiedAt || v.Size > 0 ? String(v.Size) : "");
       footer.textContent = [
         previewLabels[v.Media],
         v.Sheets?.length ? "" : v.Notice,

@@ -165,6 +165,8 @@ func NewHandler(store *storage.Store, logger *log.Logger, config Config) (*Catal
 	mux := http.NewServeMux()
 	shared := http.NewServeMux()
 	for pattern, handle := range map[string]http.HandlerFunc{
+		"GET /v1/photos":                                           catalog.discover,
+		"GET /v1/discover":                                         catalog.discover,
 		"GET /v1/libraries":                                        h.list,
 		"GET /v1/libraries/{LibraryId}":                            h.get,
 		"PUT /v1/libraries/{LibraryId}":                            h.create,
@@ -172,6 +174,7 @@ func NewHandler(store *storage.Store, logger *log.Logger, config Config) (*Catal
 		"DELETE /v1/libraries/{LibraryId}/file-history/{CommitId}": catalog.deleteFileVersion,
 		"GET /v1/libraries/{LibraryId}/files":                      catalog.listFiles,
 		"POST /v1/libraries/{LibraryId}/file-actions":              catalog.changeFiles,
+		"POST /v1/libraries/{LibraryId}/trash-files":               catalog.trashFiles,
 		"GET /v1/libraries/{LibraryId}/marks":                      catalog.fileMarks,
 		"POST /v1/libraries/{LibraryId}/marks":                     catalog.fileMarks,
 		"POST /v1/libraries/{LibraryId}/archive":                   catalog.downloadArchive,
@@ -909,6 +912,10 @@ func parseListQuery(rawQuery string) (int, string, error) {
 	if err != nil {
 		return 0, "", err
 	}
+	return parsePagination(query)
+}
+
+func parsePagination(query url.Values) (int, string, error) {
 	for key, values := range query {
 		if (key != "PageSize" && key != "PageToken") || len(values) != 1 {
 			return 0, "", errors.New("invalid query")
@@ -922,10 +929,11 @@ func parseListQuery(rawQuery string) (int, string, error) {
 	}
 	pageSize := _defaultPageSize
 	if encoded := query.Get("PageSize"); encoded != "" {
-		pageSize, err = strconv.Atoi(encoded)
-		if err != nil || pageSize < 1 || pageSize > _maxPageSize || strconv.Itoa(pageSize) != encoded {
+		n, err := strconv.Atoi(encoded)
+		if err != nil || n < 1 || n > _maxPageSize || strconv.Itoa(n) != encoded {
 			return 0, "", errors.New("invalid page size")
 		}
+		pageSize = n
 	}
 	return pageSize, query.Get("PageToken"), nil
 }

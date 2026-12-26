@@ -49,6 +49,14 @@ export interface Directory {
     "NextOffset": number;
 }
 
+export interface DiscoveryPage {
+    "Items": IndexedFile[] | null;
+    "Categories": { [_ in string]?: string } | null;
+    "NextPageToken": string;
+    "Indexing": boolean;
+    "Expired": boolean;
+}
+
 export interface FileAction {
     "CommitId": string;
     "Directory": string;
@@ -98,6 +106,16 @@ export interface HistoryPage {
     "NextPageToken": string;
 }
 
+export interface IndexedFile {
+    "LibraryId": string;
+    "LibraryName": string;
+    "CommitId": string;
+    "Path": string;
+    "ModifiedAt": string;
+    "Type": string;
+    "Size": string;
+}
+
 export interface LibraryInfo {
     "HeadCommitId": string;
     "TrashDays": number;
@@ -128,6 +146,13 @@ export interface LibraryView {
     "DeviceId": string;
     "LastSuccess": string;
     "Conflicts": Conflict[] | null;
+}
+
+export interface PhotoPage {
+    "Photos": IndexedFile[] | null;
+    "NextPageToken": string;
+    "Indexing": boolean;
+    "Expired": boolean;
 }
 
 export interface Policy {

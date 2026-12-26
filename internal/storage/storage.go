@@ -133,6 +133,8 @@ func metadataMigrations() []migration {
 		{version: 14, statements: totpMigration},
 		{version: 15, statements: workspaceMigration},
 		{version: 16, statements: appearanceMigration},
+		{version: 17, statements: photoMigration},
+		{version: 18, statements: indexMigration},
 	}
 }
 
@@ -145,6 +147,7 @@ type Store struct {
 	lock                   *dataLock
 	gcActivity             gcActivities
 	headChanges            headChangeWaiters
+	indexWake              chan struct{}
 	objectLocksMu          sync.Mutex
 	objectLocks            map[string]*objectPublication
 	objectLockQueued       func(string)
@@ -203,6 +206,7 @@ func openForServe(ctx context.Context, dataDir string, migrations []migration, o
 		ownership:           opened.ownership,
 		db:                  opened.db,
 		objectsDir:          filepath.Join(dataDir, _objectsName),
+		indexWake:           make(chan struct{}, 1),
 		lock:                opened.lock,
 		objectLocks:         make(map[string]*objectPublication),
 		syncObjectDirectory: syncDirectory,

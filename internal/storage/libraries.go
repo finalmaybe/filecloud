@@ -278,6 +278,7 @@ func (s *Store) PublishHead(ctx context.Context, ownerUserID, libraryID string, 
 		return Library{}, fmt.Errorf("commit update library head: %w", err)
 	}
 	s.headChanges.notify(scope)
+	s.wakeIndex()
 	return ret, nil
 }
 

@@ -238,9 +238,24 @@ LibraryId 由客户端生成 UUID，并只在当前认证用户的所有者作�
 - `POST .../marks` 提交 `{"Path":"docs","CommitId":"…","Appearance":"purple:work"}` 设置文件夹外观，传空字符串恢复默认。颜色可选 `blue/green/orange/red/purple/gray`，图标可选 `folder/star/image/music/work`。只允许当前 Head 的目录，提交已变更时返回 412；与 `Favorite` 互斥。外观不写入文件内容或发布新版本。
 - `GET .../marks?Path=docs` 返回 `ActiveLinks`，仅统计当前账号对该路径直接创建、尚在有效期且仍有额度的链接。
 
-## 缩略图与空间统计
+## 跨目录移入回收站
+
+`POST /v1/libraries/{LibraryId}/trash-files` 接受 `{"CommitId":"<当前提交>","Paths":["视频/a.mov","归档/b.zip"]}`。每次仅操作一个资料库，接受 1–1,000 个不重复的规范文件路径，不接受根目录或文件夹。单次请求在同一版本上核对全部路径，归档后一次发布，成功返回 `200` 和新 `CommitId`。沿用 `file-actions` 的所有者、同源、WebDAV 锁、分享与标记清理规则。版本冲突返回 `412/3002`。跨资料库分别确认结果，响应丢失时先检查云端列表和回收站，避免重放。
+
+## 全局搜索、大文件、相册与空间统计
 
 以下只读接口均使用当前所有者的资料库范围，接受 Bearer 或同源浏览器会话。
+
+`GET /v1/discover` 使用服务端文件索引，返回 `RetCode`、`Indexing`、`Items` 和 `NextPageToken`。每项含 `LibraryId`、`LibraryName`、`CommitId`、`Path`、`ModifiedAt`、`Type`（`File` 或 `Directory`）及 `Size`（逻辑字节数的十进制字符串，目录为空字符串）。支持 `LibraryId` 限定一个活动资料库，`PageSize` 默认 100、最大 500。排序值相同时，按资料库 ID、路径依次降序。
+
+- `Mode=search&Query=报告`：按修改时间倒序。`Query` 必填，只匹配文件名或目录名，按 NFC 规范化并转小写后做字面子串匹配。可选 `Since` 是含边界的修改时间下限（RFC 3339，整秒）。`Kind` 默认 `all`，可选 `file`、`directory` 或具体文件类型。
+- `Mode=largest&PageSize=20`：按文件大小倒序，不含目录，不接受非空的 `Query` 或 `Since`。`Kind` 默认为 `file`。未限定资料库和具体类型的首页另含 `Categories`：`video`、`image`、`document`、`audio`、`other` 五类当前文件逻辑字节总数（十进制字符串）。分类图的文档含 PDF、表格、演示和文本；代码和压缩包计入其他。不同路径引用相同内容时逐路径计量。
+- 具体文件类型按扩展名划分，可选 `image`、`pdf`、`document`、`spreadsheet`、`presentation`、`text`、`video`、`audio`、`archive`、`code` 或 `other`。
+
+`GET /v1/photos` 沿用 `Photos` 数组而非 `Items`，按修改时间从新到旧列出支持缩略图的 JPEG、PNG、GIF、WebP 文件。`Query` 为可选照片名筛选。列表的预览和缩略图使用各项的固定提交。三个视图共用以下分页约定。
+
+- 首次请求时，如果范围内有资料库尚未整理完，返回 `202`、`Indexing: true` 和 `Retry-After: 1`。稍后重新请求首页。成功时 `Items` 或 `Photos` 为数组，`NextPageToken` 为空表示已结束。
+- 续页保持筛选条件，传入 `PageToken`。游标绑定账号和首页索引版本，自首页起有效 15 分钟。期间新发布的内容在下一次刷新显示；已删除资料库或已过期快照不再返回。游标过期返回 `410/2001`，无效或不匹配返回 `400/1000`，应从首页重新加载。指定资料库不可见返回 `404/2000`。
 
 - `GET /v1/libraries/{LibraryId}/thumbnail?CommitId=…&Path=…` 从指定已发布快照读取图片，返回长边不超过 384 像素的 JPEG。输入限 32 MiB、2400 万像素，超出字节限制返回 413，尺寸超限或格式不支持返回 415。响应禁止缓存。
 - `GET /v1/libraries/{LibraryId}/space` 返回 `CommitId`（未发布时为 null）、`ContentBytes`（当前文件、有效历史和回收站仍引用的内容块按库去重后的字节数）、`Versions`（当前版本以外的有效历史快照数）、`Reclaimable`（历史保留 1 天可释放的独占块字节数）。不计元数据、未发布对象和文件系统开销。这里只预览，不返回修改保留策略所需的确认凭据。

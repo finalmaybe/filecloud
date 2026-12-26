@@ -1116,8 +1116,10 @@ function discoveryPage() {
       } while (more);
       return libraries().filter(l => l.Problem !== 'library_unavailable').map(l => ({id: l.ID, name: nameOf(l)}));
     },
-    read: (id, commit, dir, offset) => api.Files(id, commit, dir, offset, 'name'),
+    discover: api.Discover,
+    trashFiles: api.TrashFiles,
     icon: file => icon(fileType(file.Name, file.Type).icon, 'blue'),
+    photos: api.Photos,
     thumbnail: file => api.Thumbnail(file.library.id, file.commit, file.Path),
     folder: file => {
       if (file.Path !== '.') void api.MarkFile(file.library.id, file.Path, 'visit').catch(() => {});
@@ -1133,7 +1135,6 @@ function discoveryPage() {
         },
       })), items.indexOf(file));
     },
-    size: (id, commit) => api.DirectorySize(id, commit, '.'),
     space: api.Space,
     manage: lib => show(lib.id, '设置'),
   });

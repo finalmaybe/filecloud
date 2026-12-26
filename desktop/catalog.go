@@ -67,7 +67,7 @@ const desktopRequestTimeout = 2 * time.Minute
 
 var desktopHTTP = &http.Client{Timeout: desktopRequestTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
-// Only named library operations reach this bridge. Credentials never enter the webview or browser URL.
+// Only named catalog operations reach this bridge. Credentials never enter the webview or browser URL.
 func (s *Workspace) catalogRequest(id, endpoint string, q url.Values, body any) (*http.Response, error) {
 	return s.doCatalogRequest(context.Background(), desktopHTTP, id, endpoint, q, body)
 }
@@ -75,14 +75,19 @@ func (s *Workspace) catalogRequest(id, endpoint string, q url.Values, body any) 
 func (s *Workspace) doCatalogRequest(ctx context.Context, client *http.Client, id, endpoint string, q url.Values, body any) (*http.Response, error) {
 	p := s.catalogAccess(body != nil)
 	_, known := p.known[id]
-	if !known || p.token == "" || s.closed.Load() {
+	indexed := id == "" && (endpoint == "photos" || endpoint == "discover")
+	if (!known && !indexed) || p.token == "" || s.closed.Load() {
 		return nil, errSession
 	}
 	target, err := url.Parse(p.view.Server)
 	if err != nil {
 		return nil, errSession
 	}
-	target = target.JoinPath("v1/libraries", id, endpoint)
+	if indexed {
+		target = target.JoinPath("v1", endpoint)
+	} else {
+		target = target.JoinPath("v1/libraries", id, endpoint)
+	}
 	target.RawQuery = q.Encode()
 	var buf bytes.Buffer
 	method := "GET"
@@ -119,6 +124,13 @@ func (s *Workspace) doCatalogRequest(ctx context.Context, client *http.Client, i
 		}
 	}
 	switch res.StatusCode {
+	case 400, 410:
+		if indexed && q.Has("PageToken") {
+			return nil, commandError("index_page_expired")
+		}
+		if res.StatusCode == 410 {
+			return nil, errors.New("此快照已到期。")
+		}
 	case 401:
 		s.setCatalogAvailable(p.token, false)
 		return nil, commandError("auth_required")
@@ -149,8 +161,6 @@ func (s *Workspace) doCatalogRequest(ctx context.Context, client *http.Client, i
 			return nil, errors.New("恢复位置有同名项目，本次未恢复。请单独恢复冲突项并修改名称。")
 		}
 		return nil, errors.New("恢复位置已有同名项目，请改名或取消。原有内容已保留。")
-	case 410:
-		return nil, errors.New("此快照已到期。")
 	case 412:
 		if endpoint == "file-actions" {
 			return nil, errors.New("云端目录已更新，请刷新后重新操作。")
@@ -208,6 +218,21 @@ type FileAction struct {
 func (s *Workspace) ChangeFiles(id string, change FileAction) error {
 	return s.catalogJSON(id, "file-actions", nil, change, nil)
 }
+
+func (s *Workspace) TrashFiles(id, commit string, paths []string) (string, error) {
+	err := s.catalogJSON(id, "trash-files", nil, struct {
+		CommitId string
+		Paths    []string
+	}{commit, paths}, nil)
+	if errors.Is(err, commandError("stale_candidate")) {
+		return "stale", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return "ok", nil
+}
+
 func (s *Workspace) DestinationFolders(id, commit, dir string, offset int) (Directory, error) {
 	var v struct{ Directory Directory }
 	err := s.catalogJSON(id, "files", url.Values{"Path": {dir}, "CommitId": {commit}, "FoldersOnly": {"1"}, "Offset": {strconv.Itoa(offset)}}, nil, &v)
@@ -255,6 +280,51 @@ type SpaceReport struct {
 func (s *Workspace) Space(id string) (SpaceReport, error) {
 	var result SpaceReport
 	err := s.catalogJSON(id, "space", nil, nil, &result)
+	return result, err
+}
+
+type IndexedFile struct {
+	LibraryId, LibraryName, CommitId, Path, ModifiedAt, Type, Size string
+}
+
+type DiscoveryPage struct {
+	Items             []IndexedFile
+	Categories        map[string]string
+	NextPageToken     string
+	Indexing, Expired bool
+}
+
+func (s *Workspace) Discover(params map[string]string) (DiscoveryPage, error) {
+	q := make(url.Values)
+	for key, value := range params {
+		if value != "" {
+			q.Set(key, value)
+		}
+	}
+	var page DiscoveryPage
+	err := s.catalogJSON("", "discover", q, nil, &page)
+	if errors.Is(err, commandError("index_page_expired")) {
+		return DiscoveryPage{Expired: true}, nil
+	}
+	return page, err
+}
+
+type PhotoPage struct {
+	Photos            []IndexedFile
+	NextPageToken     string
+	Indexing, Expired bool
+}
+
+func (s *Workspace) Photos(library, query, cursor string) (PhotoPage, error) {
+	q := url.Values{"LibraryId": {library}, "Query": {query}}
+	if cursor != "" {
+		q.Set("PageToken", cursor)
+	}
+	var result PhotoPage
+	err := s.catalogJSON("", "photos", q, nil, &result)
+	if errors.Is(err, commandError("index_page_expired")) {
+		return PhotoPage{Expired: true}, nil
+	}
 	return result, err
 }
 
@@ -387,7 +457,9 @@ func (s *Workspace) PreviewFile(id, commit, file string) (Preview, error) {
 		return Preview{}, err
 	}
 	defer res.Body.Close()
-	return readPreview(res.Body, file, res.ContentLength)
+	preview, err := readPreview(res.Body, file, res.ContentLength)
+	preview.Size = res.ContentLength
+	return preview, err
 }
 func readPreview(r io.Reader, name string, size int64) (Preview, error) {
 	const textLimit = 256 << 10

@@ -497,6 +497,8 @@ func serve(ctx context.Context, schedule gcSchedule, confirmHistory string, defa
 	mux.Handle("/v1/sessions", sessions)
 	mux.Handle("/v1/sessions/current", sessions)
 	mux.Handle("/v1/sessions/totp", sessions)
+	mux.Handle("/v1/photos", libraries)
+	mux.Handle("/v1/discover", libraries)
 	mux.Handle("/v1/libraries", libraries)
 	mux.Handle("/v1/libraries/", libraries)
 	var root http.Handler = mux
@@ -534,6 +536,8 @@ func serve(ctx context.Context, schedule gcSchedule, confirmHistory string, defa
 		return errors.Join(fmt.Errorf("write listen address: %w", err), listener.Close())
 	}
 
+	stopIndex := libraries.StartFileIndexer(ctx)
+	defer stopIndex()
 	stopGC := startOnlineGC(ctx, schedule, store, logger)
 	defer stopGC()
 	shutdownErr := make(chan error, 1)
